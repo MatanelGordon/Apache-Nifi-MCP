@@ -26,8 +26,8 @@ export function createKeyRing(config: McpConfig): KeyRing {
 
 	/** The connection for MCP_TOKEN, opened on first use and retried after a failure. */
 	function configuredConnection(): Promise<NiFiConnection> {
-		const { url = '', username = '', password = '', verifyTls, caFile } = config.nifi;
-		const attempt = configured ?? openConnection({ url, username, password, verifyTls }, caFile);
+		const { url = '', username = '', password = '', verifyTls } = config.nifi;
+		const attempt = configured ?? openConnection({ url, username, password, verifyTls }, config.nifi);
 		configured = attempt;
 		attempt.catch((error: unknown) => {
 			const retry = (): void => { if (configured === attempt) configured = null; };

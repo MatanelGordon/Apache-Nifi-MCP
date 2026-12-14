@@ -43,7 +43,7 @@ Already cloned without the submodule? Run `git submodule update --init`.
 
 Open <http://localhost:3001>, and sign in with the address, username and password you use for NiFi itself. Then create a key on the page **Connect AI**.
 
-When NiFi runs on the same computer, its address is `https://host.docker.internal:8443`, not `localhost`. Inside a container, `localhost` is the container.
+When NiFi runs on the same computer, its address is `https://localhost:8443`, as in the browser. Docker Compose takes care that `localhost` is your computer and not the container.
 
 ### 3. Connect your AI client
 
@@ -99,6 +99,7 @@ All are environment variables, and all are optional. With Docker Compose, put th
 | `NIFI_URL` | | Filled in on the sign-in page |
 | `NIFI_VERIFY_TLS` | `false` | Check NiFi's certificate |
 | `NIFI_CA_FILE` | | Certificate file of your own authority. Switches the check on. With Docker Compose, also remove the `#` in front of `./certs:/certs:ro`, put the file into the folder `certs`, and use `/certs/your-file.pem` |
+| `LOCALHOST_ADDRESS` | `host.docker.internal` with Docker Compose | Where `localhost` in the address of NiFi leads |
 | `MCP_APPROVAL` | `web` | `auto` lets the AI client show the question too |
 | `MCP_READ_ONLY` | `false` | AI clients cannot ask for changes |
 | `MCP_TOKEN` | | A fixed key, at least 16 characters, that survives restarts. It acts as `NIFI_USERNAME` with `NIFI_PASSWORD` at `NIFI_URL`. To approve its changes, sign in as that same user |
@@ -131,7 +132,7 @@ Passwords and keys are only kept in memory. After a restart, people sign in agai
 
 | You see | Reason |
 |---|---|
-| “refused the connection” | Wrong port, or `localhost` from inside Docker. See [Create a key](#2-create-a-key) |
+| “refused the connection” | Wrong port. Or the container was started without Docker Compose, where `localhost` is the container itself: set `LOCALHOST_ADDRESS` |
 | “refuses requests addressed to” | NiFi only answers to names it knows. Use the name you use in the browser, or add this one to `nifi.web.proxy.host` in `nifi.properties` |
 | “did not accept this username and password” | Use the login of NiFi's own sign-in page. Certificates and single sign-on are not supported |
 | “This key is missing or no longer valid” | The server was restarted, or the key was replaced. Create a new one |
