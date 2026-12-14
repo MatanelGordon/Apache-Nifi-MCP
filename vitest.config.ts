@@ -6,7 +6,7 @@ export default defineConfig({
 	test: {
 		environment: 'node',
 		include: ['test/**/*.test.ts', 'web/test/**/*.test.ts'],
-		exclude: [...configDefaults.exclude, 'test/e2e/**', 'test/browser/**'],
+		exclude: [...configDefaults.exclude, 'test/e2e/**', 'test/browser/**', 'test/models/**'],
 		// The request log and the messages of expected failures only matter when a test breaks.
 		silent: 'passed-only',
 		// An analysis runs in a thread of its own, which takes a while to start on a busy machine.

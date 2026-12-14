@@ -161,6 +161,15 @@ pnpm test:e2e
 docker compose -f nifi-analyzer/test/e2e/docker-compose.yml --profile '*' down -v
 ```
 
+Whether AI models understand the tools is tested with real ones, through [OpenRouter](https://openrouter.ai), against the same containers. A script plays the person who approves or rejects, and the model only gets the tools:
+
+```bash
+export OPENROUTER_API_KEY=...            # never in a file of this repository
+MODELS=openai/gpt-6-luna pnpm test:models
+```
+
+This costs money, $0.01 to $0.05 for one cheap model, and sends the made-up data of the containers to OpenRouter. It stops when the key has spent `MODELS_BUDGET` dollars in total (`0.5`). `MODELS` takes several names separated by commas, and `MODELS_NIFI` is `v1`, `v2` or `cluster`. The conversations are kept in `data/models`. Read them too: a model can pass every check and still explain something badly.
+
 To use a newer NiFi Analyzer:
 
 ```bash

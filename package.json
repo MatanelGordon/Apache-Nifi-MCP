@@ -22,7 +22,8 @@
 		"test": "vitest run",
 		"test:coverage": "vitest run --coverage",
 		"test:browser": "vite build && vitest run --config vitest.browser.config.ts",
-		"test:e2e": "vitest run --config vitest.e2e.config.ts"
+		"test:e2e": "vitest run --config vitest.e2e.config.ts",
+		"test:models": "vitest run --config vitest.models.config.ts"
 	},
 	"keywords": [
 		"nifi",
