@@ -114,7 +114,7 @@ describe('a change', () => {
 		expect(headline('done')).toBe('Approved and done.');
 		expect(headline('rejected')).toContain('Nothing was changed');
 		expect(headline('expired')).toContain('Nothing was changed');
-		expect(headline('failed')).toContain('Earlier steps stay in place');
+		expect(headline('failed')).toContain('Steps that are done stay done');
 	});
 
 	it('shows what came of each step', () => {
@@ -128,8 +128,8 @@ describe('a change', () => {
 	});
 
 	it('is put to the person as a question with warnings and the reason', () => {
-		expect(approvalQuestion(aChange())).toBe('Allow this change to NiFi?\n\nStop processor “A” in NiFi Flow');
+		expect(approvalQuestion(aChange())).toBe('Allow this change to NiFi?\n\nAsked by the AI client “AI”.\n\nStop processor “A” in NiFi Flow');
 		const two = aChange({ reason: 'It is stuck', steps: [{ summary: 'One', warnings: ['Careful.'], state: 'waiting', result: null }, { summary: 'Two', warnings: [], state: 'waiting', result: null }] });
-		expect(approvalQuestion(two)).toBe('Allow this change to NiFi?\n\n1. One\n   Note: Careful.\n2. Two\n\nReason given: It is stuck');
+		expect(approvalQuestion(two)).toBe('Allow this change to NiFi?\n\nAsked by the AI client “AI”.\n\n1. One\n   Note: Careful.\n2. Two\n\nReason given by the AI client:\nIt is stuck');
 	});
 });

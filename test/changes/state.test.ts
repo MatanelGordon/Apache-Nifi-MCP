@@ -61,6 +61,24 @@ describe('a processor', () => {
 		expect(reads() - before).toBe(3);
 	});
 
+	it('is done when NiFi accepted it but the new component state cannot be read', async () => {
+		const { nifi, ids } = await sample();
+		const change = await plan(nifi, 'Slow enrich', 'stop');
+		const path = new RegExp(`/processors/${ids.slowId}$`);
+		nifi.fail({ method: 'GET', path, times: 1 }, { method: 'GET', path, status: 503, body: 'busy' });
+		expect(await change.run()).toContain('NiFi accepted the change, but its new state could not be read (busy).');
+		expect(nifi.flow.processors.get(ids.slowId)?.state).toBe('STOPPED');
+	});
+
+	it('tells that it was stopped when only the disabling fails', async () => {
+		const { nifi, ids } = await sample();
+		const change = await plan(nifi, 'Slow enrich', 'disable');
+		const path = new RegExp(`/processors/${ids.slowId}$`);
+		nifi.fail({ method: 'GET', path, times: 2 }, { method: 'GET', path, status: 503, body: 'busy' });
+		expect((await failureOf(change.run())).message).toMatch(/NiFi accepted the change, but its new state could not be read \(busy\)\. Disabling it failed: busy$/);
+		expect(nifi.flow.processors.get(ids.slowId)?.state).toBe('STOPPED');
+	});
+
 	it.each<[Action, string, string]>([
 		['start', 'Slow enrich', 'is already running'], ['stop', 'Call billing API', 'is not running (invalid)'], ['enable', 'Slow enrich', 'is not disabled (running)'],
 		['start', 'Off', 'is disabled. Enable it first.'], ['disable', 'Off', 'is already disabled'],
@@ -104,7 +122,7 @@ describe('a process group', () => {
 	it('is stopped with everything in it, and the numbers are told before and after', async () => {
 		const { nifi } = await sample();
 		const change = await plan(nifi, 'Deliver', 'stop');
-		expect(change).toMatchObject({ summary: 'Stop everything in process group “Deliver” in NiFi Flow: 3 components', warnings: [] });
+		expect(change).toMatchObject({ summary: 'Stop everything in process group “Deliver” in NiFi Flow: 3 components — “Slow enrich”, “Audit log”, “in”', warnings: [] });
 		expect(await change.run()).toBe('Process group “Deliver” in NiFi Flow now has 0 running, 3 stopped, 0 invalid, 0 disabled');
 	});
 
@@ -117,7 +135,7 @@ describe('a process group', () => {
 		const { nifi, ids } = await sample();
 		expect((await plan(nifi, 'Billing', 'disable')).warnings).toEqual(['2 running components are skipped. Stop them first to disable them too.']);
 		nifi.flow.updateProcessor(ids.tickId, { state: 'STOPPED' });
-		expect((await plan(nifi, 'Billing', 'start')).warnings).toEqual(['1 invalid components are skipped.']);
+		expect((await plan(nifi, 'Billing', 'start')).warnings).toEqual(['1 invalid component is skipped.']);
 	});
 
 	it('is enabled again', async () => {
@@ -127,9 +145,54 @@ describe('a process group', () => {
 		expect(nifi.flow.processors.get(ids.tickId)?.state).toBe('STOPPED');
 	});
 
+	it('names up to five affected components and says how many more there are', async () => {
+		const { nifi } = await sample();
+		const group = nifi.flow.addGroup({ name: 'Large' });
+		for (let index = 1; index <= 17; index++) nifi.flow.addProcessor({ groupId: group.id, name: `Waiting ${index}` });
+		const change = await plan(nifi, group.id, 'start');
+		expect(change.summary).toContain('17 components — “Waiting 1”, “Waiting 2”, “Waiting 3”, “Waiting 4”, “Waiting 5”, and 12 more');
+	});
+
+	it('is changed by naming every component, so that NiFi never picks others', async () => {
+		const { nifi, ids } = await sample();
+		const waiting = nifi.flow.addProcessor({ groupId: ids.deliverId, name: 'Waiting' });
+		nifi.flow.addProcessor({ groupId: ids.deliverId, name: 'Not ready', validationErrors: ['A value is missing.'] });
+		const change = await plan(nifi, 'Deliver', 'start');
+		expect(change).toMatchObject({ summary: expect.stringContaining('1 component — “Waiting”'), warnings: ['1 invalid component is skipped.'] });
+		await change.run();
+		const sent = nifi.requests.find(request => request.method === 'PUT');
+		expect(sent?.body).toMatchObject({ state: 'RUNNING', components: { [waiting.id]: { version: waiting.revision } } });
+		expect(Object.keys((sent?.body as { components: object }).components)).toEqual([waiting.id]);
+	});
+
+	it('is not changed at all when one component was edited after the plan', async () => {
+		const { nifi, ids } = await sample();
+		const change = await plan(nifi, 'Deliver', 'stop');
+		nifi.flow.updateProcessor(ids.slowId, { name: 'Other work' });
+		expect((await failureOf(change.run())).name).toBe('NiFiError');
+		expect(nifi.flow.processors.get(ids.auditId)?.state).toBe('RUNNING');
+	});
+
+	it('leaves out what the NiFi user may not operate, and says so', async () => {
+		const { nifi, ids } = await sample();
+		const secret = nifi.flow.addProcessor({ groupId: ids.deliverId, name: 'Secret', state: 'RUNNING', readable: false });
+		const change = await plan(nifi, 'Deliver', 'stop');
+		expect(change).toMatchObject({ summary: expect.stringContaining(': 3 components — '), warnings: ['1 component is skipped, because this NiFi user may not stop it.'] });
+		expect(await change.run()).toContain('now has 1 running, 3 stopped');
+		expect(nifi.flow.processors.get(secret.id)?.state).toBe('RUNNING');
+		expect(await refusal(nifi, 'Deliver', 'stop')).toMatch(/There is nothing to stop .* This NiFi user may not stop 1 of them\./);
+	});
+
 	it('is left alone when there is nothing to do', async () => {
 		const { nifi } = await sample();
 		expect(await refusal(nifi, 'Deliver', 'start')).toBe('There is nothing to start in process group “Deliver” in NiFi Flow (3 running, 0 stopped, 0 invalid, 0 disabled).');
+	});
+
+	it('is done when NiFi accepted it but the new group state cannot be read', async () => {
+		const { nifi, ids } = await sample();
+		const change = await plan(nifi, 'Deliver', 'stop');
+		nifi.fail({ method: 'GET', path: new RegExp(`/process-groups/${ids.deliverId}$`), status: 503, body: 'busy' });
+		expect(await change.run()).toContain('NiFi accepted the change, but its new state could not be read (busy).');
 	});
 });
 
@@ -153,6 +216,15 @@ describe('a controller service', () => {
 		expect(await refusal(nifi, 'Orders database', 'start')).toContain('cannot be started. Use enable or disable.');
 		expect(await refusal(nifi, 'Orders database', 'enable')).toContain('is already enabled');
 		expect(await refusal(nifi, 'Broken', 'enable')).toContain('cannot be enabled until this is fixed:\n- URL is required');
+	});
+
+	it('is done when NiFi accepted it but the new service state cannot be read', async () => {
+		const { nifi } = await sample();
+		const service = nifi.flow.addService({ name: 'Cache' });
+		const change = await plan(nifi, service.id, 'enable');
+		const path = new RegExp(`/controller-services/${service.id}$`);
+		nifi.fail({ method: 'GET', path, times: 1 }, { method: 'GET', path, status: 503, body: 'busy' });
+		expect(await change.run()).toContain('NiFi accepted the change, but its new state could not be read (busy).');
 	});
 });
 

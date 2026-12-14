@@ -135,13 +135,14 @@ const CHANGE_HEADLINES: Readonly<Record<ChangeRequest['state'], string>> = {
 	done: 'Approved and done.',
 	rejected: 'The user rejected this. Nothing was changed. Ask what they would like instead.',
 	expired: 'Nobody approved this in time. Nothing was changed.',
-	failed: 'Approved, but a step failed. Earlier steps stay in place.',
+	failed: 'Approved, but it did not work. Steps that are done stay done.',
 };
 
-/** What the person sees in their AI client before they accept. */
+/** What the person sees in their AI client before they accept. The name and the reason are only what that client claims. */
 export function approvalQuestion(request: ChangeRequest): string {
 	const steps = request.steps.map((step, i) => `${request.steps.length > 1 ? `${i + 1}. ` : ''}${step.summary}${step.warnings.map(w => `\n   Note: ${w}`).join('')}`);
-	return `Allow this change to NiFi?\n\n${steps.join('\n')}${request.reason ? `\n\nReason given: ${request.reason}` : ''}`;
+	const reason = request.reason ? `\n\nReason given by the AI client:\n${request.reason}` : '';
+	return `Allow this change to NiFi?\n\nAsked by the AI client “${request.requestedBy}”.\n\n${steps.join('\n')}${reason}`;
 }
 
 function section<T>(title: string, items: readonly T[], line: (item: T) => string): string {

@@ -38,8 +38,11 @@ it('a person approves what an AI client asks for, and only then NiFi changes', a
 	await signIn(page, nifi.url);
 	const ai = await connectAi(page, app.url);
 	const answer = ai.call('nifi_set_state', { component: 'Slow enrich', action: 'stop', reason: 'It blocks the flow.' });
+	await page.getByText(/The AI client “.+” asks to change NiFi\./).waitFor();
 	await page.getByRole('link', { name: 'Review' }).click();
 	await page.getByRole('heading', { name: /Stop processor “Slow enrich”/ }).waitFor();
+	await page.getByText(/Asked by the AI client “.+”/).waitFor();
+	await page.getByText('Reason given by the AI client:').waitFor();
 	expect(nifi.flow.processors.get(ids.slowId)?.state).toBe('RUNNING');
 
 	await page.getByRole('button', { name: 'Approve' }).click();

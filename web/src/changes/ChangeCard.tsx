@@ -43,11 +43,11 @@ export function ChangeCard({ change, onDecided, isInPlace = false }: ChangeCardP
 			</header>
 			<div className="panel-body stack">
 				<p className="muted">
-					Asked by {change.requestedBy}, {dateTime(change.createdAt)}
+					Asked by the AI client “{change.requestedBy}”, {dateTime(change.createdAt)}
 					{change.decidedVia && `. ${change.state === 'rejected' ? 'Rejected' : 'Approved'} ${change.decidedVia === 'web' ? 'on this page' : 'in the AI client'}`}
 					{isWaiting && <>. <TimeLeft until={change.expiresAt} /></>}
 				</p>
-				{change.reason && <blockquote className="change-reason">{change.reason}</blockquote>}
+				{change.reason && <div><p className="muted">Reason given by the AI client:</p><blockquote className="change-reason">{change.reason}</blockquote></div>}
 				<ChangeSteps steps={change.steps} isSingle={change.steps.length === 1} />
 				{change.error && <Failure error={change.error} />}
 				{isWaiting && <Decision change={change} onDecided={onDecided} />}

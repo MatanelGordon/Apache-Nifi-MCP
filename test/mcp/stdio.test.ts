@@ -39,7 +39,7 @@ describe('the bridge for AI clients that start a program', () => {
 		expect(ai.client.getServerVersion()?.name).toBe('nifi-mcp');
 		expect((await ai.call('nifi_overview')).text).toContain('NiFi 1.28.0');
 		expect((await ai.call('nifi_create_group', { name: 'Archive' })).text).toContain('Approved and done.');
-		expect(ai.questions).toEqual(['Allow this change to NiFi?\n\nCreate process group “Archive” in process group “NiFi Flow”']);
+		expect(ai.questions).toEqual(['Allow this change to NiFi?\n\nAsked by the AI client “test client”.\n\nCreate process group “Archive” in process group “NiFi Flow”']);
 		expect([...nifi.flow.groups.values()].map(group => group.name)).toContain('Archive');
 	});
 

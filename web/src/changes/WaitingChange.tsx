@@ -12,7 +12,7 @@ export function WaitingChange({ change, others }: { readonly change: ChangeReque
 		<section className="waiting-banner" aria-live="polite">
 			<Icon name="clock" size={18} />
 			<p>
-				<strong>{change.requestedBy} asks to change NiFi.</strong>{' '}
+				<strong>The AI client “{change.requestedBy}” asks to change NiFi.</strong>{' '}
 				{first?.summary}{more > 0 && ` and ${plural(more, 'more step')}`}{others > 0 && ` (${plural(others, 'more request')})`}
 			</p>
 			<a className="button small" {...linkTo('changes')}>Review</a>

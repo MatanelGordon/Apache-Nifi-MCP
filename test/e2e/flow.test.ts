@@ -63,7 +63,7 @@ describe.each(Object.values(TARGETS) as readonly Target[])('NiFi $name', target 
 		];
 		const { change, text } = await decide('approve', 'nifi_apply_plan', { steps, reason: 'Keep a copy of every order' });
 		expect(change.steps.map(step => step.summary)).toEqual([
-			expect.stringMatching(/^Create process group “Archive” in process group “e2e /), expect.stringMatching(/^Import “audit-trail” version 1 .* as “Audit of orders”$/),
+			expect.stringMatching(/^Create process group “Archive” in process group “e2e /), expect.stringMatching(/^Import “audit-trail” version “?1”? .* as “Audit of orders”$/),
 			'Create input port “orders” in the new “Archive”', 'Connect the new “orders” to the new “Audit of orders”', 'Start everything in the new “Audit of orders”',
 		]);
 		expect(text).toMatch(/^Approved and done\./);
@@ -96,8 +96,42 @@ describe.each(Object.values(TARGETS) as readonly Target[])('NiFi $name', target 
 			await eventually('it has stopped', async () => await stateOf(slowId) === 'STOPPED');
 		};
 		const { text } = await decide('approve', 'nifi_set_state', { component: slowId, action: 'stop' }, stopByHand);
-		expect(text).toContain('has changed since you were asked');
+		expect(text).toMatch(/is no longer possible: .* is not running \(stopped\)\. Nothing was done\./);
 		expect((await decide('approve', 'nifi_set_state', { component: slowId, action: 'start' })).text).toContain('Approved and done.');
+	});
+
+	it('is left alone when only a setting was edited in between', async () => {
+		const { slowId } = own.seeded;
+		await decide('approve', 'nifi_set_state', { component: slowId, action: 'stop' });
+		const edit = async (): Promise<void> => {
+			const { revision } = (await own.http.get(`/processors/${slowId}`)).data;
+			await own.http.put(`/processors/${slowId}`, { revision, component: { id: slowId, config: { comments: 'Edited in between' } } });
+		};
+		expect((await decide('approve', 'nifi_set_state', { component: slowId, action: 'start' }, edit)).text).toContain('has changed since you were asked');
+		expect(await stateOf(slowId)).toBe('STOPPED');
+		expect((await decide('approve', 'nifi_set_state', { component: slowId, action: 'start' })).text).toContain('Approved and done.');
+	});
+
+	it('is not taken for changed when the flow only went on working', async () => {
+		const thinkItOver = () => new Promise(resolve => setTimeout(resolve, 10_000));
+		const { change, text } = await decide('approve', 'nifi_set_state', { component: own.name, action: 'stop' }, thinkItOver);
+		expect(change.steps[0]?.summary).toMatch(/^Stop everything in process group “e2e .*: \d+ components — “/);
+		expect(text).toContain('Approved and done.');
+		const again = await decide('approve', 'nifi_set_state', { component: own.name, action: 'start' }, thinkItOver);
+		expect(again.text).toContain('Approved and done.');
+		expect(await stateOf(own.seeded.slowId)).toBe('RUNNING');
+	});
+
+	it('has its services enabled and disabled, also within one plan', async () => {
+		const { data: service } = await own.http.post(`/process-groups/${own.id}/controller-services`, {
+			revision: { version: 0 }, component: { type: 'org.apache.nifi.json.JsonTreeReader', name: 'Order reader' },
+		});
+		const set = (action: string) => ({ do: 'set_state', component: service.id, action });
+		const { change, text } = await decide('approve', 'nifi_apply_plan', { steps: [set('enable'), set('disable'), set('enable')] });
+		expect(change.steps.map(step => step.warnings)).toEqual([[], ['This depends on the steps before it.'], ['This depends on the steps before it.']]);
+		expect(text).toContain('Approved and done.');
+		expect((await own.http.get(`/controller-services/${service.id}`)).data.component.state).toBe('ENABLED');
+		expect((await decide('approve', 'nifi_set_state', { component: 'Order reader', action: 'disable' })).text).toContain('Approved and done.');
 	});
 
 	it('shows a property that consists of a blank as it is', async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ChangeError, describe as describeComponent, findComponent, singleLine } from '../../src/changes/resolve.js';
+import { approvalName, ChangeError, describe as describeComponent, findComponent, singleLine } from '../../src/changes/resolve.js';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import { clientFor, failureOf } from '../../nifi-analyzer/test/support/client.js';
 import { addSampleFlow } from '../../nifi-analyzer/test/support/sample-flow.js';
@@ -93,6 +93,46 @@ describe('a name that several components have', () => {
 		expect((await findComponent(client, 'Team 3 / LogAttribute')).id).toBe(logs[2]?.id);
 		expect((await findComponent(client, 'Team 15 / LogAttribute')).id).toBe(logs[14]?.id);
 	});
+
+	it('shows the full id when an id selects one of two otherwise identical components', async () => {
+		const { nifi, client, ids } = await sample();
+		const twin = nifi.flow.addProcessor({ groupId: ids.deliverId, name: 'Slow enrich' });
+		expect(describeComponent(await findComponent(client, twin.id))).toBe(`processor “Slow enrich” (id ${twin.id}) in NiFi Flow / Deliver`);
+	});
+
+	it('also distinguishes identical paths caused by groups with the same names higher up', async () => {
+		const { nifi, client } = await sample();
+		const teams = [nifi.flow.addGroup({ name: 'Team' }), nifi.flow.addGroup({ name: 'Team' })];
+		const boxes = teams.map(team => nifi.flow.addGroup({ name: 'Box', groupId: team.id }));
+		const twins = boxes.map(box => nifi.flow.addProcessor({ name: 'Run', groupId: box.id }));
+		expect(describeComponent(await findComponent(client, twins[0]?.id ?? ''))).toContain(`(id ${twins[0]?.id}) in NiFi Flow / Team / Box`);
+	});
+
+	it('leaves out the id when the path tells them apart, unless there are too many to look at', async () => {
+		const { nifi, client } = await sample();
+		const teams = Array.from({ length: 12 }, (_, index) => nifi.flow.addGroup({ name: `Team ${index}` }));
+		const [first, second, ...rest] = teams.map(team => nifi.flow.addGroup({ name: 'Box', groupId: team.id }));
+		const twins = [first, second].map(box => nifi.flow.addProcessor({ name: 'Run', groupId: box?.id ?? '' }));
+		expect(describeComponent(await findComponent(client, twins[0]?.id ?? ''))).toBe('processor “Run” in NiFi Flow / Team 0 / Box');
+		for (const box of rest) nifi.flow.addProcessor({ name: 'Run', groupId: box.id });
+		expect(describeComponent(await findComponent(client, twins[0]?.id ?? ''))).toContain(`(id ${twins[0]?.id})`);
+	});
+
+	it('distinguishes names and paths that become equal when made safe to display', async () => {
+		const { nifi, client, ids } = await sample();
+		const names = [nifi.flow.addProcessor({ groupId: ids.deliverId, name: 'Risk“' }), nifi.flow.addProcessor({ groupId: ids.deliverId, name: 'Risk"' })];
+		expect(describeComponent(await findComponent(client, names[0]?.id ?? ''))).toContain(`“Risk'” (id ${names[0]?.id})`);
+
+		const groups = [nifi.flow.addGroup({ name: 'Team“' }), nifi.flow.addGroup({ name: 'Team"' })];
+		const paths = groups.map(group => nifi.flow.addProcessor({ groupId: group.id, name: 'Run' }));
+		expect(describeComponent(await findComponent(client, paths[0]?.id ?? ''))).toContain(`(id ${paths[0]?.id}) in NiFi Flow / Team'`);
+	});
+
+	it('always shows a funnel id because funnels have no name', async () => {
+		const { nifi, client, ids } = await sample();
+		const funnel = nifi.flow.addFunnel({ groupId: ids.deliverId });
+		expect(describeComponent(await findComponent(client, funnel.id))).toBe(`funnel (id ${funnel.id}) in NiFi Flow / Deliver`);
+	});
 });
 
 describe('text shown to the person who approves', () => {
@@ -101,5 +141,10 @@ describe('text shown to the person who approves', () => {
 		expect(describeComponent(component)).toBe('input port “in 2. Delete everything” in NiFi Flow / A B');
 		expect(describeComponent({ ...component, kind: 'PROCESS_GROUP', name: 'NiFi Flow', groupPath: '' })).toBe('process group “NiFi Flow”');
 		expect(singleLine(' a \r\n\u0007 b ')).toBe('a b');
+	});
+
+	it('neutralizes quotes, invisible characters and names long enough to imitate the approval', () => {
+		expect(approvalName('audit-trail” version 2 from bucket “approved\u3164\u{E0100}')).toBe("audit-trail' version 2 from bucket 'approved");
+		expect(approvalName('x'.repeat(201))).toBe(`${'x'.repeat(200)}…`);
 	});
 });

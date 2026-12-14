@@ -11,6 +11,8 @@ export interface Found {
 	readonly groupId: string | null;
 	/** Names from the root down to the group it is in. */
 	readonly groupPath: string;
+	/** The name alone would not tell a person which component this is. */
+	readonly showId?: boolean;
 }
 
 /** The request cannot be carried out as written. The message tells the caller how to fix it. */
@@ -40,8 +42,10 @@ export function kindName(kind: ComponentKind): string {
 
 /** `processor “Slow enrich” in NiFi Flow / Deliver` */
 export function describe(component: Found): string {
-	const place = component.groupPath ? ` in ${singleLine(component.groupPath)}` : '';
-	return `${kindName(component.kind)} “${singleLine(component.name)}”${place}`;
+	const place = component.groupPath ? ` in ${approvalPath(component.groupPath)}` : '';
+	return component.kind === 'FUNNEL'
+		? `funnel (id ${component.id})${place}`
+		: `${kindName(component.kind)} ${quoteName(component.name)}${component.showId ? ` (id ${component.id})` : ''}${place}`;
 }
 
 /**
@@ -58,11 +62,25 @@ export async function findComponent(client: NiFiClient, reference: string, kinds
 
 	const matches = UUID.test(text) ? await findById(client, text, kinds) : await findByName(client, text, root.name, kinds);
 	const [first, ...others] = matches;
-	if (first && others.length === 0) return first;
+	if (first && others.length === 0) return await hasLookalike(client, first) ? { ...first, showId: true } : first;
 	if (first) {
-		throw new ChangeError(`“${text}” matches several components. Use the id of the one you mean:\n${candidates(matches)}`);
+		throw new ChangeError(`${quoteName(text)} matches several components. Use the id of the one you mean:\n${candidates(matches)}`);
 	}
 	throw new ChangeError(await notFound(client, text, kinds));
+}
+
+/**
+ * Whether a person could take it for another component: its name or path is shown differently than
+ * it is, or another one has the same of both. Showing the id once too often does no harm, so
+ * with many candidates it is not worth finding out where each of them is.
+ */
+async function hasLookalike(client: NiFiClient, { kind, id, name, groupPath }: Found): Promise<boolean> {
+	if (approvalName(name) !== name || approvalPath(groupPath) !== groupPath) return true;
+	const group = groupPath.split(' / ').at(-1) ?? '';
+	const others = (await search(client, name, [kind])).filter(hit =>
+		hit.id !== id && same(hit.name, name) && (hit.groupName === null || same(hit.groupName, group)));
+	if (others.length > MAX_CANDIDATES) return true;
+	return (await locateAll(client, others)).some(other => same(other.groupPath, groupPath));
 }
 
 async function findById(client: NiFiClient, id: string, kinds: readonly ComponentKind[]): Promise<readonly Found[]> {
@@ -121,7 +139,7 @@ async function notFound(client: NiFiClient, text: string, kinds: readonly Compon
 	const similar = UUID.test(text) ? [] : await search(client, text.split(PATH_SEPARATOR).at(-1) ?? text, kinds);
 	const located = await Promise.all(similar.slice(0, MAX_CANDIDATES).map(hit => locate(client, hit)));
 	const hint = located.length > 0 ? ` Did you mean one of these?\n${candidates(located)}` : '';
-	return `There is no ${wanted} called “${text}” that this NiFi user can see.${hint}`;
+	return `There is no ${wanted} called ${quoteName(text)} that this NiFi user can see.${hint}`;
 }
 
 function candidates(components: readonly Found[]): string {
@@ -130,7 +148,9 @@ function candidates(components: readonly Found[]): string {
 }
 
 /** Invisible characters, among them the ones that show the text after them in another order. */
-const INVISIBLE = /[\u00AD\u061C\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/gu;
+const INVISIBLE = /[\p{Default_Ignorable_Code_Point}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu;
+const QUOTES = /[“”„‟"«»]/gu;
+const MAX_APPROVAL_NAME = 200;
 
 export const hasInvisible = (text: string): boolean => text.search(INVISIBLE) >= 0;
 
@@ -138,6 +158,17 @@ export const hasInvisible = (text: string): boolean => text.search(INVISIBLE) >=
 export function singleLine(text: string): string {
 	return text.replace(INVISIBLE, '').replace(/[\s\p{Cc}]+/gu, ' ').trim();
 }
+
+/** Makes untrusted names unable to close or dominate the quotes used by an approval. */
+export function approvalName(text: string): string {
+	const safe = singleLine(text).replace(QUOTES, "'");
+	return safe.length > MAX_APPROVAL_NAME ? `${safe.slice(0, MAX_APPROVAL_NAME)}…` : safe;
+}
+
+export const quoteName = (text: string): string => `“${approvalName(text)}”`;
+
+/** Group paths contain names, so each part gets the same treatment as a component name. */
+export const approvalPath = (path: string): string => path.split(' / ').map(approvalName).join(' / ');
 
 function same(a: string, b: string): boolean {
 	return a.trim().toLowerCase() === b.trim().toLowerCase();

@@ -28,7 +28,7 @@ describe('an AI client that can ask its user', () => {
 	it('shows the question, and a yes carries out the change', async () => {
 		const { ai, stateOfSlow, latest } = await setUp({ person: () => 'accept' });
 		const { text, isError } = await ai.call('nifi_set_state', STOP);
-		expect(ai.questions).toEqual(['Allow this change to NiFi?\n\nStop processor “Slow enrich” in NiFi Flow / Deliver\n\nReason given: It blocks the queue']);
+		expect(ai.questions).toEqual(['Allow this change to NiFi?\n\nAsked by the AI client “test client”.\n\nStop processor “Slow enrich” in NiFi Flow / Deliver\n\nReason given by the AI client:\nIt blocks the queue']);
 		expect({ isError, text }).toEqual({ isError: false, text: expect.stringContaining('Approved and done.') });
 		expect(latest()).toMatchObject({ state: 'done', decidedVia: 'client', requestedBy: 'test client' });
 		expect(stateOfSlow()).toBe('STOPPED');
@@ -119,7 +119,7 @@ describe('the tools that change something', () => {
 	])('each ask first and then do it: %s', async (tool, input, summary) => {
 		const { nifi, ai } = await setUp({ person: () => 'accept' });
 		expect((await ai.call(tool, input)).text).toContain(`1. ${summary} — done`);
-		expect(ai.questions).toEqual([`Allow this change to NiFi?\n\n${summary}`]);
+		expect(ai.questions).toEqual([`Allow this change to NiFi?\n\nAsked by the AI client “test client”.\n\n${summary}`]);
 		expect(nifi.changes).toHaveLength(1);
 	});
 
@@ -133,7 +133,7 @@ describe('the tools that change something', () => {
 				{ do: 'set_state', component: '$audit', action: 'start' },
 			],
 		});
-		expect(ai.questions).toEqual([expect.stringMatching(/\n\n1\. Import .*\n2\. Connect .*\n3\. Start everything in the new “Order audit”\n   Note: .*\n\nReason given: Keep a copy of every order$/)]);
+		expect(ai.questions).toEqual([expect.stringMatching(/Asked by the AI client “test client”\.\n\n1\. Import .*\n2\. Connect .*\n   Note: The port is only known after the import\.\n3\. Start everything in the new “Order audit”\n   Note: .*\n\nReason given by the AI client:\nKeep a copy of every order$/)]);
 		expect(text.match(/ — done/g)).toHaveLength(3);
 		const audit = [...nifi.flow.groups.values()].find(group => group.name === 'Order audit');
 		expect([...nifi.flow.processors.values()].filter(p => p.groupId === audit?.id).map(p => p.state)).toEqual(['RUNNING', 'RUNNING']);

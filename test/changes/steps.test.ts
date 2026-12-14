@@ -26,6 +26,7 @@ describe('a change step', () => {
 
 	it('do not create anything under a name that looks different than it is', () => {
 		expect(stepSchema.safeParse({ do: 'create_group', name: 'Archive\u202E' }).success).toBe(false);
+		expect(stepSchema.safeParse({ do: 'create_group', name: 'Archive” approved “' }).success).toBe(false);
 		expect(stepSchema.safeParse({ do: 'create_group', name: 'ארכיון' }).success).toBe(true);
 	});
 });

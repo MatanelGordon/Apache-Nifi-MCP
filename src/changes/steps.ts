@@ -5,7 +5,9 @@ import { hasInvisible } from './resolve.js';
 const oneLine = (max: number) => z.string().trim().min(1).max(max).regex(/^[^\p{Cc}\u2028\u2029]*$/u, 'must be a single line');
 const reference = oneLine(300);
 /** What is created must look in NiFi like it did in the approval. */
-const name = oneLine(200).refine(text => !hasInvisible(text), 'must not contain invisible characters');
+const name = oneLine(200)
+	.refine(text => !hasInvisible(text), 'must not contain invisible characters')
+	.refine(text => !/[“”]/u.test(text), 'must not contain curly double quotes');
 const alias = z.string().regex(/^[a-z][a-z0-9_]{0,30}$/i).optional()
 	.describe('A short label for what this step creates. Later steps in the same plan refer to it as $label.');
 

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { describeError, type NiFiClient } from 'nifi-analyzer';
 import type { ChangeRequest, ChangeStepInfo } from '../shared/api.js';
 import { planSteps, type PlannedStep } from './plan.js';
-import { singleLine, type Found } from './resolve.js';
+import { approvalName, singleLine, type Found } from './resolve.js';
 import type { Step } from './steps.js';
 
 export interface ChangeInput {
@@ -33,6 +33,7 @@ export interface ApprovalOptions {
 
 interface Entry {
 	readonly owner: string;
+	readonly client: NiFiClient;
 	readonly request: ChangeRequest;
 	readonly planned: readonly PlannedStep[];
 }
@@ -85,7 +86,8 @@ export function createApprovalStore(options: ApprovalOptions = {}): ApprovalStor
 	};
 
 	async function run(id: string): Promise<void> {
-		const planned = entries.get(id)?.planned ?? [];
+		const entry = entries.get(id);
+		const planned = entry?.planned ?? [];
 		const created = new Map<string, Found>();
 		const fail = (index: number, error: unknown, untouched: boolean): void => {
 			const message = `${describeError(error)}${untouched ? ' Nothing was done. Ask for the change again to see what it would do now.' : ''}`;
@@ -97,9 +99,18 @@ export function createApprovalStore(options: ApprovalOptions = {}): ApprovalStor
 			audit(id, 'failed');
 		};
 
-		const checks = await Promise.allSettled(planned.map(async step => step.verify?.()));
-		const changed = checks.findIndex(check => check.status === 'rejected');
-		if (changed >= 0) return fail(changed, (checks[changed] as PromiseRejectedResult).reason, true);
+		if (!entry) return;
+		let checked: readonly PlannedStep[];
+		try {
+			checked = await planSteps(entry.client, planned.map(step => step.step));
+		} catch (error) {
+			const described = describeError(error);
+			const mentioned = /^Step (\d+):\s*/u.exec(described);
+			const index = Math.max(0, Number(mentioned?.[1] ?? 1) - 1);
+			return fail(index, new Error(`Step ${index + 1} is no longer possible: ${described.replace(/^Step \d+:\s*/u, '')}`), true);
+		}
+		const difference = firstDifference(planned, checked);
+		if (difference) return fail(difference.index, new Error(difference.message), true);
 
 		for (const [index, step] of planned.entries()) {
 			patchStep(id, index, { state: 'running' });
@@ -116,6 +127,8 @@ export function createApprovalStore(options: ApprovalOptions = {}): ApprovalStor
 	}
 
 	function expire(id: string): void {
+		const timer = timers.get(id);
+		if (timer) clearTimeout(timer);
 		timers.delete(id);
 		if (entries.get(id)?.request.state !== 'waiting') return;
 		patch(id, { state: 'expired', finishedAt: Date.now() });
@@ -129,17 +142,20 @@ export function createApprovalStore(options: ApprovalOptions = {}): ApprovalStor
 
 	return {
 		async request(owner, client, input) {
-			const waiting = [...entries.values()].filter(entry => entry.owner === owner && entry.request.state === 'waiting');
-			if (waiting.length >= MAX_WAITING_PER_OWNER) throw new Error(`${waiting.length} changes already wait for approval. Decide on those first.`);
+			const waitingCount = () => [...entries.values()].filter(entry => entry.owner === owner && entry.request.state === 'waiting').length;
+			const before = waitingCount();
+			if (before >= MAX_WAITING_PER_OWNER) throw new Error(`${before} changes already wait for approval. Decide on those first.`);
 
 			const planned = await planSteps(client, input.steps);
+			const after = waitingCount();
+			if (after >= MAX_WAITING_PER_OWNER) throw new Error(`${after} changes already wait for approval. Decide on those first.`);
 			const now = Date.now();
 			const request: ChangeRequest = {
-				id: randomUUID(), state: 'waiting', reason: input.reason && singleLine(input.reason), requestedBy: singleLine(input.requestedBy),
+				id: randomUUID(), state: 'waiting', reason: input.reason && singleLine(input.reason), requestedBy: approvalName(input.requestedBy),
 				steps: planned.map(step => ({ summary: singleLine(step.summary), warnings: step.warnings.map(singleLine), state: 'waiting', result: null })),
 				createdAt: now, expiresAt: now + expiresAfterMs, decidedAt: null, decidedVia: null, finishedAt: null, error: null,
 			};
-			entries.set(request.id, { owner, request, planned });
+			entries.set(request.id, { owner, client, request, planned });
 			forgetOldest(owner);
 			const timer = setTimeout(() => expire(request.id), expiresAfterMs);
 			timer.unref();
@@ -150,6 +166,10 @@ export function createApprovalStore(options: ApprovalOptions = {}): ApprovalStor
 		decide(owner, id, decision, via) {
 			const entry = owned(owner, id);
 			if (entry?.request.state !== 'waiting') return false;
+			if (Date.now() >= entry.request.expiresAt) {
+				expire(id);
+				return false;
+			}
 			clearTimeout(timers.get(id));
 			timers.delete(id);
 			const decidedAt = Date.now();
@@ -184,6 +204,18 @@ export function createApprovalStore(options: ApprovalOptions = {}): ApprovalStor
 			timers.clear();
 		},
 	};
+}
+
+function firstDifference(before: readonly PlannedStep[], after: readonly PlannedStep[]): { readonly index: number; readonly message: string } | null {
+	for (let index = 0; index < before.length; index++) {
+		const old = before[index];
+		const now = after[index];
+		if (!old || !now) return { index, message: `Step ${index + 1} has changed since you were asked: the plan has a different number of steps.` };
+		if (old.summary !== now.summary) return { index, message: `Step ${index + 1} has changed since you were asked: its description is now ${JSON.stringify(now.summary)}.` };
+		if (JSON.stringify(old.warnings) !== JSON.stringify(now.warnings)) return { index, message: `Step ${index + 1} has changed since you were asked: its warnings are different.` };
+		if (old.basis !== now.basis) return { index, message: `Step ${index + 1} has changed since you were asked: the NiFi components it relies on are different.` };
+	}
+	return before.length === after.length ? null : { index: before.length, message: `Step ${before.length + 1} has changed since you were asked: the plan has a different number of steps.` };
 }
 
 function isFinished(request: ChangeRequest | undefined): boolean {

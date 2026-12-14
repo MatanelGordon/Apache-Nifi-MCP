@@ -48,9 +48,17 @@ export async function setComponentState(client: NiFiClient, kind: RunnableKind, 
 	await change(client.put(`${path}/run-status`, { revision, state }));
 }
 
-/** Applies to everything inside the group, at every level. NiFi skips what cannot change. */
-export async function setGroupState(client: NiFiClient, groupId: string, state: RunState | 'ENABLED'): Promise<void> {
-	await change(client.put(`/flow/process-groups/${groupId}`, { id: groupId, state }));
+/**
+ * Changes exactly the given components of a group, at any level. NiFi refuses all of it when one has another revision.
+ *
+ * Without the list NiFi would pick the components itself. NiFi 2 then also takes the invalid ones: they start
+ * on their own as soon as they are valid, and until then it refuses to start the group again.
+ */
+export async function setGroupState(
+	client: NiFiClient, groupId: string, state: RunState | 'ENABLED', items: ReadonlyArray<{ readonly id: string; readonly revision: number }>
+): Promise<void> {
+	const components = Object.fromEntries(items.map(({ id, revision }) => [id, { version: revision }]));
+	await change(client.put(`/flow/process-groups/${groupId}`, { id: groupId, state, components }));
 }
 
 export async function setServiceState(client: NiFiClient, id: string, state: 'ENABLED' | 'DISABLED'): Promise<void> {

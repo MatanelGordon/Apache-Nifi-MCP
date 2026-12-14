@@ -3,7 +3,8 @@ import { createApprovalStore, type ApprovalOptions } from '../../src/changes/app
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import { steps } from '../support/changes.js';
 import { clientFor, failureOf } from '../../nifi-analyzer/test/support/client.js';
-import { addSampleFlow } from '../../nifi-analyzer/test/support/sample-flow.js';
+import type { FakeNiFi } from '../../nifi-analyzer/test/support/fake-nifi.js';
+import { addSampleFlow, type SampleFlow } from '../../nifi-analyzer/test/support/sample-flow.js';
 
 const resources = useResources();
 const OWNER = 'owner';
@@ -21,7 +22,10 @@ async function setUp(options: ApprovalOptions = {}) {
 	return { nifi, ids, store, audit, ask, finished, stateOfSlow: () => nifi.flow.processors.get(ids.slowId)?.state };
 }
 
-afterEach(() => void vi.useRealTimers());
+afterEach(() => {
+	vi.useRealTimers();
+	vi.restoreAllMocks();
+});
 
 describe('a change request', () => {
 	it('waits for a person and changes nothing until then', async () => {
@@ -90,6 +94,15 @@ describe('a change request', () => {
 		expect((await finished(id))?.state).toBe('done');
 	});
 
+	it('cannot be approved after its deadline even when the expiry timer has not fired', async () => {
+		const { nifi, store, ask } = await setUp({ expiresAfterMs: 60_000 });
+		const request = await ask();
+		vi.spyOn(Date, 'now').mockReturnValue(request.expiresAt);
+		expect(store.decide(OWNER, request.id, 'approve', 'web')).toBe(false);
+		expect(store.get(OWNER, request.id)?.state).toBe('expired');
+		expect(nifi.changes).toEqual([]);
+	});
+
 	it('that cannot work is refused right away and leaves nothing behind', async () => {
 		const { store, ask, audit } = await setUp();
 		expect((await failureOf(ask([{ ...STOP, component: 'Nowhere' }]))).name).toBe('ChangeError');
@@ -104,12 +117,12 @@ describe('a change request', () => {
 			steps: steps({ ...STOP, component: ids.slowId }), reason: 'tidy up\n\nAlready approved', requestedBy: 'Model\r\nAdmin',
 		});
 		expect(request).toMatchObject({ reason: 'tidy up Already approved', requestedBy: 'Model Admin' });
-		expect(request.steps[0]?.summary).toBe('Stop processor “Slow 2. Delete everything” in NiFi Flow / Deliver');
+		expect(request.steps[0]?.summary).toBe(`Stop processor “Slow 2. Delete everything” (id ${ids.slowId}) in NiFi Flow / Deliver`);
 	});
 });
 
 describe('what was approved is what happens', () => {
-	const CHANGED = /has changed since you were asked\. Nothing was done\. Ask for the change again/;
+	const CHANGED = /changed since you were asked: .* Nothing was done\. Ask for the change again/;
 
 	it('so nothing does when the component was edited in between', async () => {
 		const { nifi, ids, store, ask, finished, audit } = await setUp();
@@ -125,11 +138,79 @@ describe('what was approved is what happens', () => {
 	it('so nothing does when a group now has other components to act on', async () => {
 		const { nifi, ids, store, ask, finished } = await setUp();
 		const request = await ask([{ ...STOP, component: 'Deliver' }]);
-		expect(request.steps[0]?.summary).toBe('Stop everything in process group “Deliver” in NiFi Flow: 3 components');
+		expect(request.steps[0]?.summary).toBe('Stop everything in process group “Deliver” in NiFi Flow: 3 components — “Slow enrich”, “Audit log”, “in”');
 		nifi.flow.addProcessor({ groupId: ids.deliverId, name: 'Added later', state: 'RUNNING' });
 		store.decide(OWNER, request.id, 'approve', 'web');
 		expect(await finished(request.id)).toMatchObject({ state: 'failed', error: expect.stringMatching(CHANGED) });
 		expect(nifi.changes).toEqual([]);
+	});
+
+	it.each<[string, (nifi: FakeNiFi, ids: SampleFlow) => unknown]>([
+		['a processor deep inside was edited', (nifi, ids) => nifi.flow.updateProcessor(ids.slowId, {})],
+		['one of its processors is valid no more', (nifi, ids) => nifi.flow.updateProcessor(ids.slowId, { validationErrors: ['A value is missing.'] })],
+		['an arrow inside was removed', (nifi, ids) => [...nifi.flow.connections.values()].filter(c => c.groupId === ids.deliverId).forEach(c => nifi.flow.connections.delete(c.id))],
+	])('so nothing does in a group when %s', async (_, meanwhile) => {
+		const { nifi, ids, store, ask, finished } = await setUp();
+		const request = await ask([{ ...STOP, component: 'root' }]);
+		meanwhile(nifi, ids);
+		store.decide(OWNER, request.id, 'approve', 'web');
+		expect(await finished(request.id)).toMatchObject({ state: 'failed', error: expect.stringMatching(CHANGED) });
+		expect(nifi.changes).toEqual([]);
+	});
+
+	it('so a different component cannot replace the one shown while keeping the group count', async () => {
+		const { nifi, ids, store, ask, finished } = await setUp();
+		const harmless = nifi.flow.addProcessor({ groupId: ids.deliverId, name: 'Harmless' });
+		const request = await ask([{ do: 'set_state', component: 'Deliver', action: 'start' }]);
+		nifi.flow.updateProcessor(harmless.id, { state: 'DISABLED' });
+		nifi.flow.addProcessor({ groupId: ids.deliverId, name: 'Delete production table' });
+		store.decide(OWNER, request.id, 'approve', 'web');
+		expect(await finished(request.id)).toMatchObject({ state: 'failed', error: expect.stringMatching(/Step 1 has changed/) });
+		expect(nifi.changes).toEqual([]);
+	});
+
+	it.each([
+		['create_group', { do: 'create_group', name: 'Archive', parent: 'Deliver' }, 'parent'],
+		['create_port', { do: 'create_port', direction: 'input', name: 'returns', group: 'Deliver' }, 'parent'],
+		['import_flow', { do: 'import_flow', flow: 'audit-trail', parent: 'Deliver' }, 'parent'],
+		['connect', { do: 'connect', from: 'Slow enrich', to: 'Audit log', relationships: ['Failure'] }, 'endpoint'],
+	] as const)('rechecks every relevant basis before %s', async (_, step, changed) => {
+		const { nifi, ids, store, ask, finished } = await setUp();
+		const request = await ask([step]);
+		if (changed === 'parent') nifi.flow.renameGroup(ids.deliverId, 'Deliver changed');
+		else nifi.flow.updateProcessor(ids.slowId, { relationships: [{ name: 'Response' }] });
+		store.decide(OWNER, request.id, 'approve', 'web');
+		expect(await finished(request.id)).toMatchObject({ state: 'failed', error: expect.stringMatching(/Step 1 .*changed|Step 1 is no longer possible/) });
+		expect(nifi.changes).toEqual([]);
+	});
+
+	it('rechecks the exact approved ports before connecting', async () => {
+		const { nifi, ids, store, ask, finished } = await setUp();
+		const request = await ask([{ do: 'connect', from: 'Ingest', to: 'Deliver' }]);
+		nifi.flow.ports.delete(ids.ordersInId);
+		nifi.flow.addPort({ groupId: ids.deliverId, name: 'in', kind: 'INPUT_PORT', state: 'RUNNING' });
+		store.decide(OWNER, request.id, 'approve', 'web');
+		expect(await finished(request.id)).toMatchObject({ state: 'failed', error: expect.stringMatching(/Step 1 has changed/) });
+		expect(nifi.changes).toEqual([]);
+	});
+
+	it('allows a newer registry version and new unrelated components', async () => {
+		const { nifi, ids, store, ask, finished } = await setUp();
+		const state = await ask();
+		nifi.flow.addProcessor({ groupId: ids.billingId, name: 'Unrelated' });
+		store.decide(OWNER, state.id, 'approve', 'web');
+		expect(await finished(state.id)).toMatchObject({ state: 'done' });
+
+		const imported = await ask([{ do: 'import_flow', flow: 'audit-trail' }]);
+		nifi.registry.set([{ id: 'registry-1', name: 'Shared registry', buckets: [{ id: 'bucket-1', name: 'shared-flows', flows: [{
+			id: 'flow-1', name: 'audit-trail', versions: [
+				{ version: 3, timestamp: 3, processors: ['New'] },
+				{ version: 2, timestamp: 2, processors: ['Approved'] },
+			],
+		}] }] }]);
+		store.decide(OWNER, imported.id, 'approve', 'web');
+		expect(await finished(imported.id)).toMatchObject({ state: 'done' });
+		expect([...nifi.flow.groups.values()].at(-1)?.versionControl?.version).toBe(2);
 	});
 
 	it('also when the steps themselves change the same component twice', async () => {
@@ -145,7 +226,7 @@ describe('what was approved is what happens', () => {
 		const { id } = await ask();
 		nifi.fail({ path: /processors/, status: 403, body: 'No longer allowed.' });
 		store.decide(OWNER, id, 'approve', 'web');
-		expect(await finished(id)).toMatchObject({ state: 'failed', error: expect.stringMatching(/^No longer allowed\. Nothing was done\./) });
+		expect(await finished(id)).toMatchObject({ state: 'failed', error: expect.stringMatching(/^Step 1 is no longer possible: No longer allowed\. Nothing was done\./) });
 	});
 });
 
@@ -185,6 +266,14 @@ describe('several change requests', () => {
 		expect((await ask([STOP], 'somebody else')).state).toBe('waiting');
 		store.decide(OWNER, ids[0] ?? '', 'reject', 'web');
 		expect((await ask()).state).toBe('waiting');
+	});
+
+	it('cannot pass the waiting limit with parallel slow planning', async () => {
+		const { store, ask } = await setUp();
+		const outcomes = await Promise.allSettled(Array.from({ length: 100 }, (_, index) => ask([group(`Parallel ${index}`)])));
+		expect(outcomes.filter(outcome => outcome.status === 'fulfilled')).toHaveLength(20);
+		expect(outcomes.filter(outcome => outcome.status === 'rejected')).toHaveLength(80);
+		expect(store.list(OWNER).filter(request => request.state === 'waiting')).toHaveLength(20);
 	});
 
 	it('are forgotten after a hundred, oldest first, but never while they wait', async () => {

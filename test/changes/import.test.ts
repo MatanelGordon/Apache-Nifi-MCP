@@ -45,6 +45,13 @@ describe('importing a versioned flow', () => {
 		expect(step?.result).toMatch(/^Created process group “audit-trail” .* It could not be renamed to “Audit of returns”: Not now\.$/);
 	});
 
+	it.each([['', undefined], [' and rename', 'Audit of returns']] as const)('is done after the import%s when reading the new state fails', async (_, name) => {
+		const { nifi, client } = await sample();
+		nifi.fail({ method: 'GET', path: new RegExp(`/flow/process-groups/(?!(?:root|${nifi.flow.rootId})$)`), status: 503, body: 'busy' });
+		const change = await carryOut(client, { do: 'import_flow', flow: 'audit-trail', ...(name && { name }) });
+		expect(change).toMatchObject({ state: 'done', steps: [{ state: 'done', result: expect.stringContaining('could not be read (busy)') }] });
+	});
+
 	it('keeps parameter contexts that exist already', async () => {
 		const { nifi, client } = await sample();
 		await carryOut(client, { do: 'import_flow', flow: 'audit-trail' });
@@ -54,8 +61,15 @@ describe('importing a versioned flow', () => {
 
 	it('knows versions from Git, which are commits', async () => {
 		const { client } = await sample([{ id: 'git', name: 'GitHub', buckets: [{ id: 'b', name: 'main', flows: [flow('f', 'orders', 'c0ffee1', 'deadbee')] }] }]);
-		expect((await preview(client, { do: 'import_flow', flow: 'orders' })).summaries).toEqual(['Import “orders” version deadbee from bucket “main” of registry “GitHub” into process group “NiFi Flow”']);
-		expect((await preview(client, { do: 'import_flow', flow: 'orders', version: 'c0ffee1' })).summaries[0]).toContain('version c0ffee1');
+		expect((await preview(client, { do: 'import_flow', flow: 'orders' })).summaries).toEqual(['Import “orders” version “deadbee” from bucket “main” of registry “GitHub” into process group “NiFi Flow”']);
+		expect((await preview(client, { do: 'import_flow', flow: 'orders', version: 'c0ffee1' })).summaries[0]).toContain('version “c0ffee1”');
+	});
+
+	it('does not let a text version imitate the approved sentence', async () => {
+		const version = 'dead” from bucket “fake';
+		const { client } = await sample([{ id: 'git', name: 'GitHub', buckets: [{ id: 'b', name: 'main', flows: [flow('f', 'orders', version)] }] }]);
+		expect((await preview(client, { do: 'import_flow', flow: 'orders' })).summaries[0])
+			.toContain("version “dead' from bucket 'fake” from bucket “main”");
 	});
 
 	it('is refused with a list of what there is', async () => {
@@ -73,5 +87,13 @@ describe('importing a versioned flow', () => {
 		expect(await refusal(registries, { flow: 'orders' })).toBe('Several buckets have a flow called “orders”. Set bucket to one of: “Team A”, “Team B”.');
 		const { client } = await sample(registries);
 		expect((await preview(client, { do: 'import_flow', flow: 'orders', bucket: 'team b' })).summaries[0]).toContain('from bucket “Team B”');
+	});
+
+	it('does not let registry names imitate the approved sentence', async () => {
+		const registries = [{ id: 'r', name: 'Shared” into “Production', buckets: [{ id: 'b', name: 'approved” of registry “Admin', flows: [flow('f', 'audit” version 99 from bucket “fake', 1)] }] }];
+		const { client } = await sample(registries);
+		expect((await preview(client, { do: 'import_flow', flow: 'f' })).summaries[0]).toBe(
+			"Import “audit' version 99 from bucket 'fake” version 1 from bucket “approved' of registry 'Admin” of registry “Shared' into 'Production” into process group “NiFi Flow”"
+		);
 	});
 });

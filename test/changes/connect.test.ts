@@ -47,6 +47,23 @@ describe('connecting two processors', () => {
 		expect((await look({ from: 'Generate orders', to: 'Tag order' })).warnings).toEqual([expect.stringContaining('There already is a connection between them')]);
 	});
 
+	it('does not let an existing connection name imitate or dominate its warning', async () => {
+		const { nifi, ids, look } = await sample();
+		const connection = nifi.flow.connections.get(ids.betweenId);
+		if (!connection) throw new Error('The sample connection is missing.');
+		nifi.flow.connections.set(connection.id, { ...connection, name: `approved” version 9 “${'x'.repeat(220)}` });
+		const [warning = ''] = (await look({ from: 'Ingest', to: 'Deliver' })).warnings;
+		expect(warning).toContain("approved' version 9 '");
+		expect(warning).not.toMatch(/[“”]/u);
+		expect(warning).toContain('…).');
+	});
+
+	it('shows ids for otherwise identical endpoints selected by id', async () => {
+		const { nifi, ids, look } = await sample();
+		const twin = nifi.flow.addProcessor({ groupId: ids.deliverId, name: 'Slow enrich', relationships: [{ name: 'Response' }] });
+		expect((await look({ from: twin.id, to: 'Audit log', relationships: ['Response'] })).summaries[0]).toContain(`“Slow enrich” (id ${twin.id})`);
+	});
+
 	it('in different groups is refused, with the way that works', async () => {
 		const { refusal } = await sample();
 		expect(await refusal({ from: 'Tag order', to: 'Slow enrich' })).toMatch(/different process groups.*Connect them through ports/);
@@ -80,6 +97,14 @@ describe('connecting process groups', () => {
 		expect(destination).toMatchObject({ groupId: ids.ingestId, kind: 'INPUT_PORT', name: 'invoices' });
 	});
 
+	it('reports a created port that remains when NiFi refuses the connection', async () => {
+		const { nifi, connect } = await sample();
+		nifi.fail({ method: 'POST', path: /connections$/, status: 409, body: 'Not now.' });
+		const { change } = await connect({ from: 'Ingest', to: 'Deliver', to_port: 'late', create_missing_ports: true });
+		expect(change).toMatchObject({ state: 'failed', error: expect.stringMatching(/Not now\. The input port “late” in group “Deliver” was created and is still there\./) });
+		expect([...nifi.flow.ports.values()].some(port => port.name === 'late')).toBe(true);
+	});
+
 	it('accepts the ports themselves, seen from the canvas around the groups', async () => {
 		const { nifi, connect } = await sample();
 		const { change, connection } = await connect({ from: 'Ingest / orders', to: 'Deliver / in' });
@@ -104,7 +129,9 @@ describe('connecting other components', () => {
 		const { nifi, ids, connect } = await sample();
 		const funnel = nifi.flow.addFunnel({ groupId: ids.deliverId });
 		expect((await connect({ from: 'Deliver / in', to: funnel.id })).connection).toMatchObject({ sourceId: ids.ordersInId, destinationId: funnel.id, groupId: ids.deliverId });
-		expect((await connect({ from: funnel.id, to: 'Audit log' })).connection).toMatchObject({ sourceId: funnel.id, destinationId: ids.auditId });
+		const through = await connect({ from: funnel.id, to: 'Audit log' });
+		expect(through.connection).toMatchObject({ sourceId: funnel.id, destinationId: ids.auditId });
+		expect(through.change.steps[0]?.summary).toContain(`funnel (id ${funnel.id})`);
 	});
 
 	it('is not offered for controller services', async () => {
