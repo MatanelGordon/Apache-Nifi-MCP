@@ -1,0 +1,23 @@
+node_modules/
+.pnpm-store/
+
+# Build outputs, test coverage and collected analyses
+dist/
+coverage/
+data/
+*.db
+*.sqlite
+*.sqlite3
+
+# Settings with passwords
+.env
+.env.*
+certs/
+
+# Images saved by scripts/export-image.sh
+nifi-mcp-*.tar.gz
+
+*.log
+.vscode/
+.idea/
+.DS_Store

@@ -1,0 +1,23 @@
+# Only what the image needs. Everything else stays out, including test data and secrets.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.json
+!tsconfig.build.json
+!aliases.ts
+!vite.config.ts
+!src
+!web
+!nifi-analyzer
+nifi-analyzer/*
+!nifi-analyzer/package.json
+!nifi-analyzer/tsconfig.json
+!nifi-analyzer/tsconfig.build.json
+!nifi-analyzer/llm.md
+!nifi-analyzer/scripts
+!nifi-analyzer/src
+!nifi-analyzer/web
+nifi-analyzer/web/public
+**/.DS_Store
+**/.env*

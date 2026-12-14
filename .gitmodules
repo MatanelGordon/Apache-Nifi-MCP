@@ -1,0 +1,4 @@
+[submodule "nifi-analyzer"]
+	path = nifi-analyzer
+	url = ../nifi-analyzer.git
+	branch = dev

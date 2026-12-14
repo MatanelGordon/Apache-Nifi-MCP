@@ -1,0 +1,15 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "types": ["vite/client"],
+    "paths": {
+      "nifi-analyzer": ["../nifi-analyzer/src/index.ts"],
+      "@analyzer/*": ["../nifi-analyzer/web/src/*"]
+    }
+  },
+  "include": ["src/**/*", "test/**/*", "../src/shared/**/*"]
+}

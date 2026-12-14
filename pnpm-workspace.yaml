@@ -1,0 +1,8 @@
+# NiFi Analyzer is a git submodule and is used like any other package.
+packages:
+  - nifi-analyzer
+
+onlyBuiltDependencies:
+  - esbuild
+ignoredBuiltDependencies:
+  - better-sqlite3

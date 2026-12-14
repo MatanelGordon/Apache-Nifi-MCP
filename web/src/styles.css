@@ -1,0 +1,28 @@
+/* --- A change that waits for approval ------------------------------------------------- */
+.waiting-banner {
+	z-index: 4; display: flex; align-items: center; gap: 12px; padding: 8px 20px;
+	background: var(--warning-wash); border-bottom: 1px solid var(--warning-line); font-size: 13px;
+}
+.waiting-banner > .icon { color: var(--warning-ink); }
+.waiting-banner p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+/* --- Changes --------------------------------------------------------------------------------- */
+.change.waiting { border-color: var(--warning-line); }
+/* As high as the buttons it replaces. */
+.change-outcome { display: flex; align-items: center; min-height: 32px; font-size: 13px; }
+.change .panel-head h3 { flex: 1; min-width: 0; font-size: 15px; overflow-wrap: anywhere; }
+.change-reason { margin: 0; padding: 8px 14px; background: var(--surface-2); color: var(--ink); overflow-wrap: anywhere; }
+.change-steps { display: grid; gap: 10px; }
+.change-steps li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 12px; overflow-wrap: anywhere; }
+.change-steps.single li { grid-template-columns: minmax(0, 1fr); }
+.change-steps.single .step-mark { display: none; }
+.change-steps .muted { font-size: 13px; }
+.change-warning { display: flex; gap: 7px; align-items: baseline; font-size: 13px; color: var(--warning-ink); }
+.change-warning .icon { position: relative; top: 2px; }
+.abilities { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+.abilities > div { display: grid; gap: 6px; align-content: start; }
+.abilities .muted { margin-top: 6px; font-size: 13px; }
+
+@media (max-width: 900px) {
+	.abilities { grid-template-columns: 1fr; }
+}
