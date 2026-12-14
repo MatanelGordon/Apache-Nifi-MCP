@@ -123,7 +123,7 @@ describe('a process group', () => {
 		const { nifi } = await sample();
 		const change = await plan(nifi, 'Deliver', 'stop');
 		expect(change).toMatchObject({ summary: 'Stop everything in process group “Deliver” in NiFi Flow: 3 components — “Slow enrich”, “Audit log”, “in”', warnings: [] });
-		expect(await change.run()).toBe('Process group “Deliver” in NiFi Flow now has 0 running, 3 stopped, 0 invalid, 0 disabled');
+		expect(await change.run()).toBe('Process group “Deliver” in NiFi Flow now has 0 running, 3 stopped, 0 invalid, 0 disabled processors and ports');
 	});
 
 	it('that is the whole flow comes with a warning', async () => {
@@ -144,6 +144,29 @@ describe('a process group', () => {
 		await (await plan(nifi, 'Billing', 'enable')).run();
 		expect(nifi.flow.processors.get(ids.tickId)?.state).toBe('STOPPED');
 	});
+
+	// NiFi checks the settings of a processor again after a stop, and cannot say meanwhile whether it can start.
+	it('waits for components that NiFi is still checking', async () => {
+		const { nifi, ids } = await sample();
+		await (await plan(nifi, 'Deliver', 'stop')).run();
+		nifi.flow.updateProcessor(ids.auditId, { validatingUntil: Date.now() + 400 });
+		expect(await plan(nifi, 'Deliver', 'start')).toMatchObject({ summary: expect.stringContaining(': 3 components — '), warnings: [] });
+		nifi.flow.updateProcessor(ids.auditId, { validatingUntil: Date.now() + 400 });
+		const change = await plan(nifi, 'Audit log', 'start');
+		nifi.flow.updateProcessor(ids.slowId, { validationErrors: ['A value is missing.'], validatingUntil: Date.now() + 400 });
+		expect(await refusal(nifi, 'Slow enrich', 'start')).toContain('cannot start until this is fixed');
+		expect(await change.run()).toContain('is now running');
+	});
+
+	it('says which ones are left out because the check takes long', async () => {
+		const { nifi, ids } = await sample();
+		await (await plan(nifi, 'Deliver', 'stop')).run();
+		nifi.flow.updateProcessor(ids.auditId, { validatingUntil: Infinity });
+		expect(await plan(nifi, 'Deliver', 'start')).toMatchObject({
+			summary: expect.stringContaining(': 2 components — '),
+			warnings: ['1 component is skipped, because NiFi is still checking its settings.'],
+		});
+	}, 15_000);
 
 	it('names up to five affected components and says how many more there are', async () => {
 		const { nifi } = await sample();

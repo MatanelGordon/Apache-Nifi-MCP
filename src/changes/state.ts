@@ -19,6 +19,24 @@ export interface StatePlan {
 const SETTLE_TIMEOUT_MS = 15_000;
 const SETTLE_INTERVAL_MS = 500;
 
+/** Long enough for NiFi to check the settings of a whole group, and short enough for somebody who waits for the plan. */
+const CHECK_TIMEOUT_MS = 3000;
+const CHECK_INTERVAL_MS = 250;
+
+/**
+ * NiFi checks settings again after every stop and edit. Until then it cannot say what can start,
+ * so a plan made in that moment would leave things out that can start a second later.
+ */
+async function onceChecked<T>(read: () => Promise<T>, isChecking: (now: T) => boolean): Promise<T> {
+	const deadline = Date.now() + CHECK_TIMEOUT_MS;
+	let now = await read();
+	while (isChecking(now) && Date.now() < deadline) {
+		await sleep(CHECK_INTERVAL_MS);
+		now = await read();
+	}
+	return now;
+}
+
 export function planState(client: NiFiClient, component: Found, action: Action): Promise<StatePlan> {
 	switch (component.kind) {
 		case 'PROCESS_GROUP': return planGroup(client, component, action);
@@ -39,7 +57,7 @@ async function readRunnable(client: NiFiClient, kind: RunnableKind, id: string):
 }
 
 async function planRunnable(client: NiFiClient, component: Found, kind: RunnableKind, action: Action): Promise<StatePlan> {
-	const { status, problems, basis } = await readRunnable(client, kind, component.id);
+	const { status, problems, basis } = await onceChecked(() => readRunnable(client, kind, component.id), now => now.status === 'Validating');
 	const text = describe(component);
 	const set = async (state: RunState, until: (now: Runnable) => boolean): Promise<string> => {
 		await setComponentState(client, kind, component.id, state);
@@ -116,7 +134,7 @@ const ACTS_ON: Readonly<Record<Action, readonly RunStatus[]>> = {
 const MAX_NAMED = 5;
 
 async function planGroup(client: NiFiClient, component: Found, action: Action): Promise<StatePlan> {
-	const { items, basis } = await readContents(client, component.id);
+	const { items, basis } = await onceChecked(() => readContents(client, component.id), now => now.items.some(item => item.status === 'Validating'));
 	const candidates = items.filter(item => ACTS_ON[action].includes(item.status));
 	const affected = candidates.filter(item => item.mayOperate);
 	const forbidden = candidates.filter(item => !item.mayOperate);
@@ -127,6 +145,7 @@ async function planGroup(client: NiFiClient, component: Found, action: Action): 
 	const warnings = [
 		...(component.groupId === null ? ['This is the whole NiFi flow.'] : []),
 		...(action === 'start' && counts.invalid > 0 ? [`${skipped(counts.invalid, 'invalid component')}.`] : []),
+		...(action === 'start' && count('Validating') > 0 ? [`${skipped(count('Validating'), 'component')}, because NiFi is still checking ${count('Validating') === 1 ? 'its' : 'their'} settings.`] : []),
 		...(action === 'disable' && counts.running > 0 ? [`${skipped(counts.running, 'running component')}. Stop ${them(counts.running)} first to disable ${them(counts.running)} too.`] : []),
 		...(forbidden.length > 0 ? [`${skipped(forbidden.length, 'component')}, because this NiFi user may not ${action} ${them(forbidden.length)}.`] : []),
 	];
@@ -142,7 +161,7 @@ async function planGroup(client: NiFiClient, component: Found, action: Action): 
 			} catch (error) {
 				return acceptedButUnreadable(component, error);
 			}
-			return `${capitalize(describe(component))} now has ${showCounts(after)}`;
+			return `${capitalize(describe(component))} now has ${showCounts(after)} processors and ports`;
 		},
 	};
 }
