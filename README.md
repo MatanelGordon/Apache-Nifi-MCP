@@ -8,6 +8,8 @@ Works with NiFi 1.x and 2.x, on one server or a cluster, and needs no internet a
 >
 > **Claude:** “Slow enrich” is the bottleneck. The queue in front of it is full, and that holds up everything before it. It runs one task at a time, so raise its concurrent tasks in NiFi. Until then I can stop “Generate orders”, so that the queue can empty. Please approve that on the Changes page.
 
+![The page Changes, where two requests of an AI client wait for approval](docs/images/changes.png)
+
 It is built on [NiFi Analyzer](https://github.com/MatanelGordon/nifi-analyzer), which is included as a git submodule and does the analyzing.
 
 ## What it can do
@@ -76,8 +78,8 @@ The server talks to your NiFi and to nothing else.
 ## How approval works
 
 1. The AI client asks for a change. The server checks it against the live flow first, and refuses what cannot work, with the reason.
-2. The request appears on the page **Changes**, in plain words: *Stop processor “Slow enrich” in NiFi Flow / Deliver*. It waits there for 15 minutes.
-3. You approve or reject it. If something in NiFi has changed since you were asked, nothing runs.
+2. The request appears on the page **Changes**, in plain words: *Stop processor “Slow enrich” in NiFi Flow / Deliver*. For a whole group it says how many components, and names the first ones. It waits there for 15 minutes.
+3. You approve or reject it. The server then plans the change once more. If anything came out differently than what you were shown, nothing runs.
 4. The AI client gets the result, step by step.
 
 Only someone signed in to the same NiFi with the same username can approve. A key acts as the NiFi user who created it, so NiFi's own permissions apply as well. Every request and decision is written to the server's log.
@@ -133,7 +135,7 @@ Passwords and keys are only kept in memory. After a restart, people sign in agai
 | “refuses requests addressed to” | NiFi only answers to names it knows. Use the name you use in the browser, or add this one to `nifi.web.proxy.host` in `nifi.properties` |
 | “did not accept this username and password” | Use the login of NiFi's own sign-in page. Certificates and single sign-on are not supported |
 | “This key is missing or no longer valid” | The server was restarted, or the key was replaced. Create a new one |
-| “has changed since you were asked” | Somebody else changed that component in the meantime. Ask for the change again |
+| “has changed since you were asked”, “is no longer possible” | Somebody changed something in NiFi in the meantime. Nothing was done. Ask for the change again |
 
 ## Development
 
