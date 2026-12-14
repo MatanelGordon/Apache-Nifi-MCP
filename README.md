@@ -82,22 +82,25 @@ The server talks to your NiFi and to nothing else.
 
 Only someone signed in to the same NiFi with the same username can approve. A key acts as the NiFi user who created it, so NiFi's own permissions apply as well. Every request and decision is written to the server's log.
 
+A NiFi without a login is different. It cannot tell people apart, and neither can this server: whoever can open its page can approve. Keep the page away from others there, or set `MCP_READ_ONLY=true`.
+
 Some clients can show the question themselves. Set `MCP_APPROVAL=auto` to allow that, if you trust the client to really ask. `MCP_READ_ONLY=true` switches changes off altogether.
 
 ## Settings
 
-All are environment variables, and all are optional. With Docker Compose, put them into a file called `.env`.
+All are environment variables, and all are optional. With Docker Compose, put them into a file called `.env` next to `docker-compose.yml`.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PORT`, `HOST` | `3001`, `0.0.0.0` | Where the server listens |
+| `NIFI_MCP_PORT` | `3001` | With Docker Compose: the port on your computer |
+| `PORT`, `HOST` | `3001`, `0.0.0.0` | Without Docker: where the server listens |
 | `NIFI_URL` | | Filled in on the sign-in page |
 | `NIFI_VERIFY_TLS` | `false` | Check NiFi's certificate |
-| `NIFI_CA_FILE` | | Certificate file of your own authority. Switches the check on |
+| `NIFI_CA_FILE` | | Certificate file of your own authority. Switches the check on. With Docker Compose, also remove the `#` in front of `./certs:/certs:ro`, put the file into the folder `certs`, and use `/certs/your-file.pem` |
 | `MCP_APPROVAL` | `web` | `auto` lets the AI client show the question too |
 | `MCP_READ_ONLY` | `false` | AI clients cannot ask for changes |
 | `MCP_TOKEN` | | A fixed key, at least 16 characters, that survives restarts. It acts as `NIFI_USERNAME` with `NIFI_PASSWORD` at `NIFI_URL`. To approve its changes, sign in as that same user |
-| `DATA_DIR` | `./data`, in Docker `/data` | Where analyses are kept |
+| `DATA_DIR` | `./data` | Without Docker: where analyses are kept |
 | `ANALYSIS_TTL_HOURS` | `24` | Analyses are deleted this long after they finish |
 | `MAX_PARALLEL_ANALYSES` | `2` | More wait their turn |
 | `TRUST_PROXY` | `false` | Set to `true` behind a proxy, so that the server believes its `X-Forwarded-For` and `X-Forwarded-Proto` |

@@ -24,7 +24,8 @@ the web page of the server, which the AI client has no access to. With
   `src/changes/`, the only place that may import `src/nifi/mutations.ts`.
 - A request may be approved only by someone signed in to the same NiFi with the
   same username as the connection that will run it. Otherwise a read-only user
-  could approve work that runs with someone else's rights.
+  could approve work that runs with someone else's rights. On a NiFi without a
+  login this proves nothing, because any username is accepted. The README says so.
 - What runs is what was shown. Names are resolved to ids while planning, and every
   step is checked against the live flow again after the approval. If something has
   changed, nothing runs.
