@@ -26,7 +26,7 @@ describe('importing a versioned flow', () => {
 		expect(step?.summary).toBe('Import “audit-trail” version 2 from bucket “shared-flows” of registry “Shared registry” into process group “Deliver” in NiFi Flow');
 		const group = [...nifi.flow.groups.values()].at(-1);
 		expect(group).toMatchObject({ name: 'audit-trail', groupId: ids.deliverId, versionControl: { version: 2 } });
-		expect(step?.result).toBe(`Created process group “audit-trail” in NiFi Flow / Deliver, id ${group?.id}. It has 2 processors at its top level and input port “events”, output port “done”. Nothing in it is running yet.`);
+		expect(step?.result).toBe(`Created process group “audit-trail” in NiFi Flow / Deliver, id ${group?.id}. It has 2 processors at its top level and input port “events”, output port “done”. Nothing in it is running yet. Ports stay invalid until something outside is connected to them.`);
 	});
 
 	it.each([1, '1'])('takes the version asked for, as number or text (%j), and can rename the group', async version => {
@@ -34,7 +34,7 @@ describe('importing a versioned flow', () => {
 		const { steps: [step] } = await carryOut(client, { do: 'import_flow', flow: 'flow-1', version, name: 'Audit of returns' });
 		expect(step?.summary).toBe('Import “audit-trail” version 1 from bucket “shared-flows” of registry “Shared registry” into process group “NiFi Flow” as “Audit of returns”');
 		expect([...nifi.flow.groups.values()].at(-1)).toMatchObject({ name: 'Audit of returns', versionControl: { version: 1 } });
-		expect(step?.result).toContain('It has 1 processor at its top level and input port “events”.');
+		expect(step?.result).toContain('It has 1 processor at its top level and input port “events”. Nothing in it is running yet. Ports stay invalid until something outside is connected to them.');
 	});
 
 	it('that cannot be renamed afterwards is there all the same, so nobody should import it again', async () => {
@@ -84,7 +84,11 @@ describe('importing a versioned flow', () => {
 	it('asks which bucket is meant when several have the flow', async () => {
 		const buckets = [{ id: 'a', name: 'Team A', flows: [flow('1', 'orders', 1)] }, { id: 'b', name: 'Team B', flows: [flow('2', 'orders', 1)] }];
 		const registries = [{ id: 'r', name: 'Shared registry', buckets }];
-		expect(await refusal(registries, { flow: 'orders' })).toBe('Several buckets have a flow called “orders”. Set bucket to one of: “Team A”, “Team B”.');
+		expect(await refusal(registries, { flow: 'orders' })).toBe('Several buckets have a flow called “orders”. Unless the user said which, ask. Then set bucket to one of: “Team A”, “Team B”.');
+		const twice = [{ id: 'r', name: 'Old address', buckets }, { id: 's', name: 'New address', buckets }];
+		expect(await refusal(twice, { flow: 'orders', bucket: 'Team A' })).toBe('Several registries have a flow called “orders”. Unless the user said which, ask. Then set registry to one of: “Old address”, “New address”.');
+		expect(await refusal(twice, { flow: 'orders' })).toBe(
+			'Several buckets have a flow called “orders”. Unless the user said which, ask. Then set registry and bucket to one of: “Old address” and “Team A”, “Old address” and “Team B”, “New address” and “Team A”, “New address” and “Team B”.');
 		const { client } = await sample(registries);
 		expect((await preview(client, { do: 'import_flow', flow: 'orders', bucket: 'team b' })).summaries[0]).toContain('from bucket “Team B”');
 	});

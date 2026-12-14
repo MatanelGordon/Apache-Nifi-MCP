@@ -60,6 +60,31 @@ describe('analysing through an AI client', () => {
 		expect((await ai.call('nifi_query_help', { full: true })).text).toBe('# The guide');
 	});
 
+	it('explains how to join the tables, with columns that exist', async () => {
+		const { ai } = await setUp();
+		await ai.call('nifi_analyze');
+		const { text } = await ai.call('nifi_query_help');
+		expect(text).toContain('connections_info.source_id = connections_targets.id');
+		const joins = [...text.matchAll(/^- (\w+)\.(\w+) = (\w+)\.(\w+)/gm)];
+		expect(joins.length).toBeGreaterThan(5);
+		for (const [, left, column, right, key] of joins) {
+			const sql = `SELECT count(*) AS n FROM ${left} a JOIN ${right} b ON a.${column} = b.${key}`;
+			expect(await ai.call('nifi_query', { sql })).toMatchObject({ isError: false });
+		}
+	});
+
+	it('answers a query on unknown tables or columns with the ones there are', async () => {
+		const { ai } = await setUp();
+		await ai.call('nifi_analyze');
+		for (const [sql, problem] of [['SELECT x FROM queues', 'no such table: queues'], ['SELECT x FROM processors_info', 'no such column: x']] as const) {
+			const { text, isError } = await ai.call('nifi_query', { sql });
+			expect(isError).toBe(true);
+			expect(text.split('\n')[0]).toBe(problem);
+			expect(text).toMatch(/^connections_info \(\d+ rows\): .*queued_count/m);
+		}
+		expect((await ai.call('nifi_query', { sql: 'SELECT count(* FROM processors_info' })).text).not.toContain('queued_count');
+	});
+
 	it('says what to do when there is no analysis, or not this one', async () => {
 		const { ai } = await setUp();
 		for (const tool of ['nifi_analysis_result', 'nifi_query_help']) expect(await ai.call(tool)).toMatchObject({ isError: true, text: expect.stringContaining('Call nifi_analyze first.') });

@@ -28,11 +28,13 @@ const KIND_NAMES: Readonly<Record<ComponentKind, string>> = {
 	FUNNEL: 'funnel',
 	CONTROLLER_SERVICE: 'controller service',
 };
+/** How the message starts when a name fits nothing. */
+export const NOT_FOUND = 'There is no';
 const MAX_CANDIDATES = 10;
 const MAX_PARALLEL_READS = 6;
 const MAX_LISTED_KINDS = 2;
 const PATH_SEPARATOR = /\s*\/\s*/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const ALL_KINDS = Object.keys(KIND_NAMES) as readonly ComponentKind[];
 
@@ -64,7 +66,7 @@ export async function findComponent(client: NiFiClient, reference: string, kinds
 	const [first, ...others] = matches;
 	if (first && others.length === 0) return await hasLookalike(client, first) ? { ...first, showId: true } : first;
 	if (first) {
-		throw new ChangeError(`${quoteName(text)} matches several components. Use the id of the one you mean:\n${candidates(matches)}`);
+		throw new ChangeError(`${quoteName(text)} matches several components. Unless the user said which, ask which one is meant. Then use its id:\n${candidates(matches)}`);
 	}
 	throw new ChangeError(await notFound(client, text, kinds));
 }
@@ -135,12 +137,18 @@ function endsLike(component: Found, path: readonly string[]): boolean {
 }
 
 async function notFound(client: NiFiClient, text: string, kinds: readonly ComponentKind[]): Promise<string> {
-	const wanted = kinds.length > MAX_LISTED_KINDS ? 'component' : kinds.map(kindName).join(' or ');
-	const similar = UUID.test(text) ? [] : await search(client, text.split(PATH_SEPARATOR).at(-1) ?? text, kinds);
-	const located = await Promise.all(similar.slice(0, MAX_CANDIDATES).map(hit => locate(client, hit)));
-	const hint = located.length > 0 ? ` Did you mean one of these?\n${candidates(located)}` : '';
-	return `There is no ${wanted} called ${quoteName(text)} that this NiFi user can see.${hint}`;
+	const name = text.split(PATH_SEPARATOR).at(-1) ?? text;
+	const hits = UUID.test(text) ? [] : await search(client, name, ALL_KINDS);
+	const isWanted = (hit: SearchHit): boolean => (kinds as readonly string[]).includes(hit.kind);
+	const [namesake] = await locateAll(client, hits.filter(hit => !isWanted(hit) && same(hit.name, name)).slice(0, 1));
+	const similar = await locateAll(client, hits.filter(isWanted).slice(0, MAX_CANDIDATES));
+	const wanted = kinds.length > MAX_LISTED_KINDS && !namesake ? 'component' : orList(kinds.map(kindName));
+	const other = namesake ? ` But there is ${describe(namesake)}.` : '';
+	const hint = similar.length > 0 ? ` Did you mean one of these?\n${candidates(similar)}` : '';
+	return `${NOT_FOUND} ${wanted} called ${quoteName(text)} that this NiFi user can see.${other}${hint}`;
 }
+
+const orList = (words: readonly string[]): string => [words.slice(0, -1).join(', '), words.at(-1)].filter(Boolean).join(' or ');
 
 function candidates(components: readonly Found[]): string {
 	const lines = components.slice(0, MAX_CANDIDATES).map(component => `- ${describe(component)}, id ${component.id}`);

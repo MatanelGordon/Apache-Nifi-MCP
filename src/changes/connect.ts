@@ -148,3 +148,19 @@ export async function ensurePort(client: NiFiClient, { end, newPort }: End, crea
 	}
 	return { id, groupId: newPort.groupId, type: newPort.kind };
 }
+
+/** An arrow between two groups looks finished, but does nothing until both ports are connected inside as well. */
+export async function looseEnds(client: NiFiClient, canvasId: string, source: ConnectionEnd, destination: ConnectionEnd): Promise<string[]> {
+	const inside = async (end: ConnectionEnd, kind: Port['kind'], note: (group: string, port: string) => string): Promise<string[]> => {
+		if (end.type !== kind || end.groupId === canvasId) return [];
+		// The arrow is there by now, so failing to look any further must not make it a failure.
+		const flow = await getGroupFlow(client, end.groupId).catch(() => null);
+		const port = flow?.ports.find(candidate => candidate.id === end.id);
+		const isConnected = flow?.connections.some(c => (kind === 'OUTPUT_PORT' ? c.destination.id : c.source.id) === end.id);
+		return flow && port && !isConnected ? [note(quoteName(flow.name), quoteName(port.name))] : [];
+	};
+	return (await Promise.all([
+		inside(source, 'OUTPUT_PORT', (group, port) => `Nothing inside group ${group} leads to its port ${port} yet, so nothing comes out of it.`),
+		inside(destination, 'INPUT_PORT', (group, port) => `Inside group ${group} the port ${port} leads nowhere yet, so FlowFiles will wait in front of it.`),
+	])).flat();
+}

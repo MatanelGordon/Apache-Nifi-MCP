@@ -31,13 +31,39 @@ describe('the tools that only read', () => {
 
 	it('find components, and say when there is nothing or too much', async () => {
 		const { nifi, ids, read } = await setUp();
-		expect(await read('nifi_find', { text: 'enrich' })).toMatch(new RegExp(`- Slow enrich · processor in Deliver · .* · id ${ids.slowId}`));
+		expect(await read('nifi_find', { text: 'enrich' })).toMatch(new RegExp(`- Slow enrich · processor in NiFi Flow / Deliver · .* · id ${ids.slowId}`));
 		expect(await read('nifi_find', { text: 'no such thing' })).toBe('Nothing matches “no such thing”.');
 		for (let i = 0; i < 60; i++) nifi.flow.addProcessor({ name: `Copy ${i}` });
 		const many = await read('nifi_find', { text: 'Copy' });
 		expect(many).toContain('60 results');
 		expect(many.split('\n')).toHaveLength(52);
 		expect(many).toContain('- and more, narrow the search');
+	});
+
+	it('tell where each match is, because many components share a name', async () => {
+		const { nifi, ids, read } = await setUp();
+		const retries = nifi.flow.addGroup({ name: 'Retries', groupId: ids.deliverId });
+		const other = nifi.flow.addGroup({ name: 'Retries', groupId: ids.billingId });
+		for (const groupId of [retries.id, other.id]) nifi.flow.addProcessor({ name: 'Send again', groupId });
+		const text = await read('nifi_find', { text: 'Send again' });
+		expect(text).toContain('- Send again · processor in NiFi Flow / Deliver / Retries · ');
+		expect(text).toContain('- Send again · processor in NiFi Flow / Billing / Retries · ');
+	});
+
+	it('do not read hundreds of groups only to show where the matches are', async () => {
+		const { nifi, read } = await setUp();
+		for (let i = 0; i < 30; i++) nifi.flow.addProcessor({ name: 'Copy', groupId: nifi.flow.addGroup({ name: `Team ${i}` }).id });
+		const before = nifi.requests.length;
+		const text = await read('nifi_find', { text: 'Copy' });
+		expect(nifi.requests.length - before).toBeLessThanOrEqual(11);
+		expect(text).toContain('- Copy · processor in NiFi Flow / Team 0 · ');
+		expect(text).toContain('- Copy · processor in Team 29 · ');
+	});
+
+	it('find components in a group that cannot be read', async () => {
+		const { nifi, ids, read } = await setUp();
+		nifi.fail({ path: new RegExp(`flow/process-groups/${ids.deliverId}`), status: 403, body: 'No.' });
+		expect(await read('nifi_find', { text: 'Slow enrich' })).toContain('- Slow enrich · processor in Deliver · ');
 	});
 
 	it('show a group by name, path or nothing at all', async () => {
@@ -61,6 +87,31 @@ describe('the tools that only read', () => {
 		expect(port).toContain('in --> Slow enrich');
 		expect(await read('nifi_show_component', { component: 'Orders database' })).toMatch(/State: ENABLED[\s\S]*Used by: Tag order \(running\)/);
 		expect(await read('nifi_show_component', { component: 'Ingest' })).toContain('# NiFi Flow / Ingest');
+	});
+
+	it('show a connection by the id that other tools give', async () => {
+		const { nifi, ids, read } = await setUp();
+		const id = ids.betweenId;
+		expect(await read('nifi_find', { text: 'orders' })).toContain(`id ${id}`);
+		const text = await read('nifi_show_component', { component: id });
+		expect(text).toContain('# Connection Ingest / orders --> Deliver / in');
+		expect(text).toContain(`in NiFi Flow · id ${id}`);
+		expect(text).toContain('Queue: 100 FlowFiles (100.0 KB), 100% of the limit');
+		expect(text).toContain('Limits: 10000 FlowFiles or 1 GB.');
+		expect(text).toContain('FlowFiles expire: never');
+		expect(text).toContain('Load balancing: off');
+		expect(text).toContain(`From: orders, id ${ids.ordersOutId}`);
+
+		const balanced = [...nifi.flow.connections.values()].find(({ destinationId }) => destinationId === ids.auditId);
+		const spread = await read('nifi_show_component', { component: balanced?.id ?? '' });
+		expect(spread).toContain('# Connection Slow enrich --Response--> Audit log');
+		expect(spread).toContain('Load balancing: ROUND_ROBIN');
+	});
+
+	it('say why a port in a group does not work', async () => {
+		const { nifi, ids, read } = await setUp();
+		nifi.flow.addPort({ groupId: ids.deliverId, name: 'late', kind: 'INPUT_PORT', validationErrors: ['Port has no incoming connections'] });
+		expect(await read('nifi_show_group', { group: 'Deliver' })).toContain('- late (input): Invalid, Port has no incoming connections · id ');
 	});
 
 	it('never show a secret, even if NiFi were to send it', async () => {
@@ -156,7 +207,31 @@ describe('tracing FlowFiles', () => {
 	it('follows one FlowFile, newest event first', async () => {
 		const { read } = await withEvents();
 		const lines = (await read('nifi_trace', { flowfile_uuid: FLOW_FILE })).split('\n');
-		expect(lines.map(line => line.split(' · ').slice(1, 3))).toEqual([['ATTRIBUTES_MODIFIED', 'at Tag order'], ['CREATE', 'at Generate orders']]);
+		expect(lines.slice(0, 2).map(line => line.split(' · ').slice(1, 3))).toEqual([['ATTRIBUTES_MODIFIED', 'at Tag order'], ['CREATE', 'at Generate orders']]);
+	});
+
+	it('says whether a FlowFile is still on its way', async () => {
+		const { nifi, ids, read } = await withEvents();
+		const waits = 'This FlowFile has not ended. It most likely waits in a queue after “Tag order”.';
+		expect((await read('nifi_trace', { flowfile_uuid: FLOW_FILE })).split('\n').at(-1)).toBe(waits);
+		expect(await read('nifi_trace', { component: 'Tag order' })).not.toContain('not ended');
+		expect(await read('nifi_trace', { flowfile_uuid: FLOW_FILE, event_type: 'CREATE' })).not.toContain('not ended');
+		nifi.provenance.add({ componentId: ids.auditId, eventId: 4, type: 'DROP', time: Date.now() - 1000, flowFileUuid: FLOW_FILE });
+		expect(await read('nifi_trace', { flowfile_uuid: FLOW_FILE })).not.toContain('not ended');
+	});
+
+	it('does not conclude anything when a node did not answer', async () => {
+		const { nifi, read } = await withEvents();
+		nifi.provenance.configure({ errors: ['node-2 is away'] });
+		const text = await read('nifi_trace', { flowfile_uuid: FLOW_FILE });
+		expect(text).toMatch(/^Incomplete, some cluster nodes did not answer: node-2 is away/);
+		expect(text).not.toContain('not ended');
+	});
+
+	it('helps when the guessed event type does not occur', async () => {
+		const { read } = await withEvents();
+		expect(await read('nifi_trace', { component: 'Deliver / in' })).toBe('Ports inside NiFi record no events. Trace a processor before or after “in” instead.');
+		expect(await read('nifi_trace', { event_type: 'RECEIVE' })).toBe('No RECEIVE events. Which types occur depends on the processors, so call this again without event_type.');
 	});
 
 	it('shows what a component handled, of one type, with attributes if asked for', async () => {

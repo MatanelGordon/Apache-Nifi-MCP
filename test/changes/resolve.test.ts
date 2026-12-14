@@ -49,7 +49,10 @@ describe('finding a component', () => {
 	it('only looks at the kinds that make sense', async () => {
 		const { client, ids } = await sample();
 		expect(await findComponent(client, 'orders', ['OUTPUT_PORT'])).toMatchObject({ id: ids.ordersOutId });
-		expect((await failureOf(findComponent(client, 'Slow enrich', ['PROCESS_GROUP']))).message).toContain('There is no process group called “Slow enrich”');
+		expect((await failureOf(findComponent(client, 'Slow enrich', ['PROCESS_GROUP']))).message).toBe(
+			'There is no process group called “Slow enrich” that this NiFi user can see. But there is processor “Slow enrich” in NiFi Flow / Deliver.');
+		expect((await failureOf(findComponent(client, 'Deliver', ['PROCESSOR', 'INPUT_PORT', 'OUTPUT_PORT']))).message).toBe(
+			'There is no processor, input port or output port called “Deliver” that this NiFi user can see. But there is process group “Deliver” in NiFi Flow.');
 	});
 
 	// Older versions of NiFi leave services out of the search.
@@ -73,6 +76,7 @@ describe('a name that several components have', () => {
 		const [one, two] = [nifi.flow.addProcessor({ name: 'Log', groupId: ids.ingestId }), nifi.flow.addProcessor({ name: 'Log', groupId: ids.billingId })];
 		const { message } = await failureOf(findComponent(client, 'Log', ['PROCESSOR']));
 		expect(message).toContain('“Log” matches several components');
+		expect(message).toContain('ask which one is meant');
 		expect(message).toContain(`processor “Log” in NiFi Flow / Ingest, id ${one.id}`);
 		expect(message).toContain(`processor “Log” in NiFi Flow / Billing, id ${two.id}`);
 		expect((await findComponent(client, 'Billing / Log')).id).toBe(two.id);

@@ -1,10 +1,10 @@
 import { describeError, getGroupFlow, type NiFiClient } from 'nifi-analyzer';
 import { createConnection, createPort, createProcessGroup } from '../nifi/mutations.js';
 import { componentBasis, digest, readContents, type Located } from './basis.js';
-import { ensurePort, findEnd, planConnection, relationshipsOf, type CreatedPortInfo, type End, type Side } from './connect.js';
+import { ensurePort, findEnd, looseEnds, planConnection, relationshipsOf, type CreatedPortInfo, type End, type Side } from './connect.js';
 import { bendsFor, freePosition } from './layout.js';
 import { planImport } from './import.js';
-import { approvalName, ChangeError, describe, findComponent, quoteName, type ComponentKind, type Found } from './resolve.js';
+import { approvalName, ChangeError, describe, findComponent, NOT_FOUND, quoteName, type ComponentKind, type Found } from './resolve.js';
 import { capitalize, finishDisabling, planState, StateError, type Action, type StatePlan } from './state.js';
 import { affectedByState, createPathReader, stateDependency, type Effect, type PathReader, type StateDependency } from './state-dependency.js';
 import type { Step, StepOf } from './steps.js';
@@ -57,7 +57,7 @@ export async function planSteps(client: NiFiClient, steps: readonly Step[]): Pro
 			planned.push(await planStep(client, step, { labels, planned, readPath }));
 		} catch (error) {
 			if (!(error instanceof ChangeError) || steps.length === 1) throw error;
-			throw new ChangeError(`Step ${index + 1}: ${error.message}`);
+			throw new ChangeError(`Step ${index + 1}: ${error.message}${labelHint(steps.slice(0, index), step, error.message)}`);
 		}
 		if ('as' in step && step.as) {
 			if (labels.has(step.as)) throw new ChangeError(`Step ${index + 1}: the label ${quoteName(step.as)} is used twice.`);
@@ -71,6 +71,18 @@ export async function planSteps(client: NiFiClient, steps: readonly Step[]): Pro
 		}
 	}
 	return planned;
+}
+
+/** Names are looked up before anything runs, so what an earlier step creates can only be used by its label. */
+function labelHint(earlier: readonly Step[], step: Step, problem: string): string {
+	if (!problem.startsWith(NOT_FOUND)) return '';
+	const missing = Object.values(step).find(value => typeof value === 'string' && problem.includes(quoteName(value)));
+	const name = typeof missing === 'string' ? missing.split('/').at(-1)?.trim().toLowerCase() : undefined;
+	const number = earlier.findIndex(candidate => 'name' in candidate && candidate.name?.toLowerCase() === name) + 1;
+	const creator = earlier[number - 1];
+	if (!name || !creator || creator.do === 'set_state' || creator.do === 'connect') return '';
+	const label = creator.as ?? `new${number}`;
+	return ` Step ${number} creates it: ${creator.as ? '' : `give that step "as": "${label}" and `}write "$${label}" here.`;
 }
 
 /** Something an earlier step will create. */
@@ -316,7 +328,8 @@ async function planConnect(client: NiFiClient, step: StepOf<'connect'>, { labels
 				const bends = bendsFor(await getGroupFlow(client, plan.source.canvasId), source, destination);
 				const { id } = await createConnection(client, plan.source.canvasId, source, destination, plan.relationships, bends);
 				const chosen = plan.relationships.length > 0 ? ` (${plan.relationships.join(', ')})` : '';
-				return { text: `Connected ${plan.source.label} to ${plan.destination.label}${chosen}, id ${id}` };
+				const open = await looseEnds(client, plan.source.canvasId, source, destination);
+				return { text: `Connected ${plan.source.label} to ${plan.destination.label}${chosen}, id ${id}${open.length > 0 ? `. ${open.join(' ')}` : ''}` };
 			} catch (error) {
 				if (made.length === 0) throw error;
 				const ports = made.map(port => `${port.kind === 'INPUT_PORT' ? 'input' : 'output'} port ${quoteName(port.name)} in group ${quoteName(port.groupName)}`).join(', ');

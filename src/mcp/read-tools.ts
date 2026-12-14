@@ -1,15 +1,20 @@
 import { z } from 'zod';
-import { getBulletins, getCluster, getFlowStatus, getGroupFlow, getInfo, getStatusHistory, type NiFiClient, type ProvenanceEvent, searchFlow, streamProvenance } from 'nifi-analyzer';
+import { getBulletins, getCluster, getFlowStatus, getGroupFlow, getInfo, getStatusHistory, mapLimit, type NiFiClient, type ProvenanceEvent, type SearchHit, searchFlow, streamProvenance } from 'nifi-analyzer';
 import { getBulletinsWithin } from '../nifi/messages.js';
 import { getControllerServices } from '../nifi/services.js';
-import { findComponent, kindName, type ComponentKind } from '../changes/resolve.js';
+import { findComponent, type Found } from '../changes/resolve.js';
 import { componentReference } from '../changes/steps.js';
 import { listBuckets, listFlows, listFlowVersions, listRegistryClients } from '../nifi/registry.js';
 import { answer, READ_ONLY, type RegisterTools } from './context.js';
-import { arrow, bulletinLine, bytes, eventLine, groupNames, groupOutline, historyTable, processorDetails } from './format.js';
+import { bulletinLine, bytes, eventLine, groupOutline, historyTable, pathOf } from './format.js';
+import { showComponent } from './show-component.js';
 
 const MAX_SEARCH_RESULTS = 50;
+/** Each path takes a request, so with more groups than this the rest are shown by name. */
+const MAX_PATHS = 10;
+const MAX_PARALLEL_READS = 5;
 const HISTORY_POINTS = 30;
+const ENDINGS: ReadonlySet<string> = new Set(['DROP', 'EXPIRE']);
 
 export const registerReadTools: RegisterTools = (server, { client }) => {
 	server.registerTool('nifi_overview', {
@@ -34,8 +39,12 @@ export const registerReadTools: RegisterTools = (server, { client }) => {
 	}, ({ text }) => answer(async () => {
 		const hits = await searchFlow(client, text);
 		if (hits.length === 0) return `Nothing matches “${text}”.`;
-		const lines = hits.slice(0, MAX_SEARCH_RESULTS).map(hit =>
-			`- ${hit.name || '(no name)'} · ${hit.kind.toLowerCase().replaceAll('_', ' ')}${hit.groupName ? ` in ${hit.groupName}` : ''} · ${hit.matches.slice(0, 2).join('; ')} · id ${hit.id}`);
+		const shown = hits.slice(0, MAX_SEARCH_RESULTS);
+		const paths = await pathsOf(client, shown);
+		const lines = shown.map(hit => {
+			const place = paths.get(hit.groupId ?? '') ?? hit.groupName;
+			return `- ${hit.name || '(no name)'} · ${hit.kind.toLowerCase().replaceAll('_', ' ')}${place ? ` in ${place}` : ''} · ${hit.matches.slice(0, 2).join('; ')} · id ${hit.id}`;
+		});
 		return `${hits.length} results\n${lines.join('\n')}${hits.length > MAX_SEARCH_RESULTS ? '\n- and more, narrow the search' : ''}`;
 	}));
 
@@ -48,7 +57,7 @@ export const registerReadTools: RegisterTools = (server, { client }) => {
 
 	server.registerTool('nifi_show_component', {
 		title: 'Show a component',
-		description: 'Details of one processor, port or controller service: state, problems, settings, relationships and recent messages. Secret values are never shown.',
+		description: 'Details of one processor, port or controller service: state, problems, settings, relationships and recent messages. Also of a connection, by its id: queue, limits, load balancing. Secret values are never shown.',
 		inputSchema: { component: componentReference },
 		annotations: READ_ONLY,
 	}, ({ component }) => answer(() => showComponent(client, component)));
@@ -85,11 +94,11 @@ export const registerReadTools: RegisterTools = (server, { client }) => {
 
 	server.registerTool('nifi_trace', {
 		title: 'Trace FlowFiles',
-		description: 'Provenance: what happened to FlowFiles, newest first. Give a FlowFile UUID to follow one, or a component to see what it handled.',
+		description: 'Provenance: what happened to FlowFiles, newest first. Give a FlowFile UUID to follow one, or a component to see what it handled. DROP is the end of a FlowFile, usually the normal one: the details say why.',
 		inputSchema: {
 			flowfile_uuid: z.uuid().optional(),
 			component: componentReference.optional(),
-			event_type: z.string().regex(/^[A-Z_]+$/).optional().describe('Such as SEND, RECEIVE, DROP, ROUTE, FORK, JOIN.'),
+			event_type: z.string().regex(/^[A-Z_]+$/).optional().describe('Such as CREATE, RECEIVE, SEND, ROUTE, DROP. Leave it out unless you know that this flow has them: new data starts with CREATE, RECEIVE or FETCH, depending on the processor.'),
 			hours: z.number().positive().max(24 * 365).optional().describe('Only look back this far.'),
 			limit: z.number().int().min(1).max(500).default(50),
 			attributes: z.boolean().default(false).describe('Include the FlowFile attributes. They can be long.'),
@@ -106,9 +115,12 @@ export const registerReadTools: RegisterTools = (server, { client }) => {
 			...(input.event_type && { eventType: input.event_type }),
 			...(input.hours && { since: Date.now() - input.hours * 3_600_000 }),
 		}, { onIncomplete: reason => missing.push(reason) })) events.push(...page);
-		if (events.length === 0) return 'No matching events. NiFi keeps provenance only for a limited time.';
+		const incomplete = missing.map(reason => `Incomplete, some cluster nodes did not answer: ${reason}`);
+		if (events.length === 0) return [...incomplete, whyNoEvents(found, input.event_type)].join('\n');
 		const lines = events.map(event => `${eventLine(event)}${input.attributes ? `\n  ${event.attributes.map(a => `${a.name}=${a.value}`).join(', ')}` : ''}`);
-		return [...missing.map(reason => `Incomplete, some cluster nodes did not answer: ${reason}`), ...lines].join('\n');
+		const isWholeStory = !input.event_type && !found && missing.length === 0;
+		const whereabouts = isWholeStory && input.flowfile_uuid ? stillOnItsWay(events, input.flowfile_uuid) : null;
+		return [...incomplete, ...lines, ...(whereabouts ? [whereabouts] : [])].join('\n');
 	}));
 
 	server.registerTool('nifi_list_services', {
@@ -134,29 +146,30 @@ export const registerReadTools: RegisterTools = (server, { client }) => {
 	}, ({ bucket, versions }) => answer(() => browseBuckets(client, bucket, versions)));
 };
 
-async function showComponent(client: NiFiClient, reference: string): Promise<string> {
-	const kinds: readonly ComponentKind[] = ['PROCESSOR', 'INPUT_PORT', 'OUTPUT_PORT', 'CONTROLLER_SERVICE', 'PROCESS_GROUP'];
-	const found = await findComponent(client, reference, kinds);
-	if (found.kind === 'PROCESS_GROUP') return groupOutline(await getGroupFlow(client, found.id));
-	if (found.kind === 'CONTROLLER_SERVICE') {
-		const services = await getControllerServices(client, found.groupId ?? 'root', { includeAncestors: true, includeDescendants: false });
-		const service = services.find(candidate => candidate.id === found.id);
-		return service
-			? `# ${service.name} (${service.type})\nid ${service.id}\n\nState: ${service.state}\n${service.validationErrors.map(e => `Problem: ${e}`).join('\n')}\nUsed by: ${service.usedBy.map(u => `${u.name} (${u.state.toLowerCase()})`).join(', ') || 'nothing'}`
-			: `“${found.name}” can no longer be found.`;
-	}
-	const flow = await getGroupFlow(client, found.groupId ?? 'root');
-	const processor = flow.processors.find(candidate => candidate.id === found.id);
-	if (processor) return processorDetails(processor, found.groupPath, flow);
+/** The full path of the groups the matches are in, as far as they can be read. */
+async function pathsOf(client: NiFiClient, hits: readonly SearchHit[]): Promise<ReadonlyMap<string, string>> {
+	const groupIds = [...new Set(hits.flatMap(hit => hit.groupId ?? []))].slice(0, MAX_PATHS);
+	const paths = await mapLimit(groupIds, MAX_PARALLEL_READS, async id => {
+		// The path only helps to tell matches apart. Without it, NiFi's search still gives the name of the group.
+		const flow = await getGroupFlow(client, id).catch(() => null);
+		return flow ? [[id, pathOf(flow)] as const] : [];
+	});
+	return new Map(paths.flat());
+}
 
-	const port = flow.ports.find(candidate => candidate.id === found.id);
-	const connections = flow.connections.filter(c => c.source.id === found.id || c.destination.id === found.id);
-	return [
-		`# ${found.name} (${kindName(found.kind)})\nin ${found.groupPath} · id ${found.id}`,
-		`Status: ${port?.status ?? 'Unknown'}`,
-		...(port?.validationErrors ?? []).map(error => `Problem: ${error}`),
-		...connections.map(c => arrow(c, groupNames(flow))),
-	].join('\n');
+function whyNoEvents(component: Found | null, eventType: string | undefined): string {
+	if (component && component.kind !== 'PROCESSOR') return `Ports inside NiFi record no events. Trace a processor before or after “${component.name}” instead.`;
+	return eventType
+		? `No ${eventType} events. Which types occur depends on the processors, so call this again without event_type.`
+		: 'No matching events. NiFi keeps provenance only for a limited time.';
+}
+
+/** A trace that simply stops reads as if data got lost, while the FlowFile only waits for its turn. */
+function stillOnItsWay(events: readonly ProvenanceEvent[], uuid: string): string | null {
+	// The trace also has events of FlowFiles that were made from this one.
+	const last = events.find(event => event.flowFileUuid === uuid);
+	if (!last || last.type === null || ENDINGS.has(last.type)) return null;
+	return `This FlowFile has not ended. It most likely waits in a queue after “${last.componentName ?? last.componentId ?? 'the last component'}”.`;
 }
 
 async function browseBuckets(client: NiFiClient, wanted: string | undefined, withVersions: boolean): Promise<string> {

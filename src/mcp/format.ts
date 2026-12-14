@@ -7,6 +7,8 @@ import type { ChangeRequest } from '../shared/api.js';
  */
 const MAX_LISTED = 200;
 const MAX_TABLE_CELL = 200;
+/** How NiFi writes a duration of nothing, such as `0 sec`. */
+const NEVER = /^0\s/;
 
 export function bytes(value: number): string {
 	const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -15,16 +17,18 @@ export function bytes(value: number): string {
 	return `${power === 0 ? scaled : scaled.toFixed(1)} ${units[power]}`;
 }
 
+export const pathOf = (flow: GroupFlow): string => flow.path.map(crumb => crumb.name).join(' / ');
+
 export function groupOutline(flow: GroupFlow): string {
 	const sections = [
-		`# ${flow.path.map(crumb => crumb.name).join(' / ')}\nid ${flow.id}`,
+		`# ${pathOf(flow)}\nid ${flow.id}`,
 		section('Process groups', flow.groups, g =>
 			`${g.name}: ${g.running} running, ${g.stopped} stopped, ${g.invalid} invalid, ${g.disabled} disabled, ${g.queuedCount} queued`
 			+ `${g.version ? `, version ${g.version.version} of ${g.version.flowName} (${g.version.state})` : ''} · id ${g.id}`),
 		section('Processors', flow.processors, p =>
 			`${p.name} (${p.type}): ${p.status}${p.validationErrors.length > 0 ? `, ${p.validationErrors.length} problems` : ''}`
 			+ `, in ${p.throughput.inCount}, out ${p.throughput.outCount}, ${p.throughput.taskCount} tasks in 5 min · id ${p.id}`),
-		section('Ports', flow.ports, p => `${p.name} (${p.kind === 'INPUT_PORT' ? 'input' : 'output'}): ${p.status} · id ${p.id}`),
+		section('Ports', flow.ports, p => `${p.name} (${p.kind === 'INPUT_PORT' ? 'input' : 'output'}): ${p.status}${p.validationErrors[0] ? `, ${cell(p.validationErrors[0])}` : ''} · id ${p.id}`),
 		section('Connections', flow.connections, c => arrow(c, groupNames(flow))),
 		section('Remote process groups', flow.remoteGroups, r => `${r.name}: ${r.targetUri}, ${r.transmitting ? 'transmitting' : 'not transmitting'}`),
 	];
@@ -69,6 +73,23 @@ export function processorDetails(p: Processor, path: string, flow: GroupFlow): s
 	].filter(Boolean).join('\n\n');
 }
 
+export function connectionDetails(c: Connection, flow: GroupFlow): string {
+	const limits = [c.backPressureCount === null ? null : `${c.backPressureCount} FlowFiles`, c.backPressureSize].filter(Boolean).join(' or ');
+	const balancing = c.loadBalance && c.loadBalance.strategy !== 'DO_NOT_LOAD_BALANCE'
+		? [c.loadBalance.strategy, c.loadBalance.partitionAttribute && `by ${c.loadBalance.partitionAttribute}`, c.loadBalance.status].filter(Boolean).join(', ')
+		: 'off';
+	return [
+		`# Connection ${arrow({ ...c, queuedCount: 0 }, groupNames(flow))}\nin ${pathOf(flow)} · id ${c.id}`,
+		[
+			`Queue: ${c.queuedCount} FlowFiles (${bytes(c.queuedBytes)}), ${c.percentUsed}% of the limit`,
+			`Limits: ${limits || 'unknown'}. When one is reached, what comes before it stops running.`,
+			`FlowFiles expire: ${!c.expiration || NEVER.test(c.expiration) ? 'never' : `after ${c.expiration}`}`,
+			`Load balancing: ${balancing}`,
+		].join('\n'),
+		`From: ${c.source.name}, id ${c.source.id}\nTo: ${c.destination.name}, id ${c.destination.id}`,
+	].join('\n\n');
+}
+
 export function bulletinLine(b: Bulletin): string {
 	return `${b.time} ${b.level} ${b.sourceName ?? 'NiFi'}${b.nodeAddress ? ` on ${b.nodeAddress}` : ''}: ${cell(b.message, 600)}`;
 }
@@ -111,7 +132,7 @@ export function report(analysisId: string, r: AnalysisReport): string {
 			busiest.map(p => [p.name, p.type, `${Math.round(p.load * 100)}%`, p.averageTaskMs.toFixed(1), Math.round(p.tasks), p.concurrentTasks])
 		)}`,
 		section('Could not be read', r.issues, issue => `${issue.component ?? issue.step}: ${issue.message}`),
-		'For more detail, query this analysis with nifi_query.',
+		'For more detail, query this analysis with nifi_query. Settings such as concurrent tasks can only be changed by the user, in NiFi.',
 	].filter(Boolean).join('\n\n');
 }
 
@@ -133,8 +154,8 @@ const CHANGE_HEADLINES: Readonly<Record<ChangeRequest['state'], string>> = {
 	waiting: 'Not done yet: a person has to approve this in NiFi MCP, on the page Changes. Tell the user, then call nifi_change_status. Do not send the request again.',
 	running: 'Approved and running. Call nifi_change_status for the result.',
 	done: 'Approved and done.',
-	rejected: 'The user rejected this. Nothing was changed. Ask what they would like instead.',
-	expired: 'Nobody approved this in time. Nothing was changed.',
+	rejected: 'The user rejected this. Nothing was changed. Do not ask for it again, also not in another form or in parts. End your turn and ask what they would like instead.',
+	expired: 'Nobody approved this in time. Nothing was changed. Only send it again if the user wants that.',
 	failed: 'Approved, but it did not work. Steps that are done stay done.',
 };
 

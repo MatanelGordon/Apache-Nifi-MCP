@@ -8,6 +8,16 @@ import { report, sqlTable } from './format.js';
 /** Below the one minute after which many AI clients give up on a call. */
 const WAIT_FOR_ANALYSIS_MS = 45_000;
 const MAX_ROWS_FOR_MODEL = 200;
+/** Models guess these wrong. The ends of a connection look like processors, but may be ports or funnels. */
+const JOINS = `How the tables belong together:
+- processors_info.pg_id = process_groups.id, where path is the full path
+- processors_properties.processor_id = processors_info.id
+- processors_status_history.processor_id = processors_info.id
+- connections_info.source_id = connections_targets.id, and the same for destination_id. They can be ports, so do not use processors_info
+- connections_info.pg_id = process_groups.id
+- provenance_events.processor_id = processors_info.id
+- provenance_events_attributes.event_id = provenance_events.id`;
+const UNKNOWN_NAME = /^no such (table|column)/;
 
 const analysisId = z.uuid().optional().describe('The latest completed analysis when left out.');
 
@@ -41,18 +51,27 @@ export const registerAnalysisTools: RegisterTools = (server, context) => {
 		description: 'Runs one read-only SQLite SELECT on the data of an analysis. Call nifi_query_help first to see the tables. Times are Unix milliseconds. In processors_status_history use node_id = \'TOTAL\' for the whole cluster.',
 		inputSchema: { sql: z.string().min(1).max(20_000), analysis_id: analysisId },
 		annotations: READ_ONLY,
-	}, ({ sql, analysis_id }) => answer(async () =>
-		sqlTable(await runQuery(databaseOf(context, analysis_id), sql, { maxRows: MAX_ROWS_FOR_MODEL, maxCellLength: 500 }))));
+	}, ({ sql, analysis_id }) => answer(async () => {
+		try {
+			return sqlTable(await runQuery(databaseOf(context, analysis_id), sql, { maxRows: MAX_ROWS_FOR_MODEL, maxCellLength: 500 }));
+		} catch (error) {
+			if (!(error instanceof SqlError) || !UNKNOWN_NAME.test(error.message)) throw error;
+			throw new SqlError(`${error.message}\n\n${tablesInShort(context, analysis_id)}`);
+		}
+	}));
 
 	server.registerTool('nifi_query_help', {
 		title: 'Tables for nifi_query',
-		description: 'Tables and columns of an analysis with their row counts. Set full to true for the meaning of each column and example queries.',
+		description: 'Tables and columns of an analysis with their row counts, and how to join them. Enough for most questions. Set full to true for the meaning of each column and example queries, which is long.',
 		inputSchema: { full: z.boolean().default(false), analysis_id: analysisId },
 		annotations: READ_ONLY,
 	}, ({ full, analysis_id }) => answer(async () => full
 		? context.schemaDoc()
-		: tablesOf(context, analysis_id).map(t => `${t.name} (${t.rows} rows): ${t.columns.map(c => c.name).join(', ')}`).join('\n')));
+		: tablesInShort(context, analysis_id)));
 };
+
+const tablesInShort = (context: McpContext, id: string | undefined): string =>
+	`${tablesOf(context, id).map(t => `${t.name} (${t.rows} rows): ${t.columns.map(c => c.name).join(', ')}`).join('\n')}\n\n${JOINS}`;
 
 async function waitForAnalysis({ jobs, owner }: McpContext, id: string): Promise<string> {
 	const timeout = new Promise<null>(resolve => setTimeout(resolve, WAIT_FOR_ANALYSIS_MS, null).unref());

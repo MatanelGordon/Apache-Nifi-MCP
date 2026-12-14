@@ -69,7 +69,7 @@ export async function planImport(client: NiFiClient, step: StepOf<'import_flow'>
 			const ports = imported.ports.map(port => `${port.kind === 'INPUT_PORT' ? 'input' : 'output'} port ${quoteName(port.name)}`);
 			const found = { kind: 'PROCESS_GROUP', id, name: imported.name, groupId: flow.id, groupPath: pathOf(flow) } as const;
 			const result = { text: `Created ${describe(found)}, id ${id}`, created: found };
-			return { ...result, text: `${result.text}. It has ${imported.processors.length} ${imported.processors.length === 1 ? 'processor' : 'processors'} at its top level${ports.length > 0 ? ` and ${ports.join(', ')}` : ''}. Nothing in it is running yet.${renaming}` };
+			return { ...result, text: `${result.text}. It has ${imported.processors.length} ${imported.processors.length === 1 ? 'processor' : 'processors'} at its top level${ports.length > 0 ? ` and ${ports.join(', ')}` : ''}. Nothing in it is running yet.${ports.length > 0 ? ' Ports stay invalid until something outside is connected to them.' : ''}${renaming}` };
 		},
 	};
 }
@@ -102,8 +102,19 @@ async function findFlow(client: NiFiClient, step: StepOf<'import_flow'>): Promis
 	const found = flows.filter(flow => matches(step.flow)({ id: flow.flowId, name: flow.flowName }));
 	const [first, ...others] = found;
 	if (!first) throw new ChangeError(`There is no flow called ${quoteName(step.flow)}. Flows: ${flows.map(flow => quoteName(flow.flowName)).join(', ') || 'none'}.`);
-	if (others.length > 0) throw new ChangeError(`Several buckets have a flow called ${quoteName(step.flow)}. Set bucket to one of: ${found.map(flow => quoteName(flow.bucketName)).join(', ')}.`);
+	if (others.length > 0) throw new ChangeError(severalFlows(step.flow, found));
 	return first;
+}
+
+/** The same bucket appears twice when two registry clients lead to one registry. */
+function severalFlows(name: string, found: readonly FlowSource[]): string {
+	const areRegistriesDifferent = new Set(found.map(flow => flow.registryId)).size > 1;
+	const areBucketsDifferent = new Set(found.map(flow => flow.bucketId)).size > 1;
+	const options = [areRegistriesDifferent && 'registry', areBucketsDifferent && 'bucket'].filter(option => option !== false);
+	const choices = found.map(flow => [
+		...(areRegistriesDifferent ? [quoteName(flow.registryName)] : []), ...(areBucketsDifferent ? [quoteName(flow.bucketName)] : []),
+	].join(' and '));
+	return `Several ${areBucketsDifferent ? 'buckets' : 'registries'} have a flow called ${quoteName(name)}. Unless the user said which, ask. Then set ${options.join(' and ')} to one of: ${choices.join(', ')}.`;
 }
 
 function pathOf(flow: { readonly path: ReadonlyArray<{ readonly name: string }> }): string {

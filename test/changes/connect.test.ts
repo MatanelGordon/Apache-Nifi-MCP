@@ -97,6 +97,18 @@ describe('connecting process groups', () => {
 		expect(destination).toMatchObject({ groupId: ids.ingestId, kind: 'INPUT_PORT', name: 'invoices' });
 	});
 
+	it('says when nothing can flow through it yet', async () => {
+		const { nifi, ids, connect } = await sample();
+		const created = await connect({ from: 'Billing', to: 'Ingest', from_port: 'invoices', to_port: 'invoices', create_missing_ports: true });
+		expect(created.change.steps[0]?.result).toContain('Nothing inside group “Billing” leads to its port “invoices” yet, so nothing comes out of it.');
+		expect(created.change.steps[0]?.result).toContain('Inside group “Ingest” the port “invoices” leads nowhere yet, so FlowFiles will wait in front of it.');
+		expect((await connect({ from: 'Ingest', to: 'Deliver', from_port: 'orders' })).change.steps[0]?.result).not.toContain('yet');
+		// Not knowing is no reason to call a connection that is there a failure.
+		const { connection, change } = await connect({ from: 'Ingest', to: 'Billing', from_port: 'orders', to_port: 'late', create_missing_ports: true });
+		expect(change.state).toBe('done');
+		expect(nifi.flow.connections.get(connection?.id ?? '')?.sourceId).toBe(ids.ordersOutId);
+	});
+
 	it('reports a created port that remains when NiFi refuses the connection', async () => {
 		const { nifi, connect } = await sample();
 		nifi.fail({ method: 'POST', path: /connections$/, status: 409, body: 'Not now.' });
@@ -136,6 +148,6 @@ describe('connecting other components', () => {
 
 	it('is not offered for controller services', async () => {
 		const { refusal } = await sample();
-		expect(await refusal({ from: 'Orders database', to: 'Audit log' })).toContain('There is no component called “Orders database”');
+		expect(await refusal({ from: 'Orders database', to: 'Audit log' })).toContain('But there is controller service “Orders database”');
 	});
 });

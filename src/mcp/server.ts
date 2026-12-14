@@ -14,12 +14,16 @@ const INSTRUCTIONS = `Explore and operate one Apache NiFi.
 const CHANGE_INSTRUCTIONS = `
 - Every change is shown to the user, who has to approve it. If a result says it is waiting, tell the user to open the page Changes in NiFi MCP. Never repeat a request that is waiting or was rejected.
 - For several changes, send one nifi_apply_plan instead of many single calls.
-- Deleting components, emptying queues and editing properties are not possible here. Tell the user to do those in NiFi.`;
+- When several components, buckets or flows fit what the user said, ask which one is meant. Do not choose for them.
+- Deleting components, emptying queues and changing settings (properties, concurrent tasks, scheduling, queue limits) are not possible here. Never offer to do those. Say that the user can do them in NiFi.`;
+
+const READ_ONLY_INSTRUCTIONS = `
+- Nothing can be changed here. Say what the user can change in NiFi.`;
 
 export function createMcpServer(context: McpContext): McpServer {
 	const server = new McpServer(
 		{ name: 'nifi-mcp', title: 'NiFi MCP', version: APP_VERSION },
-		{ instructions: context.readOnly ? INSTRUCTIONS : INSTRUCTIONS + CHANGE_INSTRUCTIONS }
+		{ instructions: INSTRUCTIONS + (context.readOnly ? READ_ONLY_INSTRUCTIONS : CHANGE_INSTRUCTIONS) }
 	);
 	registerReadTools(server, context);
 	registerAnalysisTools(server, context);

@@ -118,6 +118,17 @@ describe('a plan of several steps', () => {
 		expect(summaries[1]).toBe('Connect “Audit log” to the new “late” for “success” in NiFi Flow / Deliver');
 	});
 
+	it('explains labels to a caller who uses the name of something that is not there yet', async () => {
+		const { client } = await sample();
+		const port = { do: 'create_port', direction: 'output', name: 'invoices', group: 'Billing' };
+		const connect = { do: 'connect', from: 'Billing / invoices', to: 'Deliver' };
+		const messageOf = async (...steps: readonly object[]) => (await failureOf(preview(client, ...steps))).message;
+		expect(await messageOf(port, connect)).toMatch(/^Step 2: There is no /);
+		expect(await messageOf(port, connect)).toContain('Step 1 creates it: give that step "as": "new1" and write "$new1" here.');
+		expect(await messageOf({ ...port, as: 'out' }, connect)).toContain('Step 1 creates it: write "$out" here.');
+		expect(await messageOf(port, { ...connect, from: 'Billing / other' })).not.toContain('creates it');
+	});
+
 	it('only considers ports earlier steps create in the exact group and direction', async () => {
 		const { client } = await sample();
 		const planned = await preview(client,

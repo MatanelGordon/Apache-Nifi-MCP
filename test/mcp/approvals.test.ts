@@ -36,7 +36,7 @@ describe('an AI client that can ask its user', () => {
 
 	it('shows the question, and a no changes nothing', async () => {
 		const { nifi, ai, latest } = await setUp({ person: () => 'decline' });
-		expect((await ai.call('nifi_set_state', STOP)).text).toContain('The user rejected this. Nothing was changed.');
+		expect((await ai.call('nifi_set_state', STOP)).text).toContain('The user rejected this. Nothing was changed. Do not ask for it again, also not in another form or in parts.');
 		expect(latest()).toMatchObject({ state: 'rejected', decidedVia: 'client' });
 		expect(nifi.changes).toEqual([]);
 	});
