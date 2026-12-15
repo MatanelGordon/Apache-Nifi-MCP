@@ -2,7 +2,7 @@
  * Version control of process groups: which groups are versioned, what changed locally, and
  * changing a group to another version through NiFi's update requests.
  */
-import { describeError, mapLimit, type NiFiClient, NiFiError, type RequestOptions, sleep } from 'nifi-analyzer';
+import { describeError, mapLimit, type NiFiClient, type RequestOptions, sleep } from 'nifi-analyzer';
 import { type FlowVersion, type FlowVersionInfo, listFlowVersions } from './registry.js';
 import { change, CLIENT_ID, type Revision } from './revision.js';
 
@@ -67,12 +67,21 @@ export interface ComponentChanges {
 	readonly differences: ReadonlyArray<{ readonly type: string; readonly text: string }>;
 }
 
+/**
+ * `failed`: NiFi gave up, with its reason. `lost`: it could not be followed, so it was cancelled.
+ * Only a change that runs to its end starts again what NiFi stopped for it: a cancelled one, or
+ * one that failed while stopping, leaves components stopped.
+ */
 export type UpdateOutcome =
 	| { readonly state: 'done' }
 	| { readonly state: 'failed'; readonly reason: string }
-	| { readonly state: 'timed-out' };
+	| { readonly state: 'timed-out' }
+	| { readonly state: 'lost'; readonly reason: string };
 
-/** What came of an update request, and the problem with removing it from NiFi afterwards, if there was one. */
+/**
+ * What came of an update request. `leftover` says why it could not be removed from NiFi afterwards.
+ * An unfinished request that could not be removed was not cancelled, and may still change the group.
+ */
 export type UpdateResult = UpdateOutcome & { readonly leftover: string | null };
 
 export interface UpdateTiming {
@@ -183,6 +192,12 @@ export async function listLocalChanges(client: NiFiClient, groupId: string): Pro
 		.filter(component => component.differences.length > 0);
 }
 
+/** Processors and ports that run in the group and the groups inside it. */
+export async function countRunning(client: NiFiClient, groupId: string): Promise<number> {
+	const { runningCount = 0 } = await client.get<{ runningCount?: number }>(`/process-groups/${segment(groupId)}`);
+	return runningCount;
+}
+
 /** Newest first. On NiFi 2 a Git-based registry has branches, and only the group's own branch counts. */
 export function listVersionsOf(client: NiFiClient, control: VersionControl): Promise<FlowVersionInfo[]> {
 	const source = control.branch === null ? client : onBranch(client, control.branch);
@@ -204,7 +219,7 @@ export async function updateGroupVersion(
 	const body = { processGroupRevision: current.revision, versionControlInformation: { ...current.control.sent, version } };
 	const started = await change(client.post<UpdateRequestDto>(`/versions/update-requests/process-groups/${segment(groupId)}`, body));
 	const requestId = started.request?.requestId;
-	if (!requestId) throw new NiFiError('server', 'NiFi accepted the version change but did not say how to follow it. Look in NiFi whether it happened.');
+	if (!requestId) return { state: 'lost', reason: 'NiFi started the change without naming the request to follow it.', leftover: 'it has no request id.' };
 	const path = `/versions/update-requests/${segment(requestId)}`;
 	const outcome = await untilComplete(client, path, started, timing);
 	const leftover = await client.delete(path).then(() => null, (error: unknown) => describeError(error));
@@ -223,7 +238,7 @@ async function untilComplete(client: NiFiClient, path: string, first: UpdateRequ
 		try {
 			latest = await client.get<UpdateRequestDto>(path);
 		} catch (error) {
-			return { state: 'failed', reason: `NiFi could not say how the change went: ${describeError(error)}` };
+			return { state: 'lost', reason: `NiFi could not say how the change went: ${describeError(error)}` };
 		}
 	}
 	const reason = latest.request.failureReason;

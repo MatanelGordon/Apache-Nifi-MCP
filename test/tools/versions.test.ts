@@ -3,7 +3,7 @@ import { versionTools } from '../../src/tools/versions.js';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import { LOGIN } from '../../nifi-analyzer/test/support/client.js';
 import { SAMPLE_NOW } from '../../nifi-analyzer/test/support/sample-flow.js';
-import { startFakeNiFiPlus } from '../support/fake-nifi-plus.js';
+import { startFakeNiFiPlus, type Fault } from '../support/fake-nifi-plus.js';
 import { addVersionedFlow, COMMITS, createFakeVersions, type UpdateBehaviour } from '../support/fake-versions.js';
 import { startFakeVllm, toolResults, toolsOffered } from '../support/fake-vllm.js';
 import { connectDirectly } from '../support/mcp.js';
@@ -211,26 +211,28 @@ describe('change_group_version', () => {
 	});
 
 	it('says why NiFi failed, records nothing when nothing changed, and removes the request', async () => {
-		const { run, versions, context } = await setUp('1.28.0', { failure: 'Unable to stop processor Split orders' });
+		const { run, nifi, versions, context, ids } = await setUp('1.28.0', { failure: 'Unable to stop processor Split orders' });
+		nifi.flow.updateProcessor(ids.splitId, { state: 'STOPPED' });
 		await expect(run('change_group_version', { group: 'Sales' })).rejects.toThrow(
-			'NiFi could not change the version: Unable to stop processor Split orders. Group “Sales” has version 3 and is behind, a newer version is in the registry. Nothing was changed.'
+			'NiFi reported a failure: Unable to stop processor Split orders. Group “Sales” has version 3 and is behind, a newer version is in the registry. Nothing was changed.'
 		);
 		expect(context.changes.lines()).toEqual([]);
 		expect(versions.updates[0]).toMatchObject({ deleted: true });
 	});
 
-	it('records what a failed change left behind', async () => {
+	it('records what a failed change left behind, such as components that NiFi stopped and did not start again', async () => {
 		const { run, context } = await setUp('1.28.0', { failure: 'Flow could not be synchronized', leavesState: 'LOCALLY_MODIFIED_AND_STALE' });
-		await expect(run('change_group_version', { group: 'Sales' })).rejects.toThrow('NiFi could not change the version');
+		await expect(run('change_group_version', { group: 'Sales' })).rejects.toThrow('is stopped now. Start what should run with set_state, and check the controller services of the group with list_services.');
 		expect(context.changes.lines()).toEqual([
-			'Failed: Change version of group “Sales” from 3 to 5. NiFi could not change the version: Flow could not be synchronized. Group “Sales” has version 3 and is changed locally, and a newer version is in the registry.',
+			'Failed: Change version of group “Sales” from 3 to 5. NiFi reported a failure: Flow could not be synchronized. Group “Sales” has version 3 and is changed locally, and a newer version is in the registry. 1 component that ran in the group before is stopped now.',
 		]);
 	});
 
-	it('says when NiFi reported a problem but the version changed all the same', async () => {
+	it('records a changed version together with what NiFi did not finish', async () => {
 		const { run, context } = await setUp('1.28.0', { failure: 'Could not restart Split orders', applies: true });
-		expect(await run('change_group_version', { group: 'Sales' })).toBe('Done: Changed version of group “Sales” from 3 to 5. It is now up to date. NiFi reported a problem along the way: Could not restart Split orders.');
-		expect(context.changes.lines()).toEqual(['Changed version of group “Sales” from 3 to 5.']);
+		const line = 'Changed version of group “Sales” from 3 to 5. NiFi reported a failure: Could not restart Split orders. 1 component that ran in the group before is stopped now.';
+		expect(await run('change_group_version', { group: 'Sales' })).toBe(`Done: ${line} It is now up to date. Start what should run with set_state, and check the controller services of the group with list_services.`);
+		expect(context.changes.lines()).toEqual([line]);
 	});
 
 	it('does not believe NiFi when the version is the same afterwards', async () => {
@@ -239,24 +241,69 @@ describe('change_group_version', () => {
 		expect(context.changes.lines()).toEqual([]);
 	});
 
+	/** Lets NiFi answer differently once the update has started. */
+	async function whileUpdating(setUpDone: Awaited<ReturnType<typeof setUp>>, ...faults: readonly Fault[]): Promise<Error> {
+		const work = setUpDone.run('change_group_version', { group: 'Sales' });
+		await vi.waitFor(() => expect(setUpDone.versions.updates).toHaveLength(1));
+		setUpDone.nifi.fail(...faults);
+		return work.then(() => { throw new Error('Expected a failure, but it worked.'); }, (error: unknown) => error as Error);
+	}
+
 	it('records it when the group is no longer versioned afterwards', async () => {
-		const { run, nifi, versions, context } = await setUp('1.28.0', { pollsToFinish: 3 });
-		const work = run('change_group_version', { group: 'Sales' });
-		await vi.waitFor(() => expect(versions.updates).toHaveLength(1));
-		nifi.fail({ method: 'GET', path: /^\/versions\/process-groups\//, contentType: 'application/json', body: JSON.stringify({ processGroupRevision: { version: 2 } }) });
-		await expect(work).rejects.toThrow('Group “Sales” is no longer under version control.');
-		expect(context.changes.lines()).toEqual(['Failed: Change version of group “Sales” from 3 to 5. NiFi reported the change as done, but it did not take effect. Group “Sales” is no longer under version control.']);
+		const ready = await setUp('1.28.0', { pollsToFinish: 3 });
+		const error = await whileUpdating(ready, { method: 'GET', path: /^\/versions\/process-groups\//, contentType: 'application/json', body: JSON.stringify({ processGroupRevision: { version: 2 } }) });
+		expect(error.message).toContain('Group “Sales” is no longer under version control.');
+		expect(ready.context.changes.lines()).toEqual(['Failed: Change version of group “Sales” from 3 to 5. NiFi reported the change as done, but it did not take effect. Group “Sales” is no longer under version control.']);
 	});
 
-	it('cancels a change that takes longer than five minutes', async () => {
+	it('records a change that NiFi reported as done when the group cannot be read back', async () => {
+		const ready = await setUp('1.28.0', { pollsToFinish: 3 });
+		const error = await whileUpdating(ready, { method: 'GET', path: /^\/versions\/process-groups\//, status: 500, body: 'Node is disconnected' });
+		expect(error.message).toBe('NiFi reported it as done. The group could not be read back: Node is disconnected. Look at it with show_group_version.');
+		expect(ready.context.changes.lines()).toEqual(['Failed: Change version of group “Sales” from 3 to 5. NiFi reported it as done. The group could not be read back: Node is disconnected.']);
+	});
+
+	it('says when it cannot tell whether NiFi started again what it had stopped', async () => {
+		const ready = await setUp('1.28.0', { pollsToFinish: 3, failure: 'Unable to stop processor Split orders' });
+		const error = await whileUpdating(ready, { method: 'GET', path: /^\/process-groups\/[^/]+$/, status: 500, body: 'Node is disconnected' });
+		expect(error.message).toContain('Whether NiFi started again what it had stopped could not be read: Node is disconnected.');
+		expect(ready.context.changes.lines()).toEqual([expect.stringContaining('Whether NiFi started again what it had stopped could not be read')]);
+	});
+
+	it('cancels a change that takes longer than five minutes, and says what NiFi left stopped', async () => {
 		const { run, nifi, versions, context } = await setUp('1.28.0', { hangs: true });
 		vi.useFakeTimers({ toFake: ['Date'] });
 		const work = run('change_group_version', { group: 'Sales' });
 		await vi.waitFor(() => expect(nifi.count('GET', /^\/versions\/update-requests\//)).toBeGreaterThan(0));
 		vi.setSystemTime(Date.now() + 6 * 60_000);
-		await expect(work).rejects.toThrow('The change did not finish within 5 minutes, so it was cancelled. Group “Sales” has version 3 and is behind, a newer version is in the registry. Nothing was changed.');
+		const what = 'It did not finish within 5 minutes, so it was cancelled. Group “Sales” has version 3 and is behind, a newer version is in the registry. 1 component that ran in the group before is stopped now.';
+		await expect(work).rejects.toThrow(what);
 		expect(versions.updates[0]).toMatchObject({ complete: false, deleted: true });
-		expect(context.changes.lines()).toEqual([]);
+		expect(context.changes.lines()).toEqual([`Failed: Change version of group “Sales” from 3 to 5. ${what}`]);
+	});
+
+	it('records a version that changed although the change took too long and could not be cancelled', async () => {
+		const { run, nifi, context } = await setUp('1.28.0', { hangs: true, applies: true });
+		nifi.fail({ method: 'DELETE', path: /^\/versions\/update-requests\//, status: 403, body: 'Not allowed.' });
+		vi.useFakeTimers({ toFake: ['Date'] });
+		const work = run('change_group_version', { group: 'Sales' });
+		await vi.waitFor(() => expect(nifi.count('GET', /^\/versions\/update-requests\//)).toBeGreaterThan(0));
+		vi.setSystemTime(Date.now() + 6 * 60_000);
+		expect(await work).toMatch(/^Done: Changed version of group “Sales” from 3 to 5\. It did not finish within 5 minutes\. NiFi could not cancel it: Not allowed\. It may still change the group\. 1 component that ran in the group before is stopped now\. It is now up to date\./);
+		expect(context.changes.lines()).toHaveLength(1);
+	});
+
+	it.each([
+		['and cancels it', null, 'NiFi could not say how the change went: Node disconnected. So it was cancelled.'],
+		['and warns when it could not cancel it either', 'Not allowed.', 'NiFi could not say how the change went: Node disconnected. NiFi could not cancel it: Not allowed. It may still change the group.'],
+	])('tells about a change that it lost track of, %s', async (_, refusal, what) => {
+		const { run, nifi, context, ids } = await setUp();
+		nifi.flow.updateProcessor(ids.splitId, { state: 'STOPPED' });
+		nifi.fail({ method: 'GET', path: /^\/versions\/update-requests\//, status: 500, body: 'Node disconnected' });
+		if (refusal) nifi.fail({ method: 'DELETE', path: /^\/versions\/update-requests\//, status: 403, body: refusal });
+		await expect(run('change_group_version', { group: 'Sales' })).rejects.toThrow(what);
+		const now = 'Group “Sales” has version 3 and is behind, a newer version is in the registry.';
+		expect(context.changes.lines()).toEqual(refusal ? [`Failed: Change version of group “Sales” from 3 to 5. ${what} ${now}`] : []);
 	});
 
 	it('records a change whose answer got lost, because NiFi may have started it', async () => {

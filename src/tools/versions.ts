@@ -6,8 +6,8 @@ import { ChangeError, findComponent, type Found, quoteName, shownName, shownPath
 import { componentReference } from '../changes/steps.js';
 import type { FlowVersion, FlowVersionInfo } from '../nifi/registry.js';
 import {
-	type ComponentChanges, findVersionedGroups, type GroupVersioning, listLocalChanges, listVersionsOf, readVersioning,
-	updateGroupVersion, type UpdateResult, type VersionControl, type VersionedGroup,
+	type ComponentChanges, countRunning, findVersionedGroups, listLocalChanges, listVersionsOf, readVersioning,
+	UPDATE_TIMING, updateGroupVersion, type UpdateResult, type VersionControl, type VersionedGroup,
 } from '../nifi/versions.js';
 
 /** Each group takes a request. With more groups than this, ask about one group at a time. */
@@ -17,7 +17,7 @@ const MAX_VERSIONS_SHOWN = 20;
 const MAX_COMPONENTS_SHOWN = 30;
 const MAX_DIFFERENCES_SHOWN = 10;
 const MAX_TEXT = 300;
-const TIMEOUT_MINUTES = 5;
+const TIMEOUT_MINUTES = Math.round(UPDATE_TIMING.timeoutMs / 60_000);
 
 const STATE_WORDS: Readonly<Record<string, string>> = {
 	UP_TO_DATE: 'up to date',
@@ -136,28 +136,20 @@ function versionsText(versions: readonly FlowVersionInfo[] | string, control: Ve
 async function changeGroupVersion({ client, changes }: ToolContext, reference: string, wanted: FlowVersion | undefined): Promise<string> {
 	const found = await findComponent(client, reference, ['PROCESS_GROUP']);
 	const name = `group ${quoteName(found.name)}${found.showId ? ` (id ${found.id})` : ''}`;
-	const before = await readVersioning(client, found.id);
-	const { control } = before;
+	const { revision, control } = await readVersioning(client, found.id);
 	if (!control) throw new ChangeError(`${capitalized(name)} is not under version control, so it has no versions to change to. list_versioned_groups shows the groups that are.`);
 	if (wanted !== undefined && sameVersion(wanted, control.version)) throw new ChangeError(`${capitalized(name)} already has version ${shown(control.version)}.`);
 	const target = pickVersion(await listVersionsOf(client, control), wanted, name);
 	if (sameVersion(target.version, control.version)) throw new ChangeError(`${capitalized(name)} already has version ${shown(control.version)}, the newest.`);
 	await refuseLocalChanges(client, found.id, name, control);
+	const runningBefore = await countRunning(client, found.id);
 
 	const summary = `${name} from ${shown(control.version)} to ${shown(target.version)}`;
-	const result = await updateGroupVersion(client, found.id, { revision: before.revision, control }, target.version).catch((error: unknown) => {
+	const result = await updateGroupVersion(client, found.id, { revision, control }, target.version).catch((error: unknown) => {
 		if (mayHaveHappened(error)) changes.record(`Failed: Change version of ${summary}. ${text(describeError(error))}`);
 		throw error;
 	});
-	const after = await readVersioning(client, found.id);
-	const leftover = result.leftover ? ` NiFi could not remove the finished update request: ${sentence(result.leftover)}` : '';
-	if (!after.control || !sameVersion(after.control.version, target.version)) {
-		return notConfirmed({ changes, summary, name, before: control, after, result, leftover });
-	}
-	const line = `Changed version of ${summary}.`;
-	changes.record(line);
-	const problem = result.state === 'failed' ? ` NiFi reported a problem along the way: ${sentence(result.reason)}` : '';
-	return `Done: ${line} It is now ${stateOf(after.control)}.${problem}${leftover}`;
+	return report({ changes, summary, name, before: control, target: target.version, result, ...await readAfterwards(client, found.id, result, runningBefore) });
 }
 
 function pickVersion(versions: readonly FlowVersionInfo[], wanted: FlowVersion | undefined, name: string): FlowVersionInfo {
@@ -178,29 +170,77 @@ async function refuseLocalChanges(client: NiFiClient, groupId: string, name: str
 	throw new ChangeError(`${capitalized(name)} has ${what} that are not in the registry. They must be committed or reverted in NiFi first (Version, then Commit local changes or Revert local changes); otherwise NiFi would refuse the change or lose them. show_group_version lists them.`);
 }
 
-interface Unconfirmed {
+interface Afterwards {
+	/** Null when the group is no longer versioned, or could not be read. */
+	readonly after: VersionControl | null;
+	/** Why the group could not be read back, if it could not. */
+	readonly unread: string | null;
+	/** What ran before the change and does not now, in words. */
+	readonly stopped: string;
+}
+
+async function readAfterwards(client: NiFiClient, groupId: string, result: UpdateResult, runningBefore: number): Promise<Afterwards> {
+	const read = await readVersioning(client, groupId).then(
+		({ control }) => ({ after: control, unread: null }),
+		(error: unknown) => ({ after: null, unread: describeError(error) }),
+	);
+	return { ...read, stopped: result.state === 'done' ? '' : await stoppedSince(client, groupId, runningBefore) };
+}
+
+/** NiFi stops what the change affects, and starts it again only when the change runs to its end. */
+async function stoppedSince(client: NiFiClient, groupId: string, runningBefore: number): Promise<string> {
+	const running = await countRunning(client, groupId).catch((error: unknown) => describeError(error));
+	if (typeof running === 'string') return `Whether NiFi started again what it had stopped could not be read: ${sentence(running)}`;
+	const stopped = runningBefore - running;
+	return stopped > 0 ? `${count(stopped, 'component')} that ran in the group before ${stopped === 1 ? 'is' : 'are'} stopped now.` : '';
+}
+
+interface Outcome extends Afterwards {
 	readonly changes: ToolContext['changes'];
 	readonly summary: string;
 	readonly name: string;
 	readonly before: VersionControl;
-	readonly after: GroupVersioning;
+	readonly target: FlowVersion;
 	readonly result: UpdateResult;
-	readonly leftover: string;
 }
 
-/** The version did not change. What changed all the same is recorded, and the model is told. */
-function notConfirmed({ changes, summary, name, before, after, result, leftover }: Unconfirmed): never {
-	const why = result.state === 'failed'
-		? `NiFi could not change the version: ${sentence(result.reason)}`
-		: result.state === 'timed-out'
-			? `The change did not finish within ${TIMEOUT_MINUTES} minutes, so it was cancelled.`
-			: 'NiFi reported the change as done, but it did not take effect.';
-	const now = after.control
-		? `${capitalized(name)} has version ${shown(after.control.version)} and is ${stateOf(after.control)}.`
+/** Records what happened, once it is known, and tells the model what did not. */
+function report(outcome: Outcome): string {
+	const { changes, summary, name, before, target, result, after, unread, stopped } = outcome;
+	const isCancelled = result.state === 'timed-out' || result.state === 'lost';
+	const mayGoOn = isCancelled && result.leftover !== null;
+	const how = howItWent(result);
+	const advice = stopped ? ' Start what should run with set_state, and check the controller services of the group with list_services.' : '';
+	const cleanup = result.leftover !== null && !mayGoOn ? ` NiFi could not remove the finished update request: ${sentence(result.leftover)}` : '';
+	if (unread !== null) {
+		const whatIsKnown = [how || 'NiFi reported it as done.', `The group could not be read back: ${sentence(unread)}`, stopped].filter(Boolean).join(' ');
+		changes.record(`Failed: Change version of ${summary}. ${whatIsKnown}`);
+		throw new ChangeError(`${whatIsKnown} Look at it with show_group_version.${advice}`);
+	}
+	if (after && sameVersion(after.version, target)) {
+		const line = [`Changed version of ${summary}.`, how, stopped].filter(Boolean).join(' ');
+		changes.record(line);
+		return `Done: ${line} It is now ${stateOf(after)}.${advice}${cleanup}`;
+	}
+	const why = how || 'NiFi reported the change as done, but it did not take effect.';
+	const now = after
+		? `${capitalized(name)} has version ${shown(after.version)} and is ${stateOf(after)}.`
 		: `${capitalized(name)} is no longer under version control.`;
-	const isDifferent = !after.control || after.control.state !== before.state || !sameVersion(after.control.version, before.version);
-	if (isDifferent) changes.record(`Failed: Change version of ${summary}. ${why} ${now}`);
-	throw new ChangeError(`${why} ${now}${isDifferent ? '' : ' Nothing was changed.'}${leftover}`);
+	const isDifferent = !after || after.state !== before.state || !sameVersion(after.version, before.version) || stopped !== '' || mayGoOn;
+	const whatHappened = [why, now, stopped].filter(Boolean).join(' ');
+	if (isDifferent) changes.record(`Failed: Change version of ${summary}. ${whatHappened}`);
+	throw new ChangeError(`${whatHappened}${isDifferent ? '' : ' Nothing was changed.'}${advice}${cleanup}`);
+}
+
+/** Empty for a change that ran to its end. */
+function howItWent(result: UpdateResult): string {
+	const notCancelled = result.leftover === null ? '' : ` NiFi could not cancel it: ${sentence(result.leftover)} It may still change the group.`;
+	switch (result.state) {
+		case 'done': return '';
+		case 'failed': return `NiFi reported a failure: ${sentence(result.reason)}`;
+		case 'timed-out': return `It did not finish within ${TIMEOUT_MINUTES} minutes${notCancelled ? `.${notCancelled}` : ', so it was cancelled.'}`;
+		case 'lost': return `${sentence(result.reason)}${notCancelled || ' So it was cancelled.'}`;
+	}
 }
 
 /** A model may write the number 5 as "5", and NiFi 2 sends version 5 of a NiFi Registry as text. */

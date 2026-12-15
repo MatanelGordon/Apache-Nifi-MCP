@@ -4,6 +4,8 @@
  *
  * An update request takes a few polls to finish, as in NiFi, and can be told to fail, to hang, or
  * to leave the group in another state. NiFi refuses an update with an old revision or local changes.
+ * As in NiFi, it stops what runs in the group first, and starts it again only when the update
+ * succeeds: a failed or cancelled update leaves it stopped.
  */
 import type { FakeGroup } from '../../nifi-analyzer/test/support/fake-flow.js';
 import { SAMPLE_NOW } from '../../nifi-analyzer/test/support/sample-flow.js';
@@ -34,7 +36,7 @@ export interface FakeDifference {
 export interface UpdateBehaviour {
 	/** Polls until the request is complete. With 0 it is complete in the answer to the POST. */
 	readonly pollsToFinish?: number;
-	/** The request never completes. */
+	/** The request never completes. With `applies`, the group gets the new version at the first poll all the same. */
 	readonly hangs?: boolean;
 	/** The `failureReason` NiFi gives. */
 	readonly failure?: string;
@@ -52,6 +54,8 @@ export interface FakeUpdate {
 	readonly complete: boolean;
 	readonly failureReason: string | null;
 	readonly deleted: boolean;
+	/** What NiFi stopped for the update. */
+	readonly stoppedIds: readonly string[];
 }
 
 export type FakeVersions = ReturnType<typeof createFakeVersions>;
@@ -91,15 +95,27 @@ export function createFakeVersions(initial: UpdateBehaviour = {}) {
 			},
 		});
 
+		const runnable = (id: string) => nifi.flow.processors.get(id) ?? nifi.flow.ports.get(id);
+		function setControl(groupId: string, change: (control: FakeVersionControl) => FakeVersionControl): void {
+			const { found, control } = versioned(groupId);
+			nifi.flow.groups.set(found.id, { ...found, versionControl: change(control), revision: found.revision + 1 });
+		}
+		function apply(u: FakeUpdate): void {
+			const wanted = at(u.body, 'versionControlInformation', 'version') as number | string;
+			setControl(u.groupId, control => ({ ...control, version: wanted, state: isNewest(nifi, control, wanted) ? 'UP_TO_DATE' : 'STALE' }));
+		}
+
 		/** What NiFi does once the update is through. */
 		function finish(u: FakeUpdate): FakeUpdate {
 			const failureReason = behaviour.failure ?? null;
-			const { found, control } = versioned(u.groupId);
-			const wanted = at(u.body, 'versionControlInformation', 'version') as number | string;
-			const changed: FakeVersionControl = (behaviour.applies ?? !failureReason)
-				? { ...control, version: wanted, state: isNewest(nifi, control, wanted) ? 'UP_TO_DATE' : 'STALE' }
-				: { ...control, state: behaviour.leavesState ?? control.state };
-			nifi.flow.groups.set(found.id, { ...found, versionControl: changed, revision: found.revision + 1 });
+			if (behaviour.applies ?? !failureReason) apply(u);
+			else setControl(u.groupId, control => ({ ...control, state: behaviour.leavesState ?? control.state }));
+			if (!failureReason) {
+				for (const id of u.stoppedIds) {
+					const item = runnable(id);
+					if (item) nifi.flow.setRunState(item, 'RUNNING');
+				}
+			}
 			return save({ ...u, complete: true, failureReason });
 		}
 
@@ -115,7 +131,13 @@ export function createFakeVersions(initial: UpdateBehaviour = {}) {
 			const isSameFlow = at(wanted, 'registryId') === control.registryId && at(wanted, 'bucketId') === control.bucketId && at(wanted, 'flowId') === control.flowId;
 			if (!isSameFlow) throw new HttpReply(400, 'The Version Control Information does not match the flow the Process Group is tracking.');
 			nifi.registry.resolve(control.registryId, control.bucketId, control.flowId, at(wanted, 'version') as number | string);
-			const created: FakeUpdate = { requestId: `update-${++serial}`, groupId: found.id, body: request.body, polls: 0, complete: false, failureReason: null, deleted: false };
+			const inside = new Set(nifi.flow.subtree(found.id));
+			const running = [...nifi.flow.processors.values(), ...nifi.flow.ports.values()].filter(item => inside.has(item.groupId) && item.state === 'RUNNING');
+			for (const item of running) nifi.flow.setRunState(item, 'STOPPED');
+			const created: FakeUpdate = {
+				requestId: `update-${++serial}`, groupId: found.id, body: request.body, polls: 0, complete: false, failureReason: null, deleted: false,
+				stoppedIds: running.map(item => item.id),
+			};
 			updates = [...updates, created];
 			return entity((behaviour.pollsToFinish ?? DEFAULT_POLLS) === 0 && !behaviour.hangs ? finish(created) : created);
 		}
@@ -124,6 +146,7 @@ export function createFakeVersions(initial: UpdateBehaviour = {}) {
 			const current = update(requestId);
 			if (current.complete) return entity(current);
 			const polled = save({ ...current, polls: current.polls + 1 });
+			if (behaviour.hangs && behaviour.applies && polled.polls === 1) apply(polled);
 			const isDone = !behaviour.hangs && polled.polls >= (behaviour.pollsToFinish ?? DEFAULT_POLLS);
 			return entity(isDone ? finish(polled) : polled);
 		}
@@ -175,7 +198,7 @@ export type VersionedFlow = ReturnType<typeof addVersionedFlow>;
 /**
  * A flow with versioned groups at several levels:
  *
- *   Sales (sales, version 3 of 5, stale)
+ *   Sales (sales, version 3 of 5, stale), with “Split orders” running
  *     Orders (orders, version 1 of 1, up to date)
  *     Reports (not versioned)
  *   Ingest (not versioned)
@@ -199,7 +222,7 @@ export function addVersionedFlow(nifi: FakeNiFi, versions: FakeVersions, source:
 	const ingest = flow.addGroup({ name: 'Ingest', y: 400 });
 	const archive = flow.addGroup({ name: 'Archive', groupId: ingest.id });
 	const secret = flow.addGroup({ name: 'Secret', y: 800, readable: false });
-	flow.addProcessor({ groupId: sales.id, name: 'Split orders', state: 'RUNNING' });
+	const split = flow.addProcessor({ groupId: sales.id, name: 'Split orders', state: 'RUNNING' });
 	const store = flow.addProcessor({ groupId: archive.id, name: 'Store order', type: 'org.apache.nifi.processors.standard.PutFile' });
 
 	const track = (groupId: string, flowId: string, version: number | string, state: string): FakeVersionControl => {
@@ -221,7 +244,7 @@ export function addVersionedFlow(nifi: FakeNiFi, versions: FakeVersions, source:
 		],
 	}]);
 	return {
-		salesId: sales.id, ordersId: orders.id, reportsId: reports.id, ingestId: ingest.id, archiveId: archive.id, secretId: secret.id, storeId: store.id,
+		salesId: sales.id, ordersId: orders.id, reportsId: reports.id, ingestId: ingest.id, archiveId: archive.id, secretId: secret.id, storeId: store.id, splitId: split.id,
 		salesControl, versionAt,
 	};
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CLIENT_ID } from '../../src/nifi/revision.js';
-import { findVersionedGroups, listLocalChanges, listVersionsOf, readVersioning, updateGroupVersion, type GroupVersioning, type VersionControl } from '../../src/nifi/versions.js';
+import { countRunning, findVersionedGroups, listLocalChanges, listVersionsOf, readVersioning, updateGroupVersion, type GroupVersioning, type VersionControl } from '../../src/nifi/versions.js';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import { clientFor, failureOf } from '../../nifi-analyzer/test/support/client.js';
 import { startFakeNiFiPlus } from '../support/fake-nifi-plus.js';
@@ -153,6 +153,16 @@ describe('the versions of the flow a group tracks', () => {
 	});
 });
 
+describe('the components that run in a group', () => {
+	it('are counted at every level inside it', async () => {
+		const { client, nifi, ids } = await setUp();
+		expect(await countRunning(client, ids.salesId)).toBe(1);
+		expect(await countRunning(client, ids.archiveId)).toBe(0);
+		nifi.fail({ path: /^\/process-groups\/[^/]+$/, contentType: 'application/json', body: '{}' });
+		expect(await countRunning(client, ids.salesId)).toBe(0);
+	});
+});
+
 describe('changing the version of a group', () => {
 	it('sends the revision and what NiFi gave, waits for the update and removes the request', async () => {
 		const { client, nifi, versions, ids } = await setUp();
@@ -165,6 +175,7 @@ describe('changing the version of a group', () => {
 			versionControlInformation: { ...current.control.sent, version: 5 },
 		});
 		expect((await versionedAt(client, ids.salesId)).control).toMatchObject({ version: 5, state: 'UP_TO_DATE' });
+		expect(nifi.flow.processors.get(ids.splitId)?.state).toBe('RUNNING');
 	});
 
 	it('keeps the branch and storage location of NiFi 2 and changes only the version', async () => {
@@ -190,6 +201,8 @@ describe('changing the version of a group', () => {
 		expect(outcome).toEqual({ state: 'failed', reason: 'Unable to stop processor Split orders', leftover: null });
 		expect(nifi.changes).toContain('DELETE /versions/update-requests/update-1');
 		expect((await versionedAt(client, ids.salesId)).control.version).toBe(3);
+		// As NiFi, the fake does not start again what it stopped for an update that failed.
+		expect(nifi.flow.processors.get(ids.splitId)?.state).toBe('STOPPED');
 	});
 
 	it('gives up after the time-out and removes the request, which cancels the update', async () => {
@@ -205,7 +218,7 @@ describe('changing the version of a group', () => {
 		const { client, nifi, ids } = await setUp();
 		nifi.fail({ method: 'GET', path: /^\/versions\/update-requests\//, status: 500, body: 'Node disconnected' });
 		const outcome = await updateGroupVersion(client, ids.salesId, await versionedAt(client, ids.salesId), 5, QUICK);
-		expect(outcome).toEqual({ state: 'failed', reason: 'NiFi could not say how the change went: Node disconnected', leftover: null });
+		expect(outcome).toEqual({ state: 'lost', reason: 'NiFi could not say how the change went: Node disconnected', leftover: null });
 		expect(nifi.changes.at(-1)).toBe('DELETE /versions/update-requests/update-1');
 	});
 
@@ -224,11 +237,12 @@ describe('changing the version of a group', () => {
 		expect(nifi.count('DELETE', /^\/versions\/update-requests\//)).toBe(0);
 	});
 
-	it('fails when NiFi does not say which request it started', async () => {
+	it('can neither follow nor cancel an update when NiFi does not name its request', async () => {
 		const { client, nifi, ids } = await setUp();
 		nifi.fail({ method: 'POST', path: /^\/versions\/update-requests\//, contentType: 'application/json', body: '{}' });
-		const error = await failureOf(updateGroupVersion(client, ids.salesId, await versionedAt(client, ids.salesId), 5, QUICK));
-		expect(error.message).toBe('NiFi accepted the version change but did not say how to follow it. Look in NiFi whether it happened.');
+		expect(await updateGroupVersion(client, ids.salesId, await versionedAt(client, ids.salesId), 5, QUICK))
+			.toEqual({ state: 'lost', reason: 'NiFi started the change without naming the request to follow it.', leftover: 'it has no request id.' });
+		expect(nifi.count('DELETE', /^\/versions\/update-requests\//)).toBe(0);
 	});
 
 	it('is refused by NiFi with an old revision', async () => {
