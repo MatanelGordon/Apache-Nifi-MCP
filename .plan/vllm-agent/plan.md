@@ -140,3 +140,9 @@ Out of scope: a real model in the normal tests (the model test is separate and n
   call alive in clients that honour them; the README names `MCP_TOOL_TIMEOUT` for Claude Code.
 
 ## Amendments
+- 2026-12-15 — After the plan review (base: MCP `9309749`, nifi-analyzer `101960d`):
+  - p1 also owns `test/support/changes.ts`, `test/support/app.ts`, `test/mcp/**`, `test/server/**`, and excludes `test/e2e/**` and `test/models/**` from `tsconfig.json` until p3 rewrites them, so typecheck is green at every merge.
+  - Phase 2 change tools (parameters, processor settings, group versions) do not go through `planSteps`; each calls its own `src/nifi/<feature>.ts`. p1 moves the revision helpers out of `mutations.ts` into `src/nifi/revision.ts` (p1-owned) and updates the header of `mutations.ts`. ADR-0003 was written before dispatch, not in p3.
+  - p1 provides `startFakeNiFiPlus(resources, { routes })` with an exported `ExtraRoute` type, and `test/support/tool-context.ts` (`toolContextFor`, `runTool`). Phase 2 adds `test/support/fake-<feature>.ts` route sets and never edits either file.
+  - Each phase 2 brief names every tool, the change-log line each change tool records, and its behaviour for running processors, local version changes, new and sensitive parameters. Component history per node is `nifi_component_history_by_node` in `src/tools/cluster.ts`.
+  - The e2e compose has only nifi-registry 1.28, so NiFi 2's string versions and branches are covered by unit tests only.
