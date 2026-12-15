@@ -116,6 +116,13 @@ describe('the agent', () => {
 		]);
 	});
 
+	it('names the fields of a tool whose fields are all optional', async () => {
+		const optional = defineTool({ name: 'list', description: 'Lists.', input: { limit: z.number().optional() }, changesNiFi: false, run: async () => 'none' });
+		const { vllm, run } = await setUp([{ calls: [{ name: 'list', arguments: { limit: 'ten' } }] }, { text: 'Done.' }], { tools: [optional] });
+		await runAgent(run);
+		expect(toolResults(vllm.requests[1])).toEqual(['Error: wrong arguments for list. limit: Invalid input: expected number, received string. Fields of list: limit.']);
+	});
+
 	it.each([
 		['a change that cannot be made', new ChangeError('There is no processor called “X”.'), 'Error: There is no processor called “X”.'],
 		['a refusal of NiFi', new NiFiError('forbidden', 'NiFi refused access.', 403), 'Error: NiFi refused access.'],
