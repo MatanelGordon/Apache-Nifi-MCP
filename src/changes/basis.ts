@@ -3,8 +3,8 @@ import { mapLimit, type NiFiClient, type PortEntityDto, type ProcessorEntityDto,
 import type { ComponentKind } from './resolve.js';
 
 /**
- * What an approval relies on in NiFi. It is read when a change is planned and again once it is
- * approved. If the two differ, the person was shown something else than what would happen now.
+ * What a planned change relies on in NiFi. It is read when the change is planned and again right
+ * before it runs. If the two differ, NiFi changed in between and the summary no longer fits.
  */
 
 const MAX_PARALLEL_READS = 6;

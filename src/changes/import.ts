@@ -3,7 +3,7 @@ import { importVersionedFlow, renameProcessGroup } from '../nifi/mutations.js';
 import { listBuckets, listFlows, listFlowVersions, listRegistryClients, type FlowVersion } from '../nifi/registry.js';
 import { componentBasis, digest } from './basis.js';
 import { freePosition } from './layout.js';
-import { approvalName, ChangeError, describe, quoteName, type Found } from './resolve.js';
+import { shownName, ChangeError, describe, quoteName, type Found } from './resolve.js';
 import type { Effect } from './state-dependency.js';
 import type { StepOf } from './steps.js';
 
@@ -118,5 +118,5 @@ function severalFlows(name: string, found: readonly FlowSource[]): string {
 }
 
 function pathOf(flow: { readonly path: ReadonlyArray<{ readonly name: string }> }): string {
-	return flow.path.map(group => approvalName(group.name)).join(' / ');
+	return flow.path.map(group => shownName(group.name)).join(' / ');
 }

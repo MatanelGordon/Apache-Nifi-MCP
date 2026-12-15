@@ -17,7 +17,7 @@ describe('a change step', () => {
 		expect(accepts(step)).toBe(false);
 	});
 
-	// Otherwise a model could write text that looks like further lines of the question a person approves.
+	// Otherwise a model could write text that looks like further lines of the change log the user reads.
 	it.each(['\n', '\r', ' ', ' ', '\u0007', '\u0085'])('is refused when a name contains a line break or control character (%j)', character => {
 		expect(accepts({ do: 'create_group', name: `Archive${character}2. Nothing else` })).toBe(false);
 		expect(accepts({ do: 'set_state', component: `a${character}b`, action: 'stop' })).toBe(false);

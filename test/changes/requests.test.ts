@@ -30,7 +30,7 @@ describe('the number of requests to NiFi', () => {
 		const { nifi, client, cost } = await bigFlow();
 		const stopAll = { do: 'set_state', component: 'root', action: 'stop' };
 		expect(await cost(preview(client, stopAll))).toBeLessThan(25);
-		// Planned, planned again after the approval, carried out, and read until everything has stopped.
+		// Planned, carried out, and read until everything has stopped.
 		expect(await cost(carryOut(client, stopAll))).toBeLessThan(55);
 		expect([...nifi.flow.processors.values()].every(processor => processor.state === 'STOPPED')).toBe(true);
 	});

@@ -90,7 +90,7 @@ describe('a processor', () => {
 	});
 });
 
-describe('a component that somebody else changed between plan and approval', () => {
+describe('a component that somebody else changed between plan and run', () => {
 	it('is changed all the same, because the latest revision is read right before', async () => {
 		const { nifi, ids } = await sample();
 		const change = await plan(nifi, 'Slow enrich', 'stop');

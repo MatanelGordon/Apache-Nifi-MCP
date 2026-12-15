@@ -44,7 +44,7 @@ export function kindName(kind: ComponentKind): string {
 
 /** `processor “Slow enrich” in NiFi Flow / Deliver` */
 export function describe(component: Found): string {
-	const place = component.groupPath ? ` in ${approvalPath(component.groupPath)}` : '';
+	const place = component.groupPath ? ` in ${shownPath(component.groupPath)}` : '';
 	return component.kind === 'FUNNEL'
 		? `funnel (id ${component.id})${place}`
 		: `${kindName(component.kind)} ${quoteName(component.name)}${component.showId ? ` (id ${component.id})` : ''}${place}`;
@@ -77,7 +77,7 @@ export async function findComponent(client: NiFiClient, reference: string, kinds
  * with many candidates it is not worth finding out where each of them is.
  */
 async function hasLookalike(client: NiFiClient, { kind, id, name, groupPath }: Found): Promise<boolean> {
-	if (approvalName(name) !== name || approvalPath(groupPath) !== groupPath) return true;
+	if (shownName(name) !== name || shownPath(groupPath) !== groupPath) return true;
 	const group = groupPath.split(' / ').at(-1) ?? '';
 	const others = (await search(client, name, [kind])).filter(hit =>
 		hit.id !== id && same(hit.name, name) && (hit.groupName === null || same(hit.groupName, group)));
@@ -158,25 +158,25 @@ function candidates(components: readonly Found[]): string {
 /** Invisible characters, among them the ones that show the text after them in another order. */
 const INVISIBLE = /[\p{Default_Ignorable_Code_Point}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu;
 const QUOTES = /[“”„‟"«»]/gu;
-const MAX_APPROVAL_NAME = 200;
+const MAX_SHOWN_NAME = 200;
 
 export const hasInvisible = (text: string): boolean => text.search(INVISIBLE) >= 0;
 
-/** A name in NiFi may hold line breaks or invisible characters, which could disguise what an approval says. */
+/** A name in NiFi may hold line breaks or invisible characters, which could disguise what a summary or the change log says. */
 export function singleLine(text: string): string {
 	return text.replace(INVISIBLE, '').replace(/[\s\p{Cc}]+/gu, ' ').trim();
 }
 
-/** Makes untrusted names unable to close or dominate the quotes used by an approval. */
-export function approvalName(text: string): string {
+/** Makes untrusted names unable to close or dominate the quotes of a summary, a result or the change log. */
+export function shownName(text: string): string {
 	const safe = singleLine(text).replace(QUOTES, "'");
-	return safe.length > MAX_APPROVAL_NAME ? `${safe.slice(0, MAX_APPROVAL_NAME)}…` : safe;
+	return safe.length > MAX_SHOWN_NAME ? `${safe.slice(0, MAX_SHOWN_NAME)}…` : safe;
 }
 
-export const quoteName = (text: string): string => `“${approvalName(text)}”`;
+export const quoteName = (text: string): string => `“${shownName(text)}”`;
 
 /** Group paths contain names, so each part gets the same treatment as a component name. */
-export const approvalPath = (path: string): string => path.split(' / ').map(approvalName).join(' / ');
+export const shownPath = (path: string): string => path.split(' / ').map(shownName).join(' / ');
 
 function same(a: string, b: string): boolean {
 	return a.trim().toLowerCase() === b.trim().toLowerCase();

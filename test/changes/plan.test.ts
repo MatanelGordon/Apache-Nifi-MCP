@@ -113,7 +113,7 @@ describe('a plan of several steps', () => {
 			{ do: 'create_port', direction: 'output', name: 'late', group: 'Deliver' }
 		)).toBe('Connect group “Deliver” (output port “late”) to the new “Archive” (new input port “events”) in NiFi Flow');
 		expect((await failureOf(connect({ from: 'Deliver' }))).message).toMatch(/has no (output|input) port/);
-		// The relationship nobody named is chosen now, so that it can be approved.
+		// The relationship nobody named is chosen now, so that the summary can name it.
 		const { summaries } = await preview(client, { do: 'create_port', as: 'out', direction: 'output', name: 'late', group: 'Deliver' }, { do: 'connect', from: 'Audit log', to: '$out' });
 		expect(summaries[1]).toBe('Connect “Audit log” to the new “late” for “success” in NiFi Flow / Deliver');
 	});
@@ -159,7 +159,7 @@ describe('a plan of several steps', () => {
 		expect(summaries[0]).toContain(`group “Twin” (id ${group.id}) (new output port “fresh”)`);
 	});
 
-	it('warns when an imported group is the only case whose port cannot be approved yet', async () => {
+	it('warns when an imported group is the only case whose port cannot be checked yet', async () => {
 		const { client } = await sample();
 		const imported = await preview(client,
 			{ do: 'import_flow', as: 'audit', flow: 'audit-trail' },
@@ -333,7 +333,7 @@ describe('a plan of several steps', () => {
 		expect(nifi.count('POST', /process-groups$/)).toBe(1);
 	});
 
-	it('sticks to the components that were approved, also when another gets the same name meanwhile', async () => {
+	it('sticks to the components that were planned, also when another gets the same name meanwhile', async () => {
 		const { nifi, client, ids } = await sample();
 		const [step] = await planSteps(client, [{ do: 'set_state', component: 'Slow enrich', action: 'stop' }]);
 		const { id } = nifi.flow.addProcessor({ name: 'Slow enrich', state: 'RUNNING' });
@@ -341,7 +341,7 @@ describe('a plan of several steps', () => {
 		expect([ids.slowId, id].map(it => nifi.flow.processors.get(it)?.state)).toEqual(['STOPPED', 'RUNNING']);
 	});
 
-	it('never connects to another port than the one in the approved text', async () => {
+	it('never connects to another port than the one in the summary', async () => {
 		const { nifi, client, ids } = await sample();
 		const [step] = await planSteps(client, parsed({ do: 'connect', from: 'Ingest', to: 'Deliver' }));
 		expect(step?.summary).toContain('(input port “in”)');
