@@ -1,3 +1,354 @@
-import type { AgentTool } from '../agent/tool.js';
+import { describeError, type NiFiClient } from 'nifi-analyzer';
+import { z } from 'zod';
+import type { ChangeLog } from '../agent/change-log.js';
+import { defineTool, type AgentTool, type ToolContext } from '../agent/tool.js';
+import { count, seconds } from '../agent/words.js';
+import { ChangeError, describe, findComponent, hasInvisible, quoteName, shownName, singleLine, type Found } from '../changes/resolve.js';
+import { componentReference } from '../changes/steps.js';
+import {
+	readProcessor, supportsDynamicProperties, TIMING, updateProcessor,
+	type Applied, type Config, type ConfigChange, type ProcessorSettings, type Property, type Restart, type Timing,
+} from '../nifi/processor-config.js';
 
-export const processorSettingsTools: readonly AgentTool[] = [];
+/** How NiFi shows a secret value. Sent back, NiFi would keep the old secret and the change would only seem to happen. */
+const MASK = '********';
+const DURATION = /^\d+(\.\d+)?\s*(ns|nanos?|nanoseconds?|ms|millis?|milliseconds?|msecs?|s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?|w|wks?|weeks?)$/i;
+/** Quartz: seconds, minutes, hours, day of month, month, day of week, and a year if wanted. */
+const CRON = /^\S+(\s+\S+){5,6}$/;
+/** A value that refers to a parameter is checked by NiFi once the parameter is filled in. */
+const PARAMETER = /#\{[^}]+\}/;
+const SINGLE_LINE = /^[^\p{Cc}\u2028\u2029]*$/u;
+const MAX_ALLOWED_SHOWN = 30;
+
+const name = z.string().min(1).max(300).regex(SINGLE_LINE, 'must be a single line');
+const duration = z.string().trim().regex(DURATION, 'must be a duration such as "30 sec" or "5 mins"');
+const processorField = componentReference.describe('The processor: name, id, or path such as "Deliver / Slow enrich".');
+
+const updateFields = {
+	processor: processorField,
+	properties: z.record(name, z.string().max(100_000).nullable()).optional()
+		.describe('New property values by name or display name, such as {"Batch Size": "100"}. null removes a value, so that the default applies again. A name the processor does not have adds a property of its own, where it accepts those.'),
+	concurrent_tasks: z.number().int().min(1).max(1000).optional().describe('How many tasks may run at the same time.'),
+	scheduling_strategy: z.enum(['TIMER_DRIVEN', 'CRON_DRIVEN', 'EVENT_DRIVEN']).optional().describe('EVENT_DRIVEN exists on NiFi 1 only, for some processors.'),
+	scheduling_period: name.trim().optional().describe('The run schedule: a duration such as "5 sec" when timer driven, a Quartz cron expression such as "0 0 * * * ?" when cron driven.'),
+	execution_node: z.enum(['ALL', 'PRIMARY']).optional().describe('In a cluster, run on all nodes or on the primary node only.'),
+	run_duration_ms: z.number().int().min(0).max(2000).optional().describe('How long one task keeps working on FlowFiles, in milliseconds. 0 gives the lowest latency.'),
+	penalty_duration: duration.optional().describe('How long a penalized FlowFile waits, such as "30 sec".'),
+	yield_duration: duration.optional().describe('How long the processor pauses after it yields, such as "1 sec".'),
+	bulletin_level: z.enum(['DEBUG', 'INFO', 'WARN', 'ERROR', 'NONE']).optional().describe('The lowest level of messages it reports as bulletins.'),
+	comments: z.string().max(10_000).optional().describe('Its comments. An empty text removes them.'),
+	auto_terminate: z.array(name).max(100).optional().describe('All relationships whose FlowFiles end here, after the change. [] for none.'),
+};
+type UpdateArgs = z.output<z.ZodObject<typeof updateFields>>;
+
+/** The settings of one value each, in the order they are listed. */
+const SETTINGS = [
+	{ field: 'concurrent_tasks', key: 'concurrentlySchedulableTaskCount', label: 'concurrent tasks', unit: '' },
+	{ field: 'scheduling_strategy', key: 'schedulingStrategy', label: 'scheduling strategy', unit: '' },
+	{ field: 'scheduling_period', key: 'schedulingPeriod', label: 'run schedule', unit: '' },
+	{ field: 'execution_node', key: 'executionNode', label: 'execution node', unit: '' },
+	{ field: 'run_duration_ms', key: 'runDurationMillis', label: 'run duration', unit: ' ms' },
+	{ field: 'penalty_duration', key: 'penaltyDuration', label: 'penalty duration', unit: '' },
+	{ field: 'yield_duration', key: 'yieldDuration', label: 'yield duration', unit: '' },
+	{ field: 'bulletin_level', key: 'bulletinLevel', label: 'bulletin level', unit: '' },
+	{ field: 'comments', key: 'comments', label: 'comments', unit: '' },
+] as const satisfies ReadonlyArray<{ readonly field: keyof UpdateArgs; readonly key: keyof Config; readonly label: string; readonly unit: string }>;
+
+type Change =
+	| { readonly kind: 'property'; readonly property: Property; readonly value: string | null }
+	| { readonly kind: 'setting'; readonly key: keyof Config; readonly label: string; readonly unit: string; readonly from: string | number; readonly to: string | number }
+	| { readonly kind: 'ends'; readonly relationship: string; readonly ends: boolean };
+
+interface Plan { readonly config: ConfigChange; readonly changes: readonly Change[] }
+
+/** With other timing in tests, which cannot wait 30 seconds for threads. */
+export function createProcessorSettingsTools(timing: Timing = TIMING): readonly AgentTool[] {
+	return [
+		defineTool({
+			name: 'show_processor_settings',
+			description: 'All settings of one processor: state, problems, scheduling, concurrent tasks, durations, bulletin level, relationships, and every property with its value, default, allowed values and whether it is required. Call it before update_processor_settings to learn the exact property names and allowed values. Secret values only show as set or not set.',
+			input: { processor: processorField },
+			changesNiFi: false,
+			run: ({ processor }, { client }) => show(client, processor),
+		}),
+		defineTool({
+			name: 'update_processor_settings',
+			description: 'Changes settings of one processor: property values, scheduling, concurrent tasks, durations, bulletin level, comments or auto-terminated relationships. Give only what should change; a property can be named by its name or display name, and null puts it back to its default. A running processor is stopped, changed and started again; a stopped or disabled one stays so.',
+			input: updateFields,
+			changesNiFi: true,
+			run: (args, context) => update(args, context, timing),
+		}),
+	];
+}
+
+export const processorSettingsTools: readonly AgentTool[] = createProcessorSettingsTools();
+
+// --- Showing ---------------------------------------------------------------------------------
+
+async function show(client: NiFiClient, reference: string): Promise<string> {
+	const found = await findComponent(client, reference, ['PROCESSOR']);
+	const settings = await readProcessor(client, found.id);
+	const own = await supportsDynamicProperties(client, settings).then(ownProperties, (error: unknown) =>
+		`Whether it accepts properties of its own could not be read: ${singleLine(describeError(error))}`);
+	return settingsText(settings, found, own);
+}
+
+const ownProperties = (accepts: boolean | null): string => {
+	if (accepts === null) return 'NiFi does not say whether it accepts properties of its own.';
+	return accepts ? 'It accepts properties of its own (dynamic properties): give update_processor_settings a new name to add one.' : 'It accepts no properties of its own (dynamic properties).';
+};
+
+function settingsText(s: ProcessorSettings, found: Found, own: string): string {
+	const { config: c, supports } = s;
+	const bundle = s.bundle ? `, version ${shownName(s.bundle.version)} (${shownName(s.bundle.group)}:${shownName(s.bundle.artifact)})` : '';
+	return [
+		`# ${shownName(s.name)}\n${describe(found)} · id ${s.id}\nType: ${shownName(s.type)}${bundle}`,
+		`State: ${shownName(s.runStatus.toLowerCase())}${s.activeThreads > 0 ? `, ${count(s.activeThreads, 'active thread')}` : ''}`,
+		s.validationErrors.length > 0 && `Problems:\n${bullets(s.validationErrors)}`,
+		`Scheduling: ${shownName(c.schedulingStrategy)} every ${quoteName(c.schedulingPeriod)}, ${count(c.concurrentlySchedulableTaskCount, 'concurrent task')}${supports.parallel ? '' : ' (it allows only 1)'}`
+		+ `, execution node ${shownName(c.executionNode)}${supports.primaryNodeOnly ? ' (it runs on the primary node only)' : ''}. Possible strategies: ${strategiesOf(s).join(', ')}`,
+		`Run duration ${c.runDurationMillis} ms${supports.batching ? '' : ' (not supported)'}, penalty duration ${quoteName(c.penaltyDuration)}, yield duration ${quoteName(c.yieldDuration)}, bulletin level ${shownName(c.bulletinLevel)}`,
+		`Relationships: ${s.relationships.map(r => `${quoteName(r.name)}${r.autoTerminate ? ' (auto-terminated)' : ''}`).join(', ') || 'none'}`,
+		s.retry && `Retry: ${count(s.retry.count, 'time')} on ${s.retry.relationships.map(quoteName).join(', ')}, ${shownName(s.retry.backoff)}, at most ${quoteName(s.retry.maxBackoff)} between tries`,
+		c.comments && `Comments: ${shownName(c.comments)}`,
+		own,
+		s.properties.length > 0 ? `Properties:\n${s.properties.map(p => `- ${propertyLine(p)}`).join('\n')}` : 'It has no properties.',
+	].filter(Boolean).join('\n');
+}
+
+function propertyLine(p: Property): string {
+	const label = p.displayName === p.name ? quoteName(p.name) : `${quoteName(p.displayName)} (name ${quoteName(p.name)})`;
+	const value = p.current.sensitive ? (p.current.isSet ? 'set' : 'not set') : p.current.value === null ? 'not set' : quoteName(p.current.value);
+	const notes = [
+		p.current.sensitive ? 'sensitive' : p.defaultValue !== null && `default ${quoteName(p.defaultValue)}`,
+		p.allowedValues.length > 0 && `allowed: ${allowedList(p)}`,
+		p.required && 'required',
+		p.dynamic && 'its own',
+	];
+	return [`${label}: ${value}`, ...notes.filter(Boolean)].join(' · ');
+}
+
+function allowedList({ allowedValues }: Property): string {
+	const shown = allowedValues.slice(0, MAX_ALLOWED_SHOWN).map(a => a.displayName === a.value ? quoteName(a.value) : `${quoteName(a.displayName)} = ${quoteName(a.value)}`);
+	const hidden = allowedValues.length - shown.length;
+	return `${shown.join(', ')}${hidden > 0 ? `, and ${hidden} more` : ''}`;
+}
+
+const strategiesOf = ({ supports }: ProcessorSettings): readonly string[] => ['TIMER_DRIVEN', 'CRON_DRIVEN', ...supports.eventDriven ? ['EVENT_DRIVEN'] : []];
+const bullets = (lines: readonly string[]): string => lines.map(line => `- ${singleLine(line)}`).join('\n');
+
+// --- Planning: everything is checked before anything changes ---------------------------------
+
+async function update(args: UpdateArgs, { client, changes: log }: ToolContext, timing: Timing): Promise<string> {
+	const isEmpty = Object.keys(args.properties ?? {}).length === 0 && args.auto_terminate === undefined && SETTINGS.every(({ field }) => args[field] === undefined);
+	if (isEmpty) throw new ChangeError(`Give at least one setting to change: properties, ${SETTINGS.map(s => s.field).join(', ')} or auto_terminate.`);
+	const found = await findComponent(client, args.processor, ['PROCESSOR']);
+	const text = describe(found);
+	const before = await readProcessor(client, found.id);
+	if (!before.canWrite) throw new ChangeError(`This NiFi user may not change ${text}.`);
+	const plan = await planChange(client, before, args, text);
+	if (plan.changes.length === 0) return `Nothing to change: ${text} already has these settings.`;
+	return report(await updateProcessor(client, before, plan.config, timing), plan.changes, { text, log, timing });
+}
+
+async function planChange(client: NiFiClient, before: ProcessorSettings, args: UpdateArgs, text: string): Promise<Plan> {
+	const wanted = Object.entries(args.properties ?? {}).map(([key, value]) => ({ key, value, property: findProperty(before.properties, key) }));
+	const acceptsOwn = wanted.some(w => w.property === null) ? await supportsDynamicProperties(client, before) : null;
+	const named = wanted.map(w => w.property?.name ?? w.key);
+	const twice = wanted.find((_, i) => named.indexOf(named[i] ?? '') !== i);
+	if (twice) throw new ChangeError(`${quoteName(twice.property?.displayName ?? twice.key)} is named twice in properties. Give each property once.`);
+
+	const changes = [
+		...wanted.flatMap(w => planProperty(before, w, acceptsOwn, text)),
+		...planSettings(before, args, text),
+		...planEnds(before, args.auto_terminate, text),
+	];
+	const properties = changes.flatMap(c => c.kind === 'property' ? [[c.property.name, c.value] as const] : []);
+	const settings = Object.fromEntries(changes.flatMap(c => c.kind === 'setting' ? [[c.key, c.to] as const] : [])) as Partial<Config>;
+	const ends = new Map(changes.flatMap(c => c.kind === 'ends' ? [[c.relationship, c.ends] as const] : []));
+	return {
+		changes,
+		config: {
+			...properties.length > 0 && { properties: Object.fromEntries(properties) },
+			...settings,
+			...ends.size > 0 && { autoTerminatedRelationships: before.relationships.filter(r => ends.get(r.name) ?? r.autoTerminate).map(r => r.name) },
+		},
+	};
+}
+
+/** By name or display name, then regardless of case. Never guesses between several. */
+function findProperty(properties: readonly Property[], key: string): Property | null {
+	const exact = properties.find(p => p.name === key) ?? properties.find(p => p.displayName === key);
+	if (exact) return exact;
+	const loose = properties.filter(p => same(p.name, key) || same(p.displayName, key));
+	if (loose.length > 1) throw new ChangeError(`${quoteName(key)} fits several properties: ${loose.map(p => quoteName(p.displayName)).join(', ')}. Use the exact name.`);
+	return loose[0] ?? null;
+}
+
+function planProperty(
+	before: ProcessorSettings, { key, value, property }: { readonly key: string; readonly value: string | null; readonly property: Property | null }, acceptsOwn: boolean | null, text: string
+): Change[] {
+	if (value === MASK) throw new ChangeError(`${quoteName(key)}: “${MASK}” is how NiFi hides a secret value. Give the real value, or leave the property out to keep the one it has.`);
+	if (!property) return [newProperty(before, key, value, acceptsOwn, text)];
+	const next = value === null ? null : allowedValue(property, value);
+	const isSame = property.current.sensitive ? next === null && !property.current.isSet : property.current.value === next;
+	if (isSame) return [];
+	if (next === null && property.required && property.defaultValue === null) throw new ChangeError(`${quoteName(property.displayName)} is required and has no default, so it cannot be emptied.`);
+	return [{ kind: 'property', property, value: next }];
+}
+
+function newProperty(before: ProcessorSettings, key: string, value: string | null, acceptsOwn: boolean | null, text: string): Change {
+	const names = before.properties.length > 0 ? `Its properties: ${before.properties.map(p => quoteName(p.displayName)).join(', ')}.` : 'It has no properties.';
+	if (value === null) throw new ChangeError(`${capital(text)} has no property ${quoteName(key)} to remove. ${names}`);
+	if (acceptsOwn !== true) {
+		const why = acceptsOwn === false ? 'it accepts no properties of its own' : 'NiFi does not say whether it accepts properties of its own';
+		throw new ChangeError(`${capital(text)} has no property ${quoteName(key)}, and ${why}. ${names}`);
+	}
+	// What is created must look in NiFi as it does in the change log.
+	if (hasInvisible(key) || /[“”]/u.test(key)) throw new ChangeError('The name of a new property must not contain invisible characters or curly double quotes.');
+	return { kind: 'property', property: { name: key, displayName: key, current: { sensitive: false, value: null }, defaultValue: null, allowedValues: [], required: false, dynamic: true }, value };
+}
+
+function allowedValue(property: Property, value: string): string {
+	const { allowedValues } = property;
+	if (allowedValues.length === 0 || PARAMETER.test(value)) return value;
+	const match = allowedValues.find(a => a.value === value) ?? allowedValues.find(a => same(a.value, value) || same(a.displayName, value));
+	if (match) return match.value;
+	throw new ChangeError(`${quoteName(value)} is not allowed for ${quoteName(property.displayName)}. Allowed: ${allowedList(property)}.`);
+}
+
+function planSettings(before: ProcessorSettings, args: UpdateArgs, text: string): Change[] {
+	const { supports, config } = before;
+	const strategies = strategiesOf(before);
+	if ((args.concurrent_tasks ?? 1) > 1 && !supports.parallel) throw new ChangeError(`${capital(text)} runs one task at a time: NiFi allows only 1 concurrent task for it.`);
+	if (args.execution_node === 'ALL' && supports.primaryNodeOnly) throw new ChangeError(`${capital(text)} runs on the primary node only.`);
+	if ((args.run_duration_ms ?? 0) > 0 && !supports.batching) throw new ChangeError(`${capital(text)} has no run duration.`);
+	if (args.scheduling_strategy && !strategies.includes(args.scheduling_strategy)) {
+		throw new ChangeError(`${capital(text)} cannot be ${args.scheduling_strategy}. It can only be scheduled ${[strategies.slice(0, -1).join(', '), strategies.at(-1)].join(' or ')}.`);
+	}
+	if (args.scheduling_strategy || args.scheduling_period) checkPeriod(args.scheduling_strategy ?? config.schedulingStrategy, args.scheduling_period ?? config.schedulingPeriod);
+	return SETTINGS.flatMap(({ field, key, label, unit }): Change[] => {
+		const to = args[field];
+		return to === undefined || to === config[key] ? [] : [{ kind: 'setting', key, label, unit, from: config[key], to }];
+	});
+}
+
+function checkPeriod(strategy: string, period: string): void {
+	if (strategy === 'TIMER_DRIVEN' && !DURATION.test(period.trim())) {
+		throw new ChangeError(`A TIMER_DRIVEN processor needs a duration as scheduling_period, such as “5 sec”, not ${quoteName(period)}.`);
+	}
+	if (strategy === 'CRON_DRIVEN' && !CRON.test(period.trim())) {
+		throw new ChangeError(`A CRON_DRIVEN processor needs a Quartz cron expression as scheduling_period, such as “0 0 * * * ?”, not ${quoteName(period)}.`);
+	}
+}
+
+function planEnds(before: ProcessorSettings, wanted: readonly string[] | undefined, text: string): Change[] {
+	if (!wanted) return [];
+	const ends = new Set(wanted.map(name => {
+		const found = before.relationships.find(r => r.name === name) ?? before.relationships.find(r => same(r.name, name));
+		if (!found) throw new ChangeError(`${capital(text)} has no relationship ${quoteName(name)}. It has: ${before.relationships.map(r => quoteName(r.name)).join(', ') || 'none'}.`);
+		return found.name;
+	}));
+	return before.relationships.flatMap((r): Change[] => ends.has(r.name) === r.autoTerminate ? [] : [{ kind: 'ends', relationship: r.name, ends: ends.has(r.name) }]);
+}
+
+// --- Reporting: only what NiFi shows afterwards is recorded ---------------------------------
+
+interface Reporting { readonly text: string; readonly log: ChangeLog; readonly timing: Timing }
+
+const RESTART_LOG: Readonly<Record<Restart['kind'], string>> = {
+	'was-not-running': '', started: '; stopped and started again', invalid: '; stopped, and left stopped because it is now invalid', 'not-started': '; stopped, and could not be started again',
+};
+/** Why a processor that ran before is stopped now. */
+const LEFT_STOPPED: Readonly<Record<Restart['kind'], string | null>> = {
+	'was-not-running': null, started: null, invalid: 'it stays stopped because it is invalid', 'not-started': 'it could not be started again',
+};
+const stoppedOnly = (text: string, restart: Restart): string => `Stopped ${text} to change its settings, but nothing changed and ${LEFT_STOPPED[restart.kind]}.`;
+
+function report(applied: Applied, changes: readonly Change[], { text, log, timing }: Reporting): string {
+	switch (applied.kind) {
+		case 'busy': {
+			const { threads, restart } = applied;
+			const what = `Nothing was changed: ${count(threads, 'thread')} of ${text} ${threads === 1 ? 'was' : 'were'} still active ${seconds(timing.stopMs)} after it was stopped.`;
+			if (!LEFT_STOPPED[restart.kind]) throw new ChangeError(`${what} It runs again. Try again when it is less busy.`);
+			log.record(stoppedOnly(text, restart));
+			throw new ChangeError(`${what} ${restartText(restart)}`);
+		}
+		case 'unknown':
+			// NiFi may have made it all the same, so it is listed.
+			log.record(`Failed: change of ${text}${RESTART_LOG[applied.restart.kind]}. ${singleLine(applied.error)}`);
+			throw new ChangeError(`It is not known whether ${text} changed: ${applied.error} Look in NiFi before you try again. ${restartText(applied.restart)}`);
+		case 'sent':
+			return sent(applied, changes, text, log);
+	}
+}
+
+function sent({ after, failure, restart }: Extract<Applied, { kind: 'sent' }>, changes: readonly Change[], text: string, log: ChangeLog): string {
+	const confirmed = changes.filter(c => took(c, after));
+	const missed = changes.filter(c => !took(c, after)).map(c => `- ${phrase(c)}: it shows ${shows(c, after)}`).join('\n');
+	const isInvalid = restart.kind === 'was-not-running' && after.validationErrors.length > 0;
+	const state = `${restartText(restart)}${isInvalid ? ` It is invalid now:\n${bullets(after.validationErrors)}` : ''}`;
+	if (confirmed.length === 0) {
+		if (LEFT_STOPPED[restart.kind]) log.record(stoppedOnly(text, restart));
+		throw new ChangeError(failure ? `NiFi did not make the change: ${failure}\n${state}` : `NiFi accepted the change, but none of it shows:\n${missed}\n${state}`);
+	}
+	const line = `Changed ${text}: ${confirmed.map(phrase).join(', ')}${RESTART_LOG[restart.kind]}.`;
+	log.record(line);
+	return [line, missed && `NiFi did not take:\n${missed}`, failure && `NiFi answered with an error all the same: ${failure}`, state].filter(Boolean).join('\n');
+}
+
+function restartText(restart: Restart): string {
+	switch (restart.kind) {
+		case 'was-not-running': return 'It was not running and stays so.';
+		case 'started': return 'It was stopped for the change and runs again.';
+		case 'invalid': return `It was stopped for the change and stays stopped, because it is now invalid:\n${bullets(restart.problems)}`;
+		case 'not-started': return `It was stopped for the change, but could not be started again: ${singleLine(restart.reason)}`;
+	}
+}
+
+/** Secrets count as done when they are set or empty as asked, since their value cannot be read. */
+function took(change: Change, after: ProcessorSettings): boolean {
+	switch (change.kind) {
+		case 'property': {
+			const now = after.properties.find(p => p.name === change.property.name)?.current;
+			if (!now) return change.value === null;
+			return now.sensitive ? now.isSet === (change.value !== null) : now.value === change.value;
+		}
+		case 'setting': return after.config[change.key] === change.to;
+		case 'ends': return after.relationships.find(r => r.name === change.relationship)?.autoTerminate === change.ends;
+	}
+}
+
+function shows(change: Change, after: ProcessorSettings): string {
+	switch (change.kind) {
+		case 'property': {
+			const now = after.properties.find(p => p.name === change.property.name)?.current;
+			if (now?.sensitive) return now.isSet ? 'set' : 'not set';
+			return now?.value == null ? 'no value' : quoteName(now.value);
+		}
+		case 'setting': {
+			const now = after.config[change.key];
+			return typeof now === 'number' ? `${now}` : quoteName(now);
+		}
+		case 'ends': return after.relationships.find(r => r.name === change.relationship)?.autoTerminate ? 'auto-terminated' : 'not auto-terminated';
+	}
+}
+
+/** How the change log and the result name one change. Sensitive values never appear. */
+function phrase(change: Change): string {
+	switch (change.kind) {
+		case 'property': {
+			const label = quoteName(change.property.displayName);
+			if (change.property.current.sensitive) return `${label} ${change.value === null ? 'emptied' : 'set'}`;
+			if (change.value === null) return `${label} ${change.property.dynamic ? 'removed' : 'back to its default'}`;
+			return `${label} to ${quoteName(change.value)}`;
+		}
+		case 'setting':
+			if (change.key === 'comments') return change.to === '' ? 'comments removed' : `comments to ${quoteName(String(change.to))}`;
+			return `${change.label} ${shownName(String(change.from))}${change.unit} → ${shownName(String(change.to))}${change.unit}`;
+		case 'ends': return `${quoteName(change.relationship)} ${change.ends ? 'auto-terminated' : 'no longer auto-terminated'}`;
+	}
+}
+
+const capital = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+const same = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
