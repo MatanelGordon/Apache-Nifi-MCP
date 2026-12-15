@@ -129,19 +129,38 @@ describe('update_processor_settings', () => {
 		expect(JSON.stringify([lines(), nifi.requests.filter(r => r.method === 'GET')])).not.toContain(secret);
 	});
 
+	it('keeps a sensitive value out of a refusal, and out of the log when NiFi makes a new property sensitive', async () => {
+		const { nifi, context, change, lines } = await setUp({ afterUpdate: p => ({ config: { ...p.config, descriptors: { ...(p.config.descriptors as object), 'x-key': { name: 'x-key', dynamic: true, sensitive: true } } } }) });
+		const { id } = nifi.flow.addProcessor({ name: 'Picky', config: { properties: { mode: 'a' }, descriptors: { mode: { name: 'mode', sensitive: true, allowableValues: [{ allowableValue: { value: 'a', displayName: 'A' } }] } } } });
+		expect((await failureOf(runTool(UPDATE, { processor: id, properties: { mode: 'secret-b' } }, context))).message).toBe('The value given is not allowed for “mode”. Allowed: “A” = “a”.');
+		expect(await change({ properties: { 'x-key': 'k-secret' } })).not.toContain('k-secret');
+		expect(lines()).toEqual([`Changed ${WHERE}: “x-key” set.`]);
+	});
+
+	it('takes a parameter as run schedule, and durations as NiFi writes them', async () => {
+		const { change, lines } = await setUp();
+		await change({ scheduling_period: '#{rate}', penalty_duration: '.5 hrs', yield_duration: '250ms' });
+		expect(lines()).toEqual([`Changed ${WHERE}: run schedule 5 sec → #{rate}, penalty duration 30 sec → .5 hrs, yield duration 1 sec → 250ms.`]);
+	});
+
 	it.each([
 		['nothing to change', {}, 'Give at least one setting to change'],
 		['a value that is not allowed', { properties: { 'HTTP Method': 'BREW' } }, '“BREW” is not allowed for “HTTP Method”. Allowed: “GET”, “POST”.'],
 		['a name that fits two properties', { properties: { 'BATCH SIZE': '1' } }, '“BATCH SIZE” fits several properties: “Batch Size”, “batch size”. Use the exact name.'],
 		['a name given twice', { properties: { 'HTTP Method': 'GET', 'http-method': 'POST' } }, '“HTTP Method” is named twice'],
 		['a property that is not there to remove', { properties: { nope: null } }, `${THE} has no property “nope” to remove.`],
-		['a required property without a default', { properties: { 'Remote URL': null } }, '“Remote URL” is required and has no default, so it cannot be emptied.'],
+		['a required property without a default', { properties: { 'Remote URL': null } }, '“Remote URL” is required, so NiFi keeps its value. Give a new value instead.'],
+		['a required property, even with a default', { properties: { 'HTTP Method': null } }, '“HTTP Method” is required, so NiFi keeps its value. Give a new value instead, such as its default “GET”.'],
+		['a relationship a connection takes on', { auto_terminate: ['success', 'failure'] }, `${THE} has a connection for “success”, so NiFi cannot auto-terminate it. Remove the connection first, or leave it out of auto_terminate.`],
+		['a duration NiFi does not read', { yield_duration: '5 SEC' }, 'with the unit in lower case'],
 		['a relationship that does not exist', { auto_terminate: ['retry'] }, `${THE} has no relationship “retry”. It has: “success”, “failure”.`],
 		['event-driven scheduling on NiFi 2', { scheduling_strategy: 'EVENT_DRIVEN' }, 'It can only be scheduled TIMER_DRIVEN or CRON_DRIVEN.'],
 		['cron without a cron expression', { scheduling_strategy: 'CRON_DRIVEN' }, 'A CRON_DRIVEN processor needs a Quartz cron expression as scheduling_period, such as “0 0 * * * ?”, not “5 sec”.'],
 		['a timer without a duration', { scheduling_period: 'every day' }, 'A TIMER_DRIVEN processor needs a duration as scheduling_period, such as “5 sec”, not “every day”.'],
 	])('refuses %s, before it changes anything', async (_, args, message) => {
-		const { nifi, change, lines } = await setUp({ major: 2, processor: { config: { ...ENRICH.config, descriptors: { ...(ENRICH.config?.descriptors as object), 'batch size': { name: 'batch size', dynamic: true } } } } });
+		const config = { ...ENRICH.config, properties: { ...(ENRICH.config?.properties as object), 'http-method': 'POST' }, descriptors: { ...(ENRICH.config?.descriptors as object), 'batch size': { name: 'batch size', dynamic: true } } };
+		const { nifi, ids, id, change, lines } = await setUp({ major: 2, processor: { config } });
+		nifi.flow.addConnection({ sourceId: id, destinationId: ids.auditId, relationships: ['success'] });
 		expect((await failureOf(change(args))).message).toContain(message);
 		expect(nifi.changes).toEqual([]);
 		expect(lines()).toEqual([]);
@@ -189,7 +208,7 @@ describe('update_processor_settings when NiFi does not simply do it', () => {
 		const [, quick] = createProcessorSettingsTools({ ...FAST, stopMs: 0 }) as [AgentTool, AgentTool];
 		const error = await failureOf(runTool(quick, { processor: 'Enrich', comments: 'x' }, context));
 		expect(error).toBeInstanceOf(ChangeError);
-		expect(error.message).toBe(`Nothing was changed: 1 thread of ${WHERE} was still active 1 second after it was stopped. It runs again. Try again when it is less busy.`);
+		expect(error.message).toBe(`Nothing was changed: 1 thread of ${WHERE} was still active 1 second after it was stopped. Try again when it is less busy.\nIt was stopped for the change and runs again.`);
 		expect(lines()).toEqual([]);
 		expect(now().state).toBe('RUNNING');
 		expect(now().config.comments).toBeUndefined();
@@ -218,7 +237,7 @@ describe('update_processor_settings when NiFi does not simply do it', () => {
 
 	it('records only what NiFi took, and says what it did not', async () => {
 		const { change, lines } = await setUp({ afterUpdate: processor => ({ config: { ...processor.config, concurrentlySchedulableTaskCount: 1 } }) });
-		expect(await change({ properties: { 'Batch Size': '5' }, concurrent_tasks: 4 })).toContain('NiFi did not take:\n- concurrent tasks 1 → 4: it shows 1');
+		expect(await change({ properties: { 'Batch Size': '5' }, concurrent_tasks: 4 })).toContain('Not confirmed:\n- concurrent tasks 1 → 4: it shows 1');
 		expect(lines()).toEqual([`Changed ${WHERE}: “Batch Size” to “5”.`]);
 	});
 
@@ -242,6 +261,22 @@ describe('update_processor_settings when NiFi does not simply do it', () => {
 		expect((await failureOf(change({ penalty_duration: '9 weeks' }))).message).toBe('NiFi did not make the change: Penalty Duration is not valid\nIt was stopped for the change and runs again.');
 		expect(lines()).toEqual([]);
 		expect(now().state).toBe('RUNNING');
+	});
+
+	it('changes nothing when NiFi refuses to stop the processor', async () => {
+		const { nifi, now, change, lines } = await setUp({ processor: { state: 'RUNNING' } });
+		nifi.fail({ method: 'PUT', path: /run-status$/, status: 409, body: 'Not now', times: 1 });
+		expect((await failureOf(change({ comments: 'x' }))).message).toBe(`NiFi did not stop ${WHERE}, so nothing was changed: Not now`);
+		expect(lines()).toEqual([]);
+		expect(now().state).toBe('RUNNING');
+	});
+
+	it('says that NiFi starts a processor once it is valid, when it was waiting for that', async () => {
+		const { context, lines } = await setUp();
+		const waiting = { ...context, client: tampered(context.client, body => ({ ...body, component: { ...body.component as object, physicalState: 'STARTING' } })) };
+		expect(await runTool(SHOW, { processor: 'Enrich' }, waiting)).toContain('State: stopped, and NiFi starts it once it is valid');
+		expect(await runTool(UPDATE, { processor: 'Enrich', comments: 'x' }, waiting)).toBe(`Changed ${WHERE}: comments to “x”; NiFi starts it once it is valid, as it was waiting to.\nIt was waiting to start once it is valid, so NiFi starts it as soon as it is.`);
+		expect(lines()).toHaveLength(1);
 	});
 
 	it('lists what did not take, for every kind of setting', async () => {
@@ -270,10 +305,21 @@ describe('update_processor_settings when NiFi does not simply do it', () => {
 				},
 			},
 		};
-		const text = await runTool(UPDATE, { processor: 'Enrich', comments: 'Late' }, lost);
+		const text = await runTool(UPDATE, { processor: 'Enrich', comments: 'Late', properties: { Password: 'new-secret' } }, lost);
+		expect(text).toContain('Not confirmed:\n- “Password” set: it shows set, as before, and NiFi hides which value');
 		expect(text).toContain('NiFi answered with an error all the same: NiFi did not answer in time. NiFi may have made this change all the same.');
 		expect(lines()).toEqual([`Changed ${WHERE}: comments to “Late”.`]);
 		expect(now().config.comments).toBe('Late');
+	});
+
+	it('records nothing when NiFi’s answer got lost and the change does not show, unless a secret may have changed', async () => {
+		const { context, lines } = await setUp();
+		const lost = { ...context, client: { ...context.client, put: async (): Promise<never> => { throw new NiFiError('timeout', 'NiFi did not answer in time.'); } } };
+		const why = 'What NiFi shows now does not confirm the change, and NiFi answered with an error: NiFi did not answer in time. NiFi may have made this change all the same.';
+		expect((await failureOf(runTool(UPDATE, { processor: 'Enrich', comments: 'x' }, lost))).message).toContain(`${why} Look in NiFi before you repeat it.\n- comments to “x”: it shows “”\nIt was not running and stays so.`);
+		expect(lines()).toEqual([]);
+		expect((await failureOf(runTool(UPDATE, { processor: 'Enrich', properties: { Password: 'again' } }, lost))).message).toContain('- “Password” set: it shows set, as before, and NiFi hides which value');
+		expect(lines()).toEqual([`Failed: change of ${WHERE}. NiFi did not answer in time. NiFi may have made this change all the same. Look in NiFi before you repeat it.`]);
 	});
 
 	it('refuses a new property whose name would look different in the change log', async () => {
@@ -291,18 +337,20 @@ describe('update_processor_settings when NiFi does not simply do it', () => {
 			client: {
 				...context.client,
 				get: async <T>(path: string, options?: RequestOptions): Promise<T> => {
-					if (isSent) throw new ChangeError('NiFi went away.');
+					if (isSent) throw new NiFiError('unreachable', 'NiFi went away.');
 					return context.client.get<T>(path, options);
 				},
 				put: async <T>(path: string, body: unknown, options?: RequestOptions): Promise<T> => {
+					await context.client.put<T>(path, body, options);
 					isSent = true;
-					return context.client.put<T>(path, body, options);
+					throw new NiFiError('timeout', 'NiFi did not answer in time.');
 				},
 			},
 		};
+		const lost = 'NiFi did not answer in time. NiFi may have made this change all the same. Look in NiFi before you repeat it.';
 		expect((await failureOf(runTool(UPDATE, { processor: 'Enrich', comments: 'x' }, blind))).message)
-			.toBe(`It is not known whether ${WHERE} changed: NiFi went away. Look in NiFi before you try again. It was not running and stays so.`);
-		expect(lines()).toEqual([`Failed: change of ${WHERE}. NiFi went away.`]);
+			.toBe(`It is not known whether ${WHERE} changed, so look in NiFi before you try again: ${lost} It was not running and stays so.`);
+		expect(lines()).toEqual([`Failed: change of ${WHERE}. ${lost}`]);
 	});
 });
 

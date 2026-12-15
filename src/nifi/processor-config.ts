@@ -3,7 +3,7 @@
  * and changing them. NiFi only accepts a change while the processor is stopped and none of its
  * threads are still at work, so a running processor is stopped first and started again after.
  */
-import { describeError, getInfo, NiFiError, type NiFiClient, sleep } from 'nifi-analyzer';
+import { describeError, getInfo, mayHaveHappened, NiFiError, type NiFiClient, sleep } from 'nifi-analyzer';
 import { ChangeError } from '../changes/resolve.js';
 import { putWithRevision } from './revision.js';
 
@@ -52,6 +52,8 @@ export interface ProcessorSettings {
 	readonly state: string;
 	/** Running, Stopped, Invalid, Validating or Disabled: what it does. */
 	readonly runStatus: string;
+	/** Started while invalid: NiFi shows it as stopped, and starts it as soon as it is valid. */
+	readonly isStarting: boolean;
 	readonly activeThreads: number;
 	readonly validationErrors: readonly string[];
 	readonly canWrite: boolean;
@@ -71,6 +73,7 @@ export interface ConfigChange extends Partial<Config> {
 
 export type Restart =
 	| { readonly kind: 'was-not-running' }
+	| { readonly kind: 'waits-until-valid' }
 	| { readonly kind: 'started' }
 	| { readonly kind: 'invalid'; readonly problems: readonly string[] }
 	| { readonly kind: 'not-started'; readonly reason: string };
@@ -78,9 +81,13 @@ export type Restart =
 export type Applied =
 	/** Its threads did not end in time, so the change was not sent. */
 	| { readonly kind: 'busy'; readonly threads: number; readonly restart: Restart }
-	/** The change was sent and read back. `failure` is NiFi's answer when it was an error. */
+	/** NiFi refused to stop it, so it still runs and nothing changed. */
+	| { readonly kind: 'not-stopped'; readonly error: string }
+	/** NiFi refused the change, or the stopped processor could not be read: nothing changed. */
+	| { readonly kind: 'not-sent'; readonly error: string; readonly restart: Restart }
+	/** The change was sent and read back. `failure` is set when NiFi's answer got lost, so that it may have happened. */
 	| { readonly kind: 'sent'; readonly after: ProcessorSettings; readonly failure: string | null; readonly restart: Restart }
-	/** Neither NiFi's answer nor a read afterwards came through. */
+	/** NiFi's answer got lost, and so did a read afterwards. */
 	| { readonly kind: 'unknown'; readonly error: string; readonly restart: Restart };
 
 export interface Timing {
@@ -112,6 +119,8 @@ interface ProcessorDto {
 		readonly name?: string;
 		readonly type?: string;
 		readonly state?: string;
+		/** With STARTING and STOPPING, which `state` leaves out. */
+		readonly physicalState?: string;
 		readonly bundle?: { readonly group?: string; readonly artifact?: string; readonly version?: string };
 		readonly validationErrors?: readonly string[];
 		readonly supportsParallelProcessing?: boolean;
@@ -132,11 +141,16 @@ interface ProcessorDto {
 	};
 }
 
+/** How NiFi shows a secret value. */
+export const MASK = '********';
 const RUN_STATUS: Readonly<Record<string, string>> = { RUNNING: 'Running', STOPPED: 'Stopped', DISABLED: 'Disabled' };
 const segment = encodeURIComponent;
 
 export async function readProcessor(client: NiFiClient, id: string): Promise<ProcessorSettings> {
-	const entity = await client.get<ProcessorDto>(`/processors/${segment(id)}`);
+	return toSettings(await client.get<ProcessorDto>(`/processors/${segment(id)}`), id);
+}
+
+function toSettings(entity: ProcessorDto, id: string): ProcessorSettings {
 	const { component, status } = entity;
 	if (!component) throw new ChangeError(`This NiFi user may not view processor ${id}, so its settings cannot be read or changed.`);
 	const config = component.config ?? {};
@@ -149,6 +163,7 @@ export async function readProcessor(client: NiFiClient, id: string): Promise<Pro
 		bundle: group && artifact && version ? { group, artifact, version } : null,
 		state: component.state ?? 'UNKNOWN',
 		runStatus: status?.runStatus ?? status?.aggregateSnapshot?.runStatus ?? RUN_STATUS[component.state ?? ''] ?? 'Unknown',
+		isStarting: component.physicalState === 'STARTING' && component.state !== 'RUNNING',
 		activeThreads: status?.aggregateSnapshot?.activeThreadCount ?? 0,
 		validationErrors: component.validationErrors ?? [],
 		canWrite: entity.permissions?.canWrite ?? true,
@@ -186,12 +201,15 @@ function toProperties(config: NonNullable<NonNullable<ProcessorDto['component']>
 	return names.map(name => {
 		const descriptor = unwrap(descriptors[name]);
 		const value = values[name] ?? null;
+		const defaultValue = descriptor?.defaultValue ?? null;
 		const isSensitive = descriptor?.sensitive === true || sensitiveDynamic.has(name);
+		// NiFi shows the default of a property without a value, and a mask for a secret that is set.
+		const isSet = value !== null && (value === MASK || value !== defaultValue);
 		return {
 			name,
 			displayName: descriptor?.displayName ?? name,
-			current: isSensitive ? { sensitive: true, isSet: value !== null } : { sensitive: false, value },
-			defaultValue: descriptor?.defaultValue ?? null,
+			current: isSensitive ? { sensitive: true, isSet } : { sensitive: false, value },
+			defaultValue,
 			allowedValues: (descriptor?.allowableValues ?? []).flatMap(({ allowableValue: allowed }) =>
 				allowed?.value === undefined ? [] : [{ value: allowed.value, displayName: allowed.displayName ?? allowed.value }]),
 			required: descriptor?.required ?? false,
@@ -216,9 +234,9 @@ interface DefinitionDto { readonly type?: string; readonly supportsDynamicProper
  */
 export async function supportsDynamicProperties(client: NiFiClient, { type, bundle }: ProcessorSettings): Promise<boolean | null> {
 	if (!bundle) return null;
-	if ((await getInfo(client)).majorVersion < 2) return fromManifest(client, type, bundle);
 	const path = `/flow/processor-definition/${segment(bundle.group)}/${segment(bundle.artifact)}/${segment(bundle.version)}/${segment(type)}`;
 	try {
+		if ((await getInfo(client)).majorVersion < 2) return await fromManifest(client, type, bundle);
 		return (await client.get<DefinitionDto>(path)).supportsDynamicProperties ?? null;
 	} catch (error) {
 		// A type whose extension is missing, or that this NiFi cannot describe.
@@ -241,6 +259,8 @@ async function fromManifest(client: NiFiClient, type: string, bundle: Bundle): P
 
 const isIdle = (now: ProcessorSettings): boolean => now.state !== 'RUNNING' && now.activeThreads === 0;
 const WAS_NOT_RUNNING: Restart = { kind: 'was-not-running' };
+const WAITS: Restart = { kind: 'waits-until-valid' };
+const STARTED: Restart = { kind: 'started' };
 
 /**
  * Changes the processor as `before` shows it. A running processor is stopped and started again,
@@ -250,20 +270,27 @@ export async function updateProcessor(client: NiFiClient, before: ProcessorSetti
 	const { id } = before;
 	const read = (): Promise<ProcessorSettings> => readProcessor(client, id);
 	const wasRunning = before.state === 'RUNNING';
-	const restart = (): Promise<Restart> => wasRunning ? startAgain(client, id, timing) : Promise.resolve(WAS_NOT_RUNNING);
+	const restart = (): Promise<Restart> => wasRunning ? startAgain(client, id, timing) : Promise.resolve(before.isStarting ? WAITS : WAS_NOT_RUNNING);
 
 	if (wasRunning) {
-		await setRunState(client, id, 'STOPPED');
-		const stopped = await waitFor(read, isIdle, timing.stopMs, timing.pollMs);
+		const stopped = await stop(client, id, timing).catch((error: unknown) => ({ unreadable: describeError(error) }));
+		if ('refused' in stopped) return { kind: 'not-stopped', error: stopped.refused };
+		if ('unreadable' in stopped) return { kind: 'not-sent', error: stopped.unreadable, restart: await restart() };
 		if (!isIdle(stopped)) return { kind: 'busy', threads: stopped.activeThreads, restart: await restart() };
 	}
-	const failure = await putWithRevision(client, `/processors/${segment(id)}`, { component: { id, config } }).then(() => null, describeError);
-	let after: ProcessorSettings;
+	let answer: ProcessorDto | null = null;
+	let failure: string | null = null;
 	try {
-		after = await waitFor(read, now => now.runStatus !== 'Validating', timing.checkMs, timing.pollMs);
+		answer = await putWithRevision<ProcessorDto>(client, `/processors/${segment(id)}`, { component: { id, config } });
 	} catch (error) {
-		return { kind: 'unknown', error: failure ?? describeError(error), restart: await restart() };
+		// A refusal changed nothing. An answer that got lost may hide a change all the same.
+		if (error instanceof NiFiError && !mayHaveHappened(error)) return { kind: 'not-sent', error: describeError(error), restart: await restart() };
+		failure = describeError(error);
 	}
+	const sent = answer;
+	const after = await waitFor(read, now => now.runStatus !== 'Validating', timing.checkMs, timing.pollMs)
+		.catch((error: unknown) => sent?.component ? toSettings(sent, id) : describeError(error));
+	if (typeof after === 'string') return { kind: 'unknown', error: failure ?? after, restart: await restart() };
 	if (wasRunning && after.validationErrors.length > 0) return { kind: 'sent', after, failure, restart: { kind: 'invalid', problems: after.validationErrors } };
 	return { kind: 'sent', after, failure, restart: await restart() };
 }
@@ -273,11 +300,31 @@ async function setRunState(client: NiFiClient, id: string, state: 'RUNNING' | 'S
 	await putWithRevision(client, path, { state }, `${path}/run-status`);
 }
 
+/** Stops it and waits until its threads have ended. */
+async function stop(client: NiFiClient, id: string, timing: Timing): Promise<ProcessorSettings | { readonly refused: string }> {
+	const read = (): Promise<ProcessorSettings> => readProcessor(client, id);
+	const refusal = await setRunState(client, id, 'STOPPED').then(() => null, describeError);
+	// A stop whose answer got lost may have happened all the same.
+	if (refusal !== null && (await read()).state === 'RUNNING') return { refused: refusal };
+	return waitFor(read, isIdle, timing.stopMs, timing.pollMs);
+}
+
+/** NiFi does not start a processor while threads of it are still ending, so it tries until they have. */
 async function startAgain(client: NiFiClient, id: string, timing: Timing): Promise<Restart> {
+	const read = (): Promise<ProcessorSettings> => readProcessor(client, id);
+	const deadline = Date.now() + timing.startMs;
 	try {
-		await setRunState(client, id, 'RUNNING');
-		const now = await waitFor(() => readProcessor(client, id), started => started.runStatus === 'Running', timing.startMs, timing.pollMs);
-		return now.runStatus === 'Running' ? { kind: 'started' } : { kind: 'not-started', reason: `NiFi still reports it as ${now.runStatus.toLowerCase()}` };
+		for (;;) {
+			const refusal = await setRunState(client, id, 'RUNNING').then(() => null, (error: unknown) => ({ error }));
+			if (refusal === null) break;
+			const now = await read();
+			// A start whose answer got lost may have happened all the same.
+			if (now.state === 'RUNNING') break;
+			if (now.activeThreads === 0 || Date.now() >= deadline) throw refusal.error;
+			await sleep(timing.pollMs);
+		}
+		const now = await waitFor(read, started => started.runStatus === 'Running', Math.max(0, deadline - Date.now()), timing.pollMs);
+		return now.runStatus === 'Running' ? STARTED : { kind: 'not-started', reason: `NiFi still reports it as ${now.runStatus.toLowerCase()}` };
 	} catch (error) {
 		return { kind: 'not-started', reason: describeError(error) };
 	}

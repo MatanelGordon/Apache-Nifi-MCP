@@ -2,8 +2,8 @@
  * The endpoints for the settings of a processor that the analyzer's fake NiFi does not know: an
  * edit of a processor, and what NiFi says about its type. They follow NiFi's rules that matter
  * here: an edit needs the latest revision and a processor that is stopped and has no active
- * threads, a processor whose threads have not ended cannot be started, and secret values come
- * back as a mask. NiFi 2 describes one type at `/flow/processor-definition`; NiFi 1 only in the
+ * threads, a processor whose threads have not ended cannot be started, a property without a value
+ * shows its default, a required property keeps its value, and secret values come back as a mask. NiFi 2 describes one type at `/flow/processor-definition`; NiFi 1 only in the
  * manifest of everything it can run.
  */
 import type { Resources } from '../../nifi-analyzer/test/support/cleanup.js';
@@ -96,7 +96,7 @@ export function processorConfigRoutes(options: ProcessorConfigOptions = {}): Rou
 			const type = typeOf(processor);
 			const descriptors = descriptorsOf(processor.config);
 			const properties = Object.fromEntries(Object.entries(propertiesOf(processor.config))
-				.map(([name, value]) => [name, descriptors[name]?.sensitive && value !== null ? MASK : value]));
+				.map(([name, value]) => [name, value === null ? descriptors[name]?.defaultValue ?? null : descriptors[name]?.sensitive ? MASK : value]));
 			return {
 				...base,
 				component: {
@@ -189,14 +189,14 @@ export function processorConfigRoutes(options: ProcessorConfigOptions = {}): Rou
 const propertiesOf = (config: Config): Readonly<Record<string, string | null>> => (config.properties ?? {}) as Readonly<Record<string, string | null>>;
 const descriptorsOf = (config: Config): Readonly<Record<string, Descriptor>> => (config.descriptors ?? {}) as Readonly<Record<string, Descriptor>>;
 
-/** As NiFi does: a mask keeps the secret, null removes a value, and an unknown name becomes a property of its own. */
+/** As NiFi does: a mask keeps the secret, null removes a value but not a required one, and an unknown name becomes a property of its own. */
 function editConfig(config: Config, wanted: Config, type: FakeProcessorType): Config {
 	const fields = Object.fromEntries(CONFIG_FIELDS.flatMap(field => wanted[field] === undefined ? [] : [[field, wanted[field]]]));
 	const serial = !type.parallel && fields.concurrentlySchedulableTaskCount !== undefined ? { concurrentlySchedulableTaskCount: 1 } : {};
 	const changes = Object.entries((wanted.properties ?? {}) as Readonly<Record<string, string | null>>);
 	const { properties, descriptors } = changes.reduce(({ properties: values, descriptors: known }, [name, value]) => {
 		const descriptor = known[name];
-		if (value === MASK && descriptor?.sensitive) return { properties: values, descriptors: known };
+		if ((value === MASK && descriptor?.sensitive) || (value === null && descriptor?.required)) return { properties: values, descriptors: known };
 		if (value === null && (!descriptor || descriptor.dynamic)) {
 			const { [name]: _value, ...otherValues } = values;
 			const { [name]: _descriptor, ...otherDescriptors } = known;

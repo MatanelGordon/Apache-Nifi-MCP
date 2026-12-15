@@ -1,4 +1,4 @@
-import type { NiFiClient, RequestOptions } from 'nifi-analyzer';
+import { NiFiError, type NiFiClient, type RequestOptions } from 'nifi-analyzer';
 import { describe, expect, it } from 'vitest';
 import { ChangeError } from '../../src/changes/resolve.js';
 import { readProcessor, supportsDynamicProperties, TIMING, updateProcessor, type Timing } from '../../src/nifi/processor-config.js';
@@ -15,6 +15,31 @@ async function setUp(options: ProcessorConfigOptions & { readonly processor?: Pa
 	const processor = nifi.flow.addProcessor({ ...ENRICH, ...options.processor });
 	return { nifi, client: clientFor(nifi), id: processor.id, now: (): FakeProcessor => nifi.flow.find(nifi.flow.processors, processor.id, 'processor') };
 }
+
+/** NiFi carries out a change, but its answer gets lost when `isLost` says so. Also tells `isLost` of every change. */
+function losing(client: NiFiClient, isLost: (path: string, body: unknown) => boolean): NiFiClient {
+	return {
+		...client,
+		put: async <T>(path: string, body: unknown, options?: RequestOptions): Promise<T> => {
+			const reply = await client.put<T>(path, body, options);
+			if (isLost(path, body)) throw new NiFiError('timeout', 'NiFi did not answer in time.');
+			return reply;
+		},
+	};
+}
+
+/** Reads fail while `isDown` says so. */
+function failing(client: NiFiClient, isDown: () => boolean): NiFiClient {
+	return {
+		...client,
+		get: async <T>(path: string, options?: RequestOptions): Promise<T> => {
+			if (isDown()) throw new NiFiError('unreachable', 'NiFi went away');
+			return client.get<T>(path, options);
+		},
+	};
+}
+
+const isRunState = (state: string) => (path: string, body: unknown): boolean => path.endsWith('/run-status') && (body as { state?: string }).state === state;
 
 describe('reading the settings of a processor', () => {
 	it.each([1, 2] as const)('gives every setting and property on NiFi %i, but never a secret', async major => {
@@ -48,8 +73,9 @@ describe('reading the settings of a processor', () => {
 				id, component: {
 					relationships: [{}],
 					config: {
-						properties: { token: 'abc', loose: 'x', unset: null },
+						properties: { token: 'abc', loose: 'x', unset: null, key: 'none' },
 						descriptors: {
+							key: { sensitive: true, defaultValue: 'none' },
 							token: { propertyDescriptor: { displayName: 'Token' } }, unset: { propertyDescriptor: {} }, odd: 'not an object',
 							broken: { propertyDescriptor: 'not an object' }, mode: { allowableValues: [{}, { allowableValue: { value: 'fast' } }] },
 						},
@@ -64,6 +90,7 @@ describe('reading the settings of a processor', () => {
 			relationships: [{ name: '', description: '', autoTerminate: false, retry: false }],
 		});
 		expect(settings.properties).toEqual([
+			{ name: 'key', displayName: 'key', current: { sensitive: true, isSet: false }, defaultValue: 'none', allowedValues: [], required: false, dynamic: false },
 			{ name: 'token', displayName: 'Token', current: { sensitive: true, isSet: true }, defaultValue: null, allowedValues: [], required: false, dynamic: false },
 			{ name: 'unset', displayName: 'unset', current: { sensitive: false, value: null }, defaultValue: null, allowedValues: [], required: false, dynamic: false },
 			{ name: 'odd', displayName: 'odd', current: { sensitive: false, value: null }, defaultValue: null, allowedValues: [], required: false, dynamic: true },
@@ -76,7 +103,18 @@ describe('reading the settings of a processor', () => {
 	it('copes with an answer that has nothing but an empty component', async () => {
 		const { nifi, client, id } = await setUp();
 		nifi.fail({ method: 'GET', path: /^\/processors\//, status: 200, contentType: 'application/json', body: '{"component":{}}' });
-		expect(await readProcessor(client, id)).toMatchObject({ id, relationships: [], properties: [], retry: null, config: { schedulingPeriod: '0 sec' } });
+		expect(await readProcessor(client, id)).toMatchObject({ id, relationships: [], properties: [], retry: null, isStarting: false, config: { schedulingPeriod: '0 sec' } });
+	});
+
+	it('tells a processor that NiFi starts once it is valid from one that is stopped', async () => {
+		const { client, id } = await setUp();
+		const starting = { ...client, get: async <T>(path: string, options?: RequestOptions): Promise<T> => {
+			const answer = await client.get<{ component?: object }>(path, options);
+			return { ...answer, component: { ...answer.component, physicalState: 'STARTING' } } as T;
+		} };
+		const before = await readProcessor(starting, id);
+		expect(before).toMatchObject({ state: 'STOPPED', isStarting: true });
+		expect(await updateProcessor(starting, before, { comments: 'valid now' }, FAST)).toMatchObject({ kind: 'sent', restart: { kind: 'waits-until-valid' } });
 	});
 
 	it('refuses a processor the NiFi user may not view', async () => {
@@ -124,6 +162,12 @@ describe('whether a processor accepts properties of its own', () => {
 		nifi.recover();
 		nifi.fail({ path: /processor-definition/, status: 403, body: 'Forbidden' });
 		expect((await failureOf(supportsDynamicProperties(client, settings))).message).toBe('Forbidden');
+	});
+
+	it('is unknown when NiFi 1 has no manifest to give', async () => {
+		const { nifi, client, id } = await setUp({ major: 1 });
+		nifi.fail({ path: /runtime-manifest/, status: 404, body: 'The specified resource could not be found.' });
+		expect(await supportsDynamicProperties(client, await readProcessor(client, id))).toBeNull();
 	});
 });
 
@@ -178,40 +222,55 @@ describe('changing the settings of a processor', () => {
 		expect(now().state).toBe('STOPPED');
 	});
 
-	it('gives NiFi’s refusal with what it reads afterwards, and starts the processor again', async () => {
+	it('passes on NiFi’s refusal, changes nothing, and starts the processor again', async () => {
 		const { nifi, client, id, now } = await setUp({ processor: { state: 'RUNNING' } });
 		nifi.fail({ method: 'PUT', path: /^\/processors\/[^/]+$/, status: 400, body: 'Penalty Duration is not a valid time duration', times: 1 });
 		const applied = await updateProcessor(client, await readProcessor(client, id), { penaltyDuration: '1 lightyear' }, FAST);
-		expect(applied).toMatchObject({ kind: 'sent', failure: 'Penalty Duration is not a valid time duration', restart: { kind: 'started' }, after: { config: { penaltyDuration: '30 sec' } } });
+		expect(applied).toEqual({ kind: 'not-sent', error: 'Penalty Duration is not a valid time duration', restart: { kind: 'started' } });
+		expect(now().state).toBe('RUNNING');
+		expect(now().config.penaltyDuration).toBeUndefined();
+	});
+
+	it('changes nothing when NiFi refuses to stop the processor', async () => {
+		const { nifi, client, id, now } = await setUp({ processor: { state: 'RUNNING' } });
+		nifi.fail({ method: 'PUT', path: /run-status$/, status: 409, body: 'Not now', times: 1 });
+		expect(await updateProcessor(client, await readProcessor(client, id), { comments: 'x' }, FAST)).toEqual({ kind: 'not-stopped', error: 'Not now' });
+		expect(nifi.count('PUT', /^\/processors\/[^/]+$/)).toBe(0);
 		expect(now().state).toBe('RUNNING');
 	});
 
-	it('says when it cannot be read back at all', async () => {
-		const { nifi, client, id } = await setUp();
-		const before = await readProcessor(client, id);
-		nifi.fail({ method: 'PUT', path: /^\/processors\/[^/]+$/, reset: true }, { method: 'GET', path: /^\/processors\//, status: 503, body: 'Down for maintenance' });
-		const applied = await updateProcessor(client, before, { comments: 'gone' }, FAST);
-		expect(applied).toMatchObject({ kind: 'unknown', restart: { kind: 'was-not-running' } });
-		expect(applied.kind === 'unknown' && applied.error).toMatch(/Down for maintenance|may have made this change/);
+	it('goes on when the answer to the stop got lost but the processor stopped, and to the start too', async () => {
+		const { client, id, now } = await setUp({ processor: { state: 'RUNNING' } });
+		const lost = losing(client, (path, body) => isRunState('STOPPED')(path, body) || isRunState('RUNNING')(path, body));
+		expect(await updateProcessor(lost, await readProcessor(client, id), { comments: 'x' }, FAST)).toMatchObject({ kind: 'sent', failure: null, restart: { kind: 'started' } });
+		expect(now()).toMatchObject({ state: 'RUNNING', config: { comments: 'x' } });
 	});
 
-	it('says when NiFi accepted the change but it cannot be read back', async () => {
-		const { nifi, id } = await setUp();
-		const client = clientFor(nifi);
-		let isChanged = false;
-		const blind: NiFiClient = {
-			...client,
-			get: async <T>(path: string, options?: RequestOptions): Promise<T> => {
-				if (isChanged) throw new ChangeError('NiFi went away');
-				return client.get<T>(path, options);
-			},
-			put: async <T>(path: string, body: unknown, options?: RequestOptions): Promise<T> => {
-				const answer = await client.put<T>(path, body, options);
-				isChanged = true;
-				return answer;
-			},
-		};
-		expect(await updateProcessor(blind, await readProcessor(client, id), { comments: 'blind' }, FAST)).toEqual({ kind: 'unknown', error: 'NiFi went away', restart: { kind: 'was-not-running' } });
+	it('starts the processor again when it cannot be read once it is stopped', async () => {
+		const { nifi, client, id, now } = await setUp({ processor: { state: 'RUNNING' } });
+		let reads = 0;
+		const flaky = failing(losing(client, (path, body) => { reads = isRunState('STOPPED')(path, body) ? 1 : reads; return false; }), () => reads-- > 0);
+		expect(await updateProcessor(flaky, await readProcessor(client, id), { comments: 'x' }, FAST)).toEqual({ kind: 'not-sent', error: 'NiFi went away', restart: { kind: 'started' } });
+		expect(nifi.count('PUT', /^\/processors\/[^/]+$/)).toBe(0);
+		expect(now().state).toBe('RUNNING');
+	});
+
+	it('says when the answer to the change got lost and it cannot be read back', async () => {
+		const { client, id } = await setUp();
+		let isSent = false;
+		const blind = failing(losing(client, () => (isSent = true)), () => isSent);
+		const applied = await updateProcessor(blind, await readProcessor(client, id), { comments: 'gone' }, FAST);
+		expect(applied).toMatchObject({ kind: 'unknown', error: expect.stringContaining('NiFi may have made this change all the same'), restart: { kind: 'was-not-running' } });
+	});
+
+	it('reads the change from NiFi’s answer when it cannot be read back, and says when the answer shows nothing', async () => {
+		const { client, id } = await setUp();
+		let isSent = false;
+		const blind = failing(losing(client, () => { isSent = true; return false; }), () => isSent);
+		expect(await updateProcessor(blind, await readProcessor(client, id), { comments: 'blind' }, FAST)).toMatchObject({ kind: 'sent', failure: null, after: { config: { comments: 'blind' } } });
+		isSent = false;
+		const empty = { ...blind, put: async <T>(path: string, body: unknown, options?: RequestOptions): Promise<T> => (await blind.put(path, body, options), {} as T) };
+		expect(await updateProcessor(empty, await readProcessor(client, id), { comments: 'empty' }, FAST)).toEqual({ kind: 'unknown', error: 'NiFi went away', restart: { kind: 'was-not-running' } });
 	});
 
 	it('says when NiFi accepts the start but the processor does not run', async () => {
