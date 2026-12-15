@@ -1,5 +1,4 @@
 import type { AnalysisReport, Bulletin, Connection, Endpoint, GroupFlow, Processor, ProvenanceEvent, SqlResult, StatusPoint } from 'nifi-analyzer';
-import type { ChangeRequest } from '../shared/api.js';
 
 /**
  * Turns data into short text. Models read this more reliably than NiFi's JSON, and a
@@ -132,7 +131,7 @@ export function report(analysisId: string, r: AnalysisReport): string {
 			busiest.map(p => [p.name, p.type, `${Math.round(p.load * 100)}%`, p.averageTaskMs.toFixed(1), Math.round(p.tasks), p.concurrentTasks])
 		)}`,
 		section('Could not be read', r.issues, issue => `${issue.component ?? issue.step}: ${issue.message}`),
-		'For more detail, query this analysis with nifi_query. Settings such as concurrent tasks can only be changed by the user, in NiFi.',
+		'For more detail, query this analysis with the query tool.',
 	].filter(Boolean).join('\n\n');
 }
 
@@ -140,30 +139,6 @@ export function sqlTable(result: SqlResult): string {
 	if (result.rows.length === 0) return 'The query returned no rows.';
 	const note = result.truncated ? `\n\nOnly the first ${result.rows.length} rows are shown. Aggregate or add a LIMIT.` : '';
 	return `${table(result.columns, result.rows)}${note}`;
-}
-
-export function change(request: ChangeRequest): string {
-	const steps = request.steps.map((step, i) =>
-		`${i + 1}. ${step.summary}${step.state === 'waiting' ? '' : ` — ${step.state}`}${step.result ? `\n   ${step.result}` : ''}`
-		+ step.warnings.map(warning => `\n   Note: ${warning}`).join('')
-	).join('\n');
-	return `${CHANGE_HEADLINES[request.state]}\nchange_id ${request.id}\n\n${steps}`;
-}
-
-const CHANGE_HEADLINES: Readonly<Record<ChangeRequest['state'], string>> = {
-	waiting: 'Not done yet: a person has to approve this in NiFi MCP, on the page Changes. Tell the user, then call nifi_change_status. Do not send the request again.',
-	running: 'Approved and running. Call nifi_change_status for the result.',
-	done: 'Approved and done.',
-	rejected: 'The user rejected this. Nothing was changed. Do not ask for it again, also not in another form or in parts. End your turn and ask what they would like instead.',
-	expired: 'Nobody approved this in time. Nothing was changed. Only send it again if the user wants that.',
-	failed: 'Approved, but it did not work. Steps that are done stay done.',
-};
-
-/** What the person sees in their AI client before they accept. The name and the reason are only what that client claims. */
-export function approvalQuestion(request: ChangeRequest): string {
-	const steps = request.steps.map((step, i) => `${request.steps.length > 1 ? `${i + 1}. ` : ''}${step.summary}${step.warnings.map(w => `\n   Note: ${w}`).join('')}`);
-	const reason = request.reason ? `\n\nReason given by the AI client:\n${request.reason}` : '';
-	return `Allow this change to NiFi?\n\nAsked by the AI client “${request.requestedBy}”.\n\n${steps.join('\n')}${reason}`;
 }
 
 function section<T>(title: string, items: readonly T[], line: (item: T) => string): string {
