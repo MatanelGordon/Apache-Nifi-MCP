@@ -169,6 +169,15 @@ describe('whether a processor accepts properties of its own', () => {
 		expect((await failureOf(supportsDynamicProperties(client, settings))).message).toBe('Forbidden');
 	});
 
+	it('reads the large manifest of NiFi 1 once per sign-in, and again after a failure', async () => {
+		const { nifi, client, id } = await setUp({ major: 1 });
+		const settings = await readProcessor(client, id);
+		nifi.fail({ path: /runtime-manifest/, status: 403, body: 'Forbidden', times: 1 });
+		expect((await failureOf(supportsDynamicProperties(client, settings))).message).toBeTruthy();
+		for (let i = 0; i < 3; i++) expect(await supportsDynamicProperties(client, settings)).toBe(true);
+		expect(nifi.count('GET', /runtime-manifest/)).toBe(2);
+	});
+
 	it('is unknown when NiFi 1 has no manifest to give', async () => {
 		const { nifi, client, id } = await setUp({ major: 1 });
 		nifi.fail({ path: /runtime-manifest/, status: 404, body: 'The specified resource could not be found.' });

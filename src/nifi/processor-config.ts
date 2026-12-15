@@ -245,16 +245,33 @@ export async function supportsDynamicProperties(client: NiFiClient, { type, bund
 	}
 }
 
+type Manifest = ReadonlyMap<string, boolean | null>;
+
+/**
+ * The manifest is several megabytes and only changes when NiFi restarts, so it is read once per
+ * signed-in client. A failed read is tried again next time.
+ */
+const manifests = new WeakMap<NiFiClient, Promise<Manifest>>();
+const typeKey = (type: string, { group, artifact, version }: Partial<Bundle>): string => JSON.stringify([group, artifact, version, type]);
+
 async function fromManifest(client: NiFiClient, type: string, bundle: Bundle): Promise<boolean | null> {
+	const known = manifests.get(client);
+	const manifest = known ?? readManifest(client);
+	if (!known) {
+		manifests.set(client, manifest);
+		manifest.catch(() => manifests.delete(client));
+	}
+	return (await manifest).get(typeKey(type, bundle)) ?? null;
+}
+
+async function readManifest(client: NiFiClient): Promise<Manifest> {
 	const { runtimeManifest } = await client.get<{
 		readonly runtimeManifest?: {
 			readonly bundles?: ReadonlyArray<Partial<Bundle> & { readonly componentManifest?: { readonly processors?: readonly DefinitionDto[] } }>;
 		};
 	}>('/flow/runtime-manifest');
-	const definitions = (runtimeManifest?.bundles ?? [])
-		.filter(b => b.group === bundle.group && b.artifact === bundle.artifact && b.version === bundle.version)
-		.flatMap(b => b.componentManifest?.processors ?? []);
-	return definitions.find(definition => definition.type === type)?.supportsDynamicProperties ?? null;
+	return new Map((runtimeManifest?.bundles ?? []).flatMap(b =>
+		(b.componentManifest?.processors ?? []).map(definition => [typeKey(definition.type ?? '', b), definition.supportsDynamicProperties ?? null] as const)));
 }
 
 const isIdle = (now: ProcessorSettings): boolean => now.state !== 'RUNNING' && now.activeThreads === 0;

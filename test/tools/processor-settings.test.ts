@@ -79,8 +79,10 @@ describe('show_processor_settings', () => {
 		expect(text).toContain('“Pool 30” = “id-30”, and 1 more');
 		expect(text).toContain('State: running, 2 active threads');
 		expect(text).toContain('NiFi does not say whether it accepts properties of its own.');
-		nifi.fail({ path: /runtime-manifest/, status: 403, body: 'Not allowed to read the manifest' });
-		expect(await runTool(SHOW, { processor: ids.slowId }, context)).toContain('Whether it accepts properties of its own could not be read: Not allowed to read the manifest');
+		// The manifest is read once per sign-in, so a refusal shows with a new one.
+		const fresh = await setUp({ major: 1 });
+		fresh.nifi.fail({ path: /runtime-manifest/, status: 403, body: 'Not allowed to read the manifest' });
+		expect(await runTool(SHOW, { processor: fresh.ids.slowId }, fresh.context)).toContain('Whether it accepts properties of its own could not be read: Not allowed to read the manifest');
 	});
 });
 
