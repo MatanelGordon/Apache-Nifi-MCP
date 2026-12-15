@@ -1,10 +1,11 @@
 /**
- * Every call here changes NiFi. Only `src/changes/` may import this file, so that no
- * change happens without an approved request (ADR-0001).
+ * The changes that `src/changes/` plans and runs: states, new groups, ports, connections and imports.
+ * Other features that change NiFi have modules of their own in `src/nifi/` (ADR-0003). All of them
+ * build on `revision.ts`.
  */
-import { randomUUID } from 'node:crypto';
-import { type ConnectableType, mayHaveHappened, type NiFiClient, NiFiError, type Point } from 'nifi-analyzer';
+import type { ConnectableType, NiFiClient, Point } from 'nifi-analyzer';
 import type { FlowVersion } from './registry.js';
+import { change, NEW_REVISION, putWithRevision, type RevisionedEntity } from './revision.js';
 
 export type RunState = 'RUNNING' | 'STOPPED' | 'DISABLED';
 export type RunnableKind = 'PROCESSOR' | 'INPUT_PORT' | 'OUTPUT_PORT';
@@ -15,27 +16,7 @@ const RESOURCE: Readonly<Record<RunnableKind, string>> = {
 	OUTPUT_PORT: 'output-ports',
 };
 
-const CLIENT_ID = randomUUID();
-const NEW_REVISION = { version: 0, clientId: CLIENT_ID };
-
-interface RevisionedEntity { readonly id?: string; readonly revision?: { readonly version?: number } }
 export interface Created { readonly id: string }
-
-/** NiFi rejects a change that does not carry the latest revision, so it is read right before. */
-async function currentRevision(client: NiFiClient, path: string): Promise<object> {
-	const { revision } = await client.get<RevisionedEntity>(path);
-	return { version: revision?.version ?? 0, clientId: CLIENT_ID };
-}
-
-/** The answer to a change can get lost on the way back. Then nobody should simply try it again. */
-async function change<T>(work: Promise<T>): Promise<T> {
-	try {
-		return await work;
-	} catch (error) {
-		if (!(error instanceof NiFiError) || !mayHaveHappened(error)) throw error;
-		throw new NiFiError(error.kind, `${error.message} NiFi may have made this change all the same. Look in NiFi before you repeat it.`, error.status, { cause: error });
-	}
-}
 
 async function create(client: NiFiClient, path: string, component: object, query?: Readonly<Record<string, string>>): Promise<Created> {
 	const { id = '' } = await change(client.post<RevisionedEntity>(path, { revision: NEW_REVISION, component }, query && { query }));
@@ -44,8 +25,7 @@ async function create(client: NiFiClient, path: string, component: object, query
 
 export async function setComponentState(client: NiFiClient, kind: RunnableKind, id: string, state: RunState): Promise<void> {
 	const path = `/${RESOURCE[kind]}/${id}`;
-	const revision = await currentRevision(client, path);
-	await change(client.put(`${path}/run-status`, { revision, state }));
+	await putWithRevision(client, path, { state }, `${path}/run-status`);
 }
 
 /**
@@ -63,8 +43,7 @@ export async function setGroupState(
 
 export async function setServiceState(client: NiFiClient, id: string, state: 'ENABLED' | 'DISABLED'): Promise<void> {
 	const path = `/controller-services/${id}`;
-	const revision = await currentRevision(client, path);
-	await change(client.put(`${path}/run-status`, { revision, state }));
+	await putWithRevision(client, path, { state }, `${path}/run-status`);
 }
 
 export function createProcessGroup(client: NiFiClient, parentId: string, name: string, position: Point): Promise<Created> {
@@ -88,9 +67,7 @@ export function importVersionedFlow(client: NiFiClient, parentId: string, flow: 
 }
 
 export async function renameProcessGroup(client: NiFiClient, id: string, name: string): Promise<void> {
-	const path = `/process-groups/${id}`;
-	const revision = await currentRevision(client, path);
-	await change(client.put(path, { revision, component: { id, name } }));
+	await putWithRevision(client, `/process-groups/${id}`, { component: { id, name } });
 }
 
 export interface ConnectionEnd { readonly id: string; readonly groupId: string; readonly type: ConnectableType }
