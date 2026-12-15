@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ChangeError, findComponent } from '../../src/changes/resolve.js';
+import { findComponent } from '../../src/changes/resolve.js';
 import { planState, type Action } from '../../src/changes/state.js';
 import type { Timing } from '../../src/changes/state-confirm.js';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
@@ -263,7 +263,6 @@ describe('a funnel', () => {
 });
 
 // --- NiFi as it behaves at work: not every request is carried out at once ----------------------
-
 /** The real timing waits up to 20 s per round. These tests wait less. */
 const FAST: Timing = { intervalMs: 20, roundMs: 400, rounds: 3 };
 const VERSIONS = ['1.28.0', '2.2.0'] as const;
@@ -292,10 +291,9 @@ describe.each(VERSIONS)('on NiFi %s, a state change that NiFi does not carry out
 		const change = await planFast('Deliver', 'stop');
 		const before = nifi.flow.processors.get(ids.slowId)?.revision ?? -1;
 		expect(await change.run()).toBe('Stopped 3 components in process group “Deliver” in NiFi Flow. It took 2 tries.');
-		const [first, second, ...more] = groupRequests(nifi, ids.deliverId);
-		expect(Object.keys(componentsOf(first?.body))).toHaveLength(3);
-		expect(componentsOf(second?.body)).toEqual({ [ids.slowId]: { version: before + 1 } });
-		expect(more).toEqual([]);
+		const sent = groupRequests(nifi, ids.deliverId).map(request => componentsOf(request.body));
+		expect(sent.map(components => Object.keys(components).length)).toEqual([3, 1]);
+		expect(sent[1]).toEqual({ [ids.slowId]: { version: before + 1 } });
 		expect([ids.slowId, ids.auditId].map(id => nifi.flow.processors.get(id)?.state)).toEqual(['STOPPED', 'STOPPED']);
 	});
 
@@ -313,9 +311,8 @@ describe.each(VERSIONS)('on NiFi %s, a state change that NiFi does not carry out
 
 	it('that never gets there is asked three times, then explained', async () => {
 		const { nifi, planFast } = await atWork({ ignoresRequests: { 'Slow enrich': Infinity } }, version);
-		const failure = await failureOf((await planFast('Slow enrich', 'stop')).run());
-		expect(failure).toBeInstanceOf(ChangeError);
-		expect(failure.message).toBe('Processor “Slow enrich” in NiFi Flow / Deliver did not stop after 3 tries: NiFi still reports it as running.');
+		expect(await failureOf((await planFast('Slow enrich', 'stop')).run()))
+			.toMatchObject({ name: 'ChangeError', message: 'Processor “Slow enrich” in NiFi Flow / Deliver did not stop after 3 tries: NiFi still reports it as running.' });
 		expect(nifi.count('PUT', /run-status$/)).toBe(3);
 	});
 });
@@ -332,9 +329,8 @@ describe('a state change that never gets there', () => {
 		const { nifi, planFast } = await atWork({ invalidOnStart: { 'A': ['A value is missing.'], 'B': ['Another value is missing.'] } });
 		const group = nifi.flow.addGroup({ name: 'Broken' });
 		for (const name of ['A', 'B']) nifi.flow.addProcessor({ groupId: group.id, name });
-		const failure = await failureOf((await planFast('Broken', 'start')).run());
-		expect(failure).toBeInstanceOf(ChangeError);
-		expect(failure.message).toBe('Started 0 of 2 components in process group “Broken” in NiFi Flow. “A” did not start: A value is missing. “B” did not start: Another value is missing.');
+		const message = 'Started 0 of 2 components in process group “Broken” in NiFi Flow. “A” did not start: A value is missing. “B” did not start: Another value is missing.';
+		expect(await failureOf((await planFast('Broken', 'start')).run())).toMatchObject({ name: 'ChangeError', message });
 	});
 
 	it('is explained after three rounds for a service that stays enabling, without asking again', async () => {
