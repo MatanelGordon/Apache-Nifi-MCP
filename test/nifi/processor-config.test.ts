@@ -5,31 +5,10 @@ import { readProcessor, supportsDynamicProperties, TIMING, updateProcessor, type
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import { clientFor, failureOf } from '../../nifi-analyzer/test/support/client.js';
 import type { FakeProcessor } from '../../nifi-analyzer/test/support/fake-flow.js';
-import { MASK, startFakeProcessorNiFi, type ProcessorConfigOptions } from '../support/fake-processor-config.js';
+import { ENRICH, MASK, SECRET, startFakeProcessorNiFi, type ProcessorConfigOptions } from '../support/fake-processor-config.js';
 
 const resources = useResources();
 const FAST: Timing = { stopMs: 200, startMs: 200, checkMs: 200, pollMs: 5 };
-const SECRET = 'hunter2-not-for-anybody';
-
-/** A processor with every kind of setting: allowed values, a secret, a property of its own, retries. */
-const ENRICH: Partial<FakeProcessor> & { readonly name: string } = {
-	name: 'Enrich',
-	type: 'org.apache.nifi.processors.standard.InvokeHTTP',
-	relationships: [{ name: 'success' }, { name: 'failure', autoTerminate: true, retry: true } as { name: string; autoTerminate: boolean }],
-	config: {
-		properties: { 'http-method': 'GET', 'Batch Size': '10', password: SECRET, 'x-trace': 'on' },
-		descriptors: {
-			'http-method': {
-				name: 'http-method', displayName: 'HTTP Method', defaultValue: 'GET', required: true,
-				allowableValues: [{ allowableValue: { value: 'GET', displayName: 'GET' }, canRead: true }, { allowableValue: { value: 'POST', displayName: 'POST' }, canRead: true }],
-			},
-			'Batch Size': { name: 'Batch Size', displayName: 'Batch Size', defaultValue: '1', required: false },
-			password: { name: 'password', displayName: 'Password', sensitive: true },
-			'x-trace': { name: 'x-trace', displayName: 'x-trace', dynamic: true },
-		},
-		schedulingPeriod: '5 sec', retryCount: 3, retriedRelationships: ['failure'], backoffMechanism: 'PENALIZE_FLOWFILE', maxBackoffPeriod: '10 mins',
-	},
-};
 
 async function setUp(options: ProcessorConfigOptions & { readonly processor?: Partial<FakeProcessor> } = {}) {
 	const nifi = await startFakeProcessorNiFi(resources, options);
@@ -52,6 +31,7 @@ describe('reading the settings of a processor', () => {
 		});
 		expect(settings.properties).toEqual([
 			{ name: 'http-method', displayName: 'HTTP Method', current: { sensitive: false, value: 'GET' }, defaultValue: 'GET', allowedValues: [{ value: 'GET', displayName: 'GET' }, { value: 'POST', displayName: 'POST' }], required: true, dynamic: false },
+			{ name: 'Remote URL', displayName: 'Remote URL', current: { sensitive: false, value: 'http://enrich.example' }, defaultValue: null, allowedValues: [], required: true, dynamic: false },
 			{ name: 'Batch Size', displayName: 'Batch Size', current: { sensitive: false, value: '10' }, defaultValue: '1', allowedValues: [], required: false, dynamic: false },
 			{ name: 'password', displayName: 'Password', current: { sensitive: true, isSet: true }, defaultValue: null, allowedValues: [], required: false, dynamic: false },
 			{ name: 'x-trace', displayName: 'x-trace', current: { sensitive: false, value: 'on' }, defaultValue: null, allowedValues: [], required: false, dynamic: true },

@@ -12,6 +12,28 @@ import type { FakeProcessor, RunState } from '../../nifi-analyzer/test/support/f
 import { at, HttpReply, json, startFakeNiFiPlus, textAt, type ExtraRoute, type FakeNiFi, type FakeNiFiPlusOptions, type FakeRequest, type RouteSet } from './fake-nifi-plus.js';
 
 export const MASK = '********';
+export const SECRET = 'hunter2-not-for-anybody';
+
+/** A processor with every kind of setting: allowed values, a secret, a required property, a property of its own, retries. */
+export const ENRICH: Partial<FakeProcessor> & { readonly name: string } = {
+	name: 'Enrich',
+	type: 'org.apache.nifi.processors.standard.InvokeHTTP',
+	relationships: [{ name: 'success' }, { name: 'failure', autoTerminate: true, retry: true } as { name: string; autoTerminate: boolean }],
+	config: {
+		properties: { 'http-method': 'GET', 'Remote URL': 'http://enrich.example', 'Batch Size': '10', password: SECRET, 'x-trace': 'on' },
+		descriptors: {
+			'http-method': {
+				name: 'http-method', displayName: 'HTTP Method', defaultValue: 'GET', required: true,
+				allowableValues: [{ allowableValue: { value: 'GET', displayName: 'GET' }, canRead: true }, { allowableValue: { value: 'POST', displayName: 'POST' }, canRead: true }],
+			},
+			'Remote URL': { name: 'Remote URL', displayName: 'Remote URL', required: true },
+			'Batch Size': { name: 'Batch Size', displayName: 'Batch Size', defaultValue: '1', required: false },
+			password: { name: 'password', displayName: 'Password', sensitive: true },
+			'x-trace': { name: 'x-trace', displayName: 'x-trace', dynamic: true },
+		},
+		schedulingPeriod: '5 sec', retryCount: 3, retriedRelationships: ['failure'], backoffMechanism: 'PENALIZE_FLOWFILE', maxBackoffPeriod: '10 mins',
+	},
+};
 
 export interface FakeProcessorType {
 	readonly dynamicProperties: boolean;
