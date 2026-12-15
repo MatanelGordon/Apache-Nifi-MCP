@@ -1,4 +1,4 @@
-import { findProjectRoot, flag, loadConfig as loadAnalyzerConfig, readSettings, type AppConfig } from 'nifi-analyzer';
+import { findProjectRoot, flag, loadConfig as loadAnalyzerConfig, readSettings } from 'nifi-analyzer';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
@@ -8,22 +8,72 @@ export const APP_VERSION: string = JSON.parse(readFileSync(path.join(PROJECT_ROO
 
 /** Next to the analyzer, which uses 3000. */
 const DEFAULT_PORT = '3001';
+/** Without MCP_AUTH_TOKEN anybody who reaches the port can use the server, so only this computer can by default. */
+const DEFAULT_HOST = '127.0.0.1';
 const MIN_TOKEN_LENGTH = 16;
+const MAX_STEPS = 200;
+const MAX_TIMEOUT_SECONDS = 24 * 3600;
 
-const environment = z.object({
-	MCP_TOKEN: z.string().trim().min(MIN_TOKEN_LENGTH, `must have at least ${MIN_TOKEN_LENGTH} characters`).optional(),
+/** A setting of earlier versions. Ignoring it would leave a server open that was meant to be closed. */
+const retired = (message: string) => z.never({ error: message }).optional();
+
+const current = z.object({
+	VLLM_URL: z.url({
+		protocol: /^https?$/,
+		error: issue => issue.input === undefined
+			? 'is required: the address of the OpenAI-compatible API of vLLM, such as http://vllm:8000/v1'
+			: 'must be an http:// or https:// address, such as http://vllm:8000/v1',
+	}).refine(url => !new URL(url).username && !new URL(url).password, 'must not contain a login. Put the token into VLLM_TOKEN.'),
+	VLLM_TOKEN: z.string().trim().optional(),
+	VLLM_MODEL: z.string().trim().optional(),
+	AGENT_MAX_STEPS: z.coerce.number().int().min(1).max(MAX_STEPS).default(30),
+	AGENT_TIMEOUT_SECONDS: z.coerce.number().positive().max(MAX_TIMEOUT_SECONDS).default(600),
+	MCP_AUTH_TOKEN: z.string().trim().min(MIN_TOKEN_LENGTH, `must have at least ${MIN_TOKEN_LENGTH} characters`).optional(),
 	MCP_READ_ONLY: flag.default(false),
-	MCP_APPROVAL: z.enum(['web', 'auto']).default('web'),
 });
 
-export interface McpConfig extends AppConfig {
-	readonly mcp: { readonly token: string | undefined; readonly readOnly: boolean; readonly approval: 'web' | 'auto' };
+const environment = current.extend({
+	MCP_TOKEN: retired('is no longer used. Set MCP_AUTH_TOKEN instead.'),
+});
+
+/** Settings of the analyzer that this server uses too. */
+const ANALYZER_SETTINGS = [
+	'PORT', 'HOST', 'DATA_DIR', 'ANALYSIS_TTL_HOURS', 'MAX_PARALLEL_ANALYSES', 'NIFI_VERIFY_TLS', 'NIFI_CA_FILE', 'LOCALHOST_ADDRESS', 'TRUST_PROXY',
+] as const;
+
+/** Every setting there is, for Docker Compose and the documentation. */
+export const SETTING_NAMES: readonly string[] = [...Object.keys(current.shape), ...ANALYZER_SETTINGS];
+
+export interface McpConfig {
+	readonly port: number;
+	readonly host: string;
+	readonly dataDir: string;
+	readonly analysisTtlMs: number;
+	readonly maxParallelAnalyses: number;
+	/** Whether a proxy sits in front, whose X-Forwarded headers can be believed. */
+	readonly trustProxy: boolean;
+	/** How to reach every NiFi. Address and login come with each call. */
+	readonly nifi: { readonly verifyTls: boolean; readonly caFile: string | undefined; readonly localhostAddress: string | undefined };
+	readonly vllm: { readonly url: string; readonly token: string | undefined; readonly model: string | undefined };
+	readonly agent: { readonly maxSteps: number; readonly timeoutMs: number };
+	readonly mcp: { readonly authToken: string | undefined; readonly readOnly: boolean };
 }
 
-/** The settings of the analyzer, such as NIFI_URL and DATA_DIR, and those of this server. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
-	const base = loadAnalyzerConfig({ ...env, PORT: env.PORT?.trim() || DEFAULT_PORT });
-	const { MCP_TOKEN: token, MCP_READ_ONLY: readOnly, MCP_APPROVAL: approval } = readSettings(environment, env);
-	if (token && !base.nifi.url) throw new Error('Invalid settings:\n  MCP_TOKEN: also needs NIFI_URL, NIFI_USERNAME and NIFI_PASSWORD');
-	return { ...base, mcp: { token, readOnly, approval } };
+	const own = readSettings(environment, env);
+	// Only the settings it shares with this server. The analyzer has others, such as NIFI_URL, that mean nothing here.
+	const shared = Object.fromEntries(ANALYZER_SETTINGS.map(name => [name, env[name]]));
+	const base = loadAnalyzerConfig({ ...shared, PORT: env.PORT?.trim() || DEFAULT_PORT, HOST: env.HOST?.trim() || DEFAULT_HOST });
+	return {
+		port: base.port,
+		host: base.host,
+		dataDir: base.dataDir,
+		analysisTtlMs: base.analysisTtlMs,
+		maxParallelAnalyses: base.maxParallelAnalyses,
+		trustProxy: base.trustProxy,
+		nifi: { verifyTls: base.nifi.verifyTls, caFile: base.nifi.caFile, localhostAddress: base.nifi.localhostAddress },
+		vllm: { url: own.VLLM_URL, token: own.VLLM_TOKEN, model: own.VLLM_MODEL },
+		agent: { maxSteps: own.AGENT_MAX_STEPS, timeoutMs: own.AGENT_TIMEOUT_SECONDS * 1000 },
+		mcp: { authToken: own.MCP_AUTH_TOKEN, readOnly: own.MCP_READ_ONLY },
+	};
 }

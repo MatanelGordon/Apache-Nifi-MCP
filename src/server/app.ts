@@ -1,43 +1,45 @@
-import express from 'express';
-import { createConnectionRegistry, createJobManager, createLlmDoc, createWebApp, type App } from 'nifi-analyzer';
-import path from 'node:path';
-import { createApprovalStore } from '../changes/approvals.js';
-import { PROJECT_ROOT, type McpConfig } from '../config.js';
+import express, { type ErrorRequestHandler } from 'express';
+import type { App } from 'nifi-analyzer';
+import type { McpConfig } from '../config.js';
 import { createMcpEndpoint } from '../mcp/http.js';
-import { createApi } from './api.js';
-import { createKeyRing } from './keys.js';
+import { createServices } from '../mcp/services.js';
 
-const WEB_ROOT = path.join(PROJECT_ROOT, 'dist', 'web');
+/** A request holds one sentence of the user, so this is plenty. */
+const BODY_LIMIT = '1mb';
+/** JSON-RPC codes for a request that is not valid JSON, and for one that is refused otherwise. */
+const PARSE_ERROR = -32700;
+const INVALID_REQUEST = -32600;
+const SERVER_ERROR = -32603;
 
+/** The server for AI clients: `/mcp` and a health check. There is no page. */
 export function createApp(config: McpConfig): App {
-	const connections = createConnectionRegistry(config.nifi);
-	const keys = createKeyRing(config);
-	const jobs = createJobManager({ dataDir: config.dataDir, ttlMs: config.analysisTtlMs, maxParallel: config.maxParallelAnalyses });
-	const approvals = createApprovalStore({ onAudit: entry => console.log(JSON.stringify({ at: new Date().toISOString(), ...entry })) });
-	const schemaDoc = createLlmDoc(config.dataDir).read;
-	const mcp = createMcpEndpoint({
-		connectionFor: token => keys.connection(token),
-		contextFor: ({ owner, client }) => ({
-			owner, client, jobs, approvals, schemaDoc, approval: config.mcp.approval, readOnly: config.mcp.readOnly,
-		}),
-	});
-
+	const services = createServices(config);
+	const mcp = createMcpEndpoint(services);
+	const app = express();
+	app.disable('x-powered-by');
+	// The proxy right in front of the app adds the real address and protocol of the client.
+	if (config.trustProxy) app.set('trust proxy', 1);
+	app.get('/health', (_req, res) => void res.json({ status: 'ok' }));
+	app.all('/mcp', express.json({ limit: BODY_LIMIT }), mcp.handler);
+	app.use((_req, res) => void res.status(404).json({ error: 'Not found. AI clients connect to /mcp.' }));
+	app.use(handleError);
 	return {
-		express: createWebApp({
-			webRoot: WEB_ROOT,
-			trustProxy: config.trustProxy,
-			quietPaths: ['/api/changes'],
-			addRoutes(app) {
-				app.all('/mcp', express.json({ limit: '4mb' }), mcp.handler);
-				app.use('/api', express.json({ limit: '1mb' }), createApi({ config, connections, keys, approvals, mcp }));
-			},
-		}),
+		express: app,
 		close() {
 			mcp.close();
-			approvals.close();
-			jobs.close();
-			keys.close();
-			connections.close();
+			services.close();
 		},
 	};
 }
+
+/** Errors of Express itself, such as malformed JSON or a body that is too large, carry a status and a safe message. */
+const handleError: ErrorRequestHandler = (error: unknown, _req, res, next) => {
+	if (res.headersSent) return next(error);
+	const status = (error as { readonly status?: unknown } | null)?.status;
+	if (typeof status === 'number' && status >= 400 && status < 500) {
+		const code = status === 400 ? PARSE_ERROR : INVALID_REQUEST;
+		return void res.status(status).json({ jsonrpc: '2.0', error: { code, message: error instanceof Error ? error.message : 'Invalid request.' }, id: null });
+	}
+	console.error('NiFi MCP failed:', error);
+	res.status(500).json({ jsonrpc: '2.0', error: { code: SERVER_ERROR, message: 'Something went wrong. The log of NiFi MCP has the details.' }, id: null });
+};

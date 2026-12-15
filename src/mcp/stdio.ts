@@ -1,94 +1,33 @@
 #!/usr/bin/env node
 /**
- * `nifi-mcp`: for AI clients that start a program instead of calling an address.
- *
- * It only passes messages on to the running NiFi MCP, so approvals, analyses and
- * the NiFi login stay in one place.
+ * `nifi-mcp`: the same server, for AI clients that start a program instead of calling an address.
+ * It runs in this process. Only messages of the protocol go to stdout, everything else to stderr.
  */
-import { StreamableHTTPClientTransport, StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { isInitializeRequest, isJSONRPCRequest, type JSONRPCMessage, type JSONRPCRequest } from '@modelcontextprotocol/sdk/types.js';
+import { describeError } from 'nifi-analyzer';
+import { loadConfig, type McpConfig } from '../config.js';
+import { createMcpServer } from './server.js';
+import { createServices } from './services.js';
 
-const url = process.env.NIFI_MCP_URL || `http://127.0.0.1:${process.env.PORT || 3001}/mcp`;
-const token = process.env.NIFI_MCP_TOKEN || process.env.MCP_TOKEN;
+/** An AI client may start this anywhere, even where nothing can be written. Analyses are temporary anyway. */
+const DEFAULT_DATA_DIR = path.join(tmpdir(), 'nifi-mcp');
 
-if (!token) {
-	console.error('Set NIFI_MCP_TOKEN to the key from NiFi MCP, page Connect AI.');
-	process.exit(1);
-}
-
-const INTERNAL_ERROR = -32603;
-const SESSION_GONE = 404;
-const REOPEN_ID = 'nifi-mcp-reopen';
-
-const local = new StdioServerTransport();
-let remote = connectRemote();
-let initialize: JSONRPCRequest | null = null;
-/** Settles once NiFi MCP has opened the session. Anything sent earlier would be refused. */
-let opened: Promise<unknown> = Promise.resolve();
-
-function connectRemote(): StreamableHTTPClientTransport {
-	const transport = new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { Authorization: `Bearer ${token}` } } });
-	transport.onmessage = message => {
-		const version = negotiatedVersion(message);
-		if (version) transport.setProtocolVersion(version);
-		// The answer to a handshake the AI client knows nothing about.
-		if ('id' in message && message.id === REOPEN_ID) return;
-		void local.send(message);
-	};
-	transport.onerror = error => console.error('NiFi MCP:', describe(error));
-	return transport;
-}
-
-async function pass(message: JSONRPCMessage): Promise<void> {
-	if (isInitializeRequest(message) && isJSONRPCRequest(message)) {
-		initialize = message;
-		const sent = remote.send(message);
-		opened = sent.catch(() => undefined);
-		return sent;
-	}
-	await opened;
-	const usedBefore = remote;
+function settings(): McpConfig {
 	try {
-		await remote.send(message);
+		return loadConfig({ ...process.env, DATA_DIR: process.env.DATA_DIR?.trim() || DEFAULT_DATA_DIR });
 	} catch (error) {
-		if (!initialize || !(error instanceof StreamableHTTPError) || error.code !== SESSION_GONE) throw error;
-		if (remote === usedBefore) opened = reopen(initialize);
-		await opened;
-		await remote.send(message);
+		console.error(describeError(error));
+		process.exit(1);
 	}
 }
 
-/** NiFi MCP was restarted and no longer knows the session. The AI client need not notice. */
-async function reopen(handshake: JSONRPCRequest): Promise<void> {
-	// The lost one is left to end by itself, because other calls may still wait for their answer on it.
-	remote = connectRemote();
-	await remote.start();
-	await remote.send({ ...handshake, id: REOPEN_ID });
-	await remote.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
-}
-
-local.onmessage = message => {
-	pass(message).catch((error: unknown) => {
-		console.error(`NiFi MCP at ${url}:`, describe(error));
-		// Without an answer the client would wait forever.
-		if (isJSONRPCRequest(message)) {
-			void local.send({ jsonrpc: '2.0', id: message.id, error: { code: INTERNAL_ERROR, message: `NiFi MCP: ${describe(error)}` } });
-		}
-	});
+const services = createServices(settings());
+const transport = new StdioServerTransport();
+transport.onclose = () => {
+	services.close();
+	process.exit(0);
 };
-local.onclose = () => void remote.close().finally(() => process.exit(0));
-process.stdin.on('end', () => void local.close());
-
-await remote.start();
-await local.start();
-
-function negotiatedVersion(message: JSONRPCMessage): string | undefined {
-	if (!('result' in message) || (message.id !== initialize?.id && message.id !== REOPEN_ID)) return undefined;
-	const { protocolVersion } = message.result;
-	return typeof protocolVersion === 'string' ? protocolVersion : undefined;
-}
-
-function describe(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
+process.stdin.on('end', () => void transport.close());
+await createMcpServer(services).connect(transport);
