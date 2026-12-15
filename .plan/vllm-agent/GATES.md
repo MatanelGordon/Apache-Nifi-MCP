@@ -15,6 +15,6 @@ Run from the repository root.
 - [ ] Every capability works on real NiFi 1.28, 2.2 and the cluster
       CHECK: pnpm test:e2e
 - [ ] Nothing of the approval page, keys or web UI is left
-      CHECK: ! git grep -nIE "approvals\.js|keys\.js|MCP_APPROVAL|elicit|/changes/|ConnectPage" -- src test README.md docker-compose.yml package.json
+      CHECK: ! git grep -nIE "approvals\.js|keys\.js|MCP_APPROVAL|elicit|ConnectPage|page Changes" -- src test README.md docker-compose.yml package.json
 - [ ] The image builds
       CHECK: docker build -q -t nifi-mcp:gate .

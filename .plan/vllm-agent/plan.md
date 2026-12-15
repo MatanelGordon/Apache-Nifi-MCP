@@ -146,3 +146,4 @@ Out of scope: a real model in the normal tests (the model test is separate and n
   - p1 provides `startFakeNiFiPlus(resources, { routes })` with an exported `ExtraRoute` type, and `test/support/tool-context.ts` (`toolContextFor`, `runTool`). Phase 2 adds `test/support/fake-<feature>.ts` route sets and never edits either file.
   - Each phase 2 brief names every tool, the change-log line each change tool records, and its behaviour for running processors, local version changes, new and sensitive parameters. Component history per node is `nifi_component_history_by_node` in `src/tools/cluster.ts`.
   - The e2e compose has only nifi-registry 1.28, so NiFi 2's string versions and branches are covered by unit tests only.
+- 2026-12-16 — Phase 1 done (`3231e1b`). Tool names have no `nifi_` prefix (`show_group`, `set_parameters`, `component_history_by_node`); only the MCP tool is called `nifi`. Formatting helpers live in `src/tools/format.ts`.
