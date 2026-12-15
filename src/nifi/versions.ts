@@ -142,28 +142,32 @@ export async function findVersionedGroups(client: NiFiClient, start: { readonly 
 	return walk(client, [start], maxReads, { groups: [], groupsRead: 0, isCut: false, hidden: 0 });
 }
 
+interface Child { readonly id: string; readonly path: string; readonly control: VersionControl | null }
+
 async function walk(client: NiFiClient, level: ReadonlyArray<{ readonly id: string; readonly path: string }>, left: number, found: VersionedGroupScan): Promise<VersionedGroupScan> {
 	if (level.length === 0) return found;
 	if (left <= 0) return { ...found, isCut: true };
 	const read = level.slice(0, left);
-	const children = (await mapLimit(read, MAX_PARALLEL_READS, async parent => {
-		const { processGroupFlow } = await client.get<{ processGroupFlow?: { flow?: { processGroups?: readonly ChildGroupDto[] } } }>(
-			`/flow/process-groups/${segment(parent.id)}`
-		);
-		return (processGroupFlow?.flow?.processGroups ?? []).map(child => ({ child, path: `${parent.path} / ${child.component?.name ?? ''}` }));
-	})).flat();
-	const visible = children.filter(({ child }) => child.id && child.component);
-	const versioned = visible.flatMap(({ child, path }) => {
-		const control = toControl(child.component?.versionControlInformation, child.versionedFlowState);
-		return control ? [{ id: child.id ?? '', path, control }] : [];
-	});
-	const next = visible.map(({ child, path }) => ({ id: child.id ?? '', path }));
-	return walk(client, next, left - read.length, {
-		groups: [...found.groups, ...versioned],
+	const parts = await mapLimit(read, MAX_PARALLEL_READS, parent => readChildren(client, parent));
+	const children = parts.flatMap(part => part.visible);
+	return walk(client, children, left - read.length, {
+		groups: [...found.groups, ...children.flatMap(({ id, path, control }) => control ? [{ id, path, control }] : [])],
 		groupsRead: found.groupsRead + read.length,
 		isCut: read.length < level.length,
-		hidden: found.hidden + children.length - visible.length,
+		hidden: found.hidden + parts.reduce((sum, part) => sum + part.hidden, 0),
 	});
+}
+
+/** Without permission NiFi leaves out the `component` of a group, and would refuse to show what is inside it. */
+async function readChildren(client: NiFiClient, parent: { readonly id: string; readonly path: string }): Promise<{ readonly visible: readonly Child[]; readonly hidden: number }> {
+	const { processGroupFlow } = await client.get<{ processGroupFlow?: { flow?: { processGroups?: readonly ChildGroupDto[] } } }>(
+		`/flow/process-groups/${segment(parent.id)}`
+	);
+	const all = processGroupFlow?.flow?.processGroups ?? [];
+	const visible = all.flatMap(({ id, component, versionedFlowState }) => id && component
+		? [{ id, path: `${parent.path} / ${component.name ?? id}`, control: toControl(component.versionControlInformation, versionedFlowState) }]
+		: []);
+	return { visible, hidden: all.length - visible.length };
 }
 
 /** What differs from the version in the registry, per component. Empty when nothing does. */

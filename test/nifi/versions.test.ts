@@ -49,15 +49,29 @@ describe('version control of a group', () => {
 
 	it('takes names from the ids when NiFi leaves them out, and the state from the group', async () => {
 		const { nifi, client, ids } = await setUp();
-		nifi.fail({
-			path: /^\/flow\/process-groups\/[^/]+$/, contentType: 'application/json',
-			body: JSON.stringify({ processGroupFlow: { flow: { processGroups: [{ id: 'g', versionedFlowState: 'SYNC_FAILURE', component: { name: 'G', versionControlInformation: { flowId: 'f', version: 1 } } }] } } }),
+		const children = [
+			{ id: 'g', versionedFlowState: 'SYNC_FAILURE', component: { versionControlInformation: { flowId: 'f', version: 1 } } },
+			{ id: 'h', component: { name: 'H', versionControlInformation: { flowId: 'f', version: 2 } } },
+		];
+		nifi.fail(
+			{ path: /^\/flow\/process-groups\/[^/]+$/, times: 1, contentType: 'application/json', body: JSON.stringify({ processGroupFlow: { flow: { processGroups: children } } }) },
+			{ path: /^\/flow\/process-groups\/[^/]+$/, contentType: 'application/json', body: '{}' },
+		);
+		const scan = await findVersionedGroups(client, { id: ids.salesId, path: 'Sales' }, 10);
+		const bare = { registryId: '', registryName: '', bucketId: '', bucketName: '', flowId: 'f', flowName: 'f', branch: null, explanation: '' };
+		expect(scan).toEqual({
+			groups: [
+				{ id: 'g', path: 'Sales / g', control: { ...bare, version: 1, state: 'SYNC_FAILURE', sent: { flowId: 'f', version: 1 } } },
+				{ id: 'h', path: 'Sales / H', control: { ...bare, version: 2, state: '', sent: { flowId: 'f', version: 2 } } },
+			],
+			groupsRead: 3, isCut: false, hidden: 0,
 		});
-		const scan = await findVersionedGroups(client, { id: ids.salesId, path: 'Sales' }, 1);
-		expect(scan.groups).toEqual([{
-			id: 'g', path: 'Sales / G',
-			control: { registryId: '', registryName: '', bucketId: '', bucketName: '', flowId: 'f', flowName: 'f', version: 1, branch: null, state: 'SYNC_FAILURE', explanation: '', sent: { flowId: 'f', version: 1 } },
-		}]);
+	});
+
+	it('has the first revision when NiFi does not name one', async () => {
+		const { nifi, client, ids } = await setUp();
+		nifi.fail({ path: /^\/versions\/process-groups\//, contentType: 'application/json', body: '{}' });
+		expect(await readVersioning(client, ids.salesId)).toEqual({ revision: { version: 0, clientId: CLIENT_ID }, control: null });
 	});
 });
 
@@ -109,8 +123,10 @@ describe('local changes', () => {
 
 	it('fill in what NiFi leaves out', async () => {
 		const { client, nifi, ids } = await setUp();
-		nifi.fail({ path: /local-modifications$/, times: 1, contentType: 'application/json', body: JSON.stringify({ componentDifferences: [{ differences: [{ differenceType: 'Component Added' }] }] }) });
-		expect(await listLocalChanges(client, ids.salesId)).toEqual([{ componentType: 'Component', componentId: '', componentName: '', differences: [{ type: 'Component Added', text: 'Component Added' }] }]);
+		nifi.fail({ path: /local-modifications$/, times: 1, contentType: 'application/json', body: JSON.stringify({ componentDifferences: [{ differences: [{ differenceType: 'Component Added' }, {}] }] }) });
+		expect(await listLocalChanges(client, ids.salesId)).toEqual([{
+			componentType: 'Component', componentId: '', componentName: '', differences: [{ type: 'Component Added', text: 'Component Added' }, { type: '', text: '' }],
+		}]);
 		nifi.fail({ path: /local-modifications$/, contentType: 'application/json', body: '{}' });
 		expect(await listLocalChanges(client, ids.salesId)).toEqual([]);
 	});
