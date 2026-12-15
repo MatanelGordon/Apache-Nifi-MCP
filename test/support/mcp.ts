@@ -1,82 +1,55 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import type { RequestOptions } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
-import { ElicitRequestSchema, type ElicitResult } from '@modelcontextprotocol/sdk/types.js';
-import { createJobManager } from 'nifi-analyzer';
-import { createApprovalStore, type ApprovalOptions, type ApprovalStore } from '../../src/changes/approvals.js';
-import type { McpContext } from '../../src/mcp/context.js';
+import { loadConfig, type McpConfig } from '../../src/config.js';
 import { createMcpServer } from '../../src/mcp/server.js';
+import { createServices, type Services } from '../../src/mcp/services.js';
 import type { Resources } from '../../nifi-analyzer/test/support/cleanup.js';
-import { clientFor } from '../../nifi-analyzer/test/support/client.js';
-import type { FakeNiFi } from '../../nifi-analyzer/test/support/fake-nifi.js';
 
-/** Answers the question an AI client shows its user. */
-export type Person = (question: string) => ElicitResult['action'] | Promise<ElicitResult['action']>;
+export interface Answer { readonly text: string; readonly isError: boolean }
 
 export interface Ai {
 	readonly client: Client;
-	/** Runs a tool and returns what the model gets to read. */
-	call(tool: string, input?: Readonly<Record<string, unknown>>): Promise<{ readonly text: string; readonly isError: boolean }>;
-	/** The questions shown to the person, in order. */
-	readonly questions: readonly string[];
+	/** Calls the `nifi` tool and returns what the AI client reads. */
+	ask(input: Readonly<Record<string, unknown>>, options?: RequestOptions): Promise<Answer>;
 }
 
-/** An AI client with the protocol's own SDK. Without a person it cannot show questions. */
-export async function connectWith(resources: Resources, transport: Transport, person?: Person): Promise<Ai> {
-	const questions: string[] = [];
-	const client = new Client({ name: 'test client', version: '1.0.0' }, { capabilities: person ? { elicitation: {} } : {} });
-	if (person) {
-		client.setRequestHandler(ElicitRequestSchema, async ({ params }) => {
-			questions.push(params.message);
-			const action = await person(params.message);
-			return { action, ...(action === 'accept' && { content: {} }) };
-		});
-	}
+/** An AI client with the protocol's own SDK. */
+export async function connectWith(resources: Resources, transport: Transport): Promise<Ai> {
+	const client = new Client({ name: 'test client', version: '1.0.0' });
 	await client.connect(transport);
 	resources.defer(() => client.close());
 	return {
-		client, questions,
-		async call(tool, input = {}) {
-			const result = await client.callTool({ name: tool, arguments: { ...input } });
+		client,
+		async ask(input, options) {
+			const result = await client.callTool({ name: 'nifi', arguments: { ...input } }, undefined, options);
 			const content = result.content as ReadonlyArray<{ readonly type: string; readonly text?: string }>;
 			return { text: content.map(part => part.text ?? '').join('\n'), isError: result.isError === true };
 		},
 	};
 }
 
-/** Over HTTP, as a real AI client connects. */
-export function connectTo(resources: Resources, url: string, token: string, options: { readonly person?: Person; readonly fetch?: typeof fetch } = {}): Promise<Ai> {
-	const transport = new StreamableHTTPClientTransport(new URL(`${url}/mcp`), {
-		requestInit: { headers: { Authorization: `Bearer ${token}` } }, ...(options.fetch && { fetch: options.fetch }),
-	});
-	return connectWith(resources, transport as Transport, options.person);
+/** Settings as in production, with the analyses in a folder that is removed after the test. */
+export function testConfig(resources: Resources, env: Readonly<Record<string, string>>): McpConfig {
+	return loadConfig({ DATA_DIR: resources.tempDir(), ...env });
 }
 
-export interface DirectOptions extends Partial<Pick<McpContext, 'approval' | 'readOnly'>> {
-	readonly person?: Person;
-	readonly approvalOptions?: ApprovalOptions;
-	/** Replaces the 45 seconds a call waits for an answer in the page. */
-	readonly patienceMs?: number;
-}
-
-/** Without HTTP in between, which lets a test reach the approvals and shorten the waiting. */
-export async function connectDirectly(resources: Resources, nifi: FakeNiFi, options: DirectOptions = {}) {
-	const jobs = createJobManager({ dataDir: resources.tempDir(), ttlMs: 3_600_000, maxParallel: 2 });
-	const approvals = createApprovalStore(options.approvalOptions);
-	resources.defer(jobs.close);
-	resources.defer(approvals.close);
-	const { patienceMs } = options;
-	const impatient: ApprovalStore = patienceMs === undefined ? approvals : {
-		...approvals,
-		waitUntilFinished: (owner, id, timeoutMs) => approvals.waitUntilFinished(owner, id, Math.min(timeoutMs, patienceMs)),
-	};
-	const server = createMcpServer({
-		owner: 'owner', client: clientFor(nifi), jobs, approvals: impatient, schemaDoc: async () => '# The guide',
-		approval: options.approval ?? 'auto', readOnly: options.readOnly ?? false,
-	});
+/** Without HTTP in between. */
+export async function connectDirectly(resources: Resources, env: Readonly<Record<string, string>>): Promise<Ai & { readonly services: Services }> {
+	const services = createServices(testConfig(resources, env));
+	resources.defer(services.close);
 	const [near, far] = InMemoryTransport.createLinkedPair();
-	await server.connect(near);
-	const ai = await connectWith(resources, far, options.person);
-	return { ...ai, jobs, approvals };
+	await createMcpServer(services).connect(near);
+	return { ...await connectWith(resources, far), services };
+}
+
+/** Over HTTP, as a real AI client connects. */
+export function connectTo(resources: Resources, url: string, options: { readonly token?: string; readonly fetch?: typeof fetch } = {}): Promise<Ai> {
+	const transport = new StreamableHTTPClientTransport(new URL(`${url}/mcp`), {
+		...(options.token && { requestInit: { headers: { Authorization: `Bearer ${options.token}` } } }),
+		...(options.fetch && { fetch: options.fetch }),
+	});
+	return connectWith(resources, transport as Transport);
 }
