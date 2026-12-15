@@ -31,8 +31,8 @@ type Extra = RequestHandlerExtra<ServerRequest, ServerNotification>;
 export function nifiDescription(readOnly: boolean): string {
 	const changes = readOnly
 		? 'This server is read-only: it never changes NiFi.'
-		: 'Set allow_changes to true only when the user asked for a change, such as starting or stopping components, creating groups, ports or connections, or importing a flow. Without it nothing in NiFi is changed.';
-	return `Answers questions about an Apache NiFi in plain words, and makes the changes that were asked for. A model on this server does the work: it reads the flow, finds out why it is slow or failing, and answers in a few sentences, followed by the list of every change it made. Give the NiFi address and login with every call. ${changes}`;
+		: 'Set allow_changes to true only when the user asked for a change: starting, stopping, enabling or disabling components; creating groups, ports or connections; importing a flow from a registry or changing the version of a group; changing parameters or processor settings. Without it nothing in NiFi is changed.';
+	return `Answers questions about an Apache NiFi in plain words, and makes the changes that were asked for. A model on this server does the work: it reads the flow, the cluster and its node history, parameter contexts, processor settings and versioned groups, finds out why a flow is slow or failing, and answers in a few sentences, followed by the list of every change it made. Give the NiFi address and login with every call. ${changes}`;
 }
 
 /** One call of the `nifi` tool: sign in, let the model work, and add what the change log says. */
