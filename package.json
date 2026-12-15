@@ -1,7 +1,7 @@
 {
 	"name": "nifi-mcp",
 	"version": "1.0.0",
-	"description": "Lets AI clients explore and analyze Apache NiFi, and change it after a person approves",
+	"description": "One MCP tool that answers questions about Apache NiFi and changes it, worked out by a model of your own through vLLM",
 	"type": "module",
 	"private": true,
 	"files": [
@@ -15,13 +15,12 @@
 		"nifi-mcp": "dist/app/mcp/stdio.js"
 	},
 	"scripts": {
-		"dev": "node scripts/dev.mjs",
+		"dev": "tsx watch src/server/index.ts",
 		"start": "node dist/app/server/index.js",
-		"typecheck": "tsc -p tsconfig.json --noEmit && tsc -p web/tsconfig.json --noEmit",
-		"build": "pnpm --filter nifi-analyzer build:server && tsc -p tsconfig.build.json && vite build",
+		"typecheck": "tsc -p tsconfig.json --noEmit",
+		"build": "pnpm --filter nifi-analyzer build:server && tsc -p tsconfig.build.json",
 		"test": "vitest run",
 		"test:coverage": "vitest run --coverage",
-		"test:browser": "vite build && vitest run --config vitest.browser.config.ts",
 		"test:e2e": "vitest run --config vitest.e2e.config.ts",
 		"test:models": "vitest run --config vitest.models.config.ts"
 	},
@@ -30,6 +29,7 @@
 		"apache",
 		"mcp",
 		"model-context-protocol",
+		"vllm",
 		"typescript"
 	],
 	"license": "ISC",
@@ -42,16 +42,9 @@
 	"devDependencies": {
 		"@types/express": "^5.0.6",
 		"@types/node": "24",
-		"@types/react": "^19.3.4",
-		"@types/react-dom": "^19.3.0",
-		"@vitejs/plugin-react": "^6.3.1",
 		"@vitest/coverage-v8": "^5.1.2",
-		"playwright-core": "~1.66.0",
-		"react": "^19.3.1",
-		"react-dom": "^19.3.1",
 		"tsx": "^4.23.16",
 		"typescript": "~5.9",
-		"vite": "^8.4.3",
 		"vitest": "^5.1.2"
 	}
 }

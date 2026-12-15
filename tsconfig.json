@@ -4,5 +4,7 @@
     // While developing, the analyzer is read from its source. A build uses its package instead.
     "paths": { "nifi-analyzer": ["./nifi-analyzer/src/index.ts"] }
   },
-  "include": ["src/**/*", "test/**/*", "aliases.ts", "vitest.config.ts", "vitest.e2e.config.ts", "vitest.browser.config.ts", "vitest.models.config.ts", "vite.config.ts"]
+  "include": ["src/**/*", "test/**/*", "aliases.ts", "vitest.config.ts", "vitest.e2e.config.ts", "vitest.models.config.ts"],
+  // Still written for the approval page. Phase 3 of .plan/vllm-agent rewrites them and brings them back here.
+  "exclude": ["test/e2e/**", "test/models/**"]
 }
