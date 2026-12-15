@@ -117,6 +117,11 @@ describe('reading the settings of a processor', () => {
 		expect(await updateProcessor(starting, before, { comments: 'valid now' }, FAST)).toMatchObject({ kind: 'sent', restart: { kind: 'waits-until-valid' } });
 	});
 
+	it('says that NiFi started a processor by itself once the change made it valid', async () => {
+		const { client, id } = await setUp({ afterUpdate: () => ({ state: 'RUNNING' }) });
+		expect(await updateProcessor(client, await readProcessor(client, id), { comments: 'valid now' }, FAST)).toMatchObject({ kind: 'sent', restart: { kind: 'waits-until-valid' } });
+	});
+
 	it('refuses a processor the NiFi user may not view', async () => {
 		const { client, id } = await setUp({ processor: { readable: false } });
 		expect(await failureOf(readProcessor(client, id))).toBeInstanceOf(ChangeError);

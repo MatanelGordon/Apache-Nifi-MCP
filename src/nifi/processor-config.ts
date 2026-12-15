@@ -52,7 +52,7 @@ export interface ProcessorSettings {
 	readonly state: string;
 	/** Running, Stopped, Invalid, Validating or Disabled: what it does. */
 	readonly runStatus: string;
-	/** Started while invalid: NiFi shows it as stopped, and starts it as soon as it is valid. */
+	/** Started while invalid: NiFi shows it as stopped, and starts it as soon as it is valid. Only NiFi 2.7 and later tell. */
 	readonly isStarting: boolean;
 	readonly activeThreads: number;
 	readonly validationErrors: readonly string[];
@@ -292,6 +292,8 @@ export async function updateProcessor(client: NiFiClient, before: ProcessorSetti
 		.catch((error: unknown) => sent?.component ? toSettings(sent, id) : describeError(error));
 	if (typeof after === 'string') return { kind: 'unknown', error: failure ?? after, restart: await restart() };
 	if (wasRunning && after.validationErrors.length > 0) return { kind: 'sent', after, failure, restart: { kind: 'invalid', problems: after.validationErrors } };
+	// NiFi before 2.7 shows a processor that waits until it is valid as stopped, and starts it once it is.
+	if (!wasRunning && after.state === 'RUNNING') return { kind: 'sent', after, failure, restart: WAITS };
 	return { kind: 'sent', after, failure, restart: await restart() };
 }
 
