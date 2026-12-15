@@ -1,13 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AnalysisReport } from 'nifi-analyzer';
-import type { ChangeRequest } from '../../src/shared/api.js';
-import { approvalQuestion, bulletinLine, bytes, change, eventLine, groupOutline, historyTable, processorDetails, report, sqlTable, table } from '../../src/mcp/format.js';
+import { bulletinLine, bytes, connectionDetails, eventLine, groupOutline, historyTable, processorDetails, report, sqlTable, table } from '../../src/tools/format.js';
 import { aConnection, aFlow, aGroup, anEvent, aPoint, aPort, aProcessor } from '../../nifi-analyzer/test/support/models.js';
-
-const aChange = (change: Partial<ChangeRequest> = {}): ChangeRequest => ({
-	id: 'change-1', state: 'waiting', reason: null, requestedBy: 'AI', createdAt: 0, expiresAt: 1, decidedAt: null, decidedVia: null, finishedAt: null, error: null,
-	steps: [{ summary: 'Stop processor “A” in NiFi Flow', warnings: [], state: 'waiting', result: null }], ...change,
-});
 
 describe('sizes', () => {
 	it.each([[0, '0 B'], [1023, '1023 B'], [1024, '1.0 KB'], [1_572_864, '1.5 MB'], [5 * 1024 ** 4, '5.0 TB'], [5000 * 1024 ** 4, '5000.0 TB']])('%i bytes are “%s”', (value, text) => {
@@ -53,6 +47,34 @@ describe('the outline of a group', () => {
 		expect(many).toContain('- and 50 more');
 		expect(many).not.toContain('P200 ');
 	});
+
+	it('names remote process groups and whether they send', () => {
+		const remote = (id: string, transmitting: boolean) => ({ id, readable: true, name: `Remote ${id}`, position: { x: 0, y: 0 }, targetUri: `https://${id}:8443/nifi`, transmitting });
+		const text = groupOutline(aFlow({ remoteGroups: [remote('a', true), remote('b', false)] }));
+		expect(text).toContain('## Remote process groups\n- Remote a: https://a:8443/nifi, transmitting\n- Remote b: https://b:8443/nifi, not transmitting');
+	});
+});
+
+describe('the details of a connection', () => {
+	const [a, b] = [aProcessor({ id: 'a', name: 'Read' }), aProcessor({ id: 'b', name: 'Write' })];
+	const details = (change: Parameters<typeof aConnection>[2]) =>
+		connectionDetails(aConnection({ ...a, type: 'PROCESSOR' }, { ...b, type: 'PROCESSOR' }, change), aFlow({ processors: [a, b] }));
+
+	it('say what limits the queue, when FlowFiles expire and how they are balanced', () => {
+		const text = details({ queuedCount: 4, queuedBytes: 1024, percentUsed: 10, expiration: '5 min', loadBalance: { strategy: 'PARTITION_BY_ATTRIBUTE', partitionAttribute: 'customer', compression: null, status: 'LOAD_BALANCE_ACTIVE' } });
+		expect(text).toContain('# Connection Read --success--> Write\n');
+		expect(text).toContain('Queue: 4 FlowFiles (1.0 KB), 10% of the limit\nLimits: 10000 FlowFiles or 1 GB.');
+		expect(text).toContain('FlowFiles expire: after 5 min\nLoad balancing: PARTITION_BY_ATTRIBUTE, by customer, LOAD_BALANCE_ACTIVE');
+		expect(text).toContain('From: Read, id a\nTo: Write, id b');
+	});
+
+	it('say what is not known or not set', () => {
+		const text = details({ backPressureCount: null, backPressureSize: null, expiration: '0 sec', loadBalance: { strategy: 'ROUND_ROBIN', partitionAttribute: null, compression: null, status: null } });
+		expect(text).toContain('Limits: unknown.');
+		expect(text).toContain('FlowFiles expire: never\nLoad balancing: ROUND_ROBIN');
+		expect(details({ loadBalance: { strategy: 'DO_NOT_LOAD_BALANCE', partitionAttribute: null, compression: null, status: null } })).toContain('Load balancing: off');
+		expect(details({ backPressureCount: null })).toContain('Limits: 1 GB.');
+	});
 });
 
 describe('the details of a processor', () => {
@@ -69,6 +91,13 @@ describe('the details of a processor', () => {
 		expect(text).not.toContain('Unset');
 		expect(text).toContain('Comments: Ask Dana');
 		expect(text).not.toContain('Receives from');
+		expect(text).toContain('1 concurrent task,');
+		expect(text).toContain('all nodes');
+	});
+
+	it('say when it runs with several tasks on the primary node only', () => {
+		const p = aProcessor({ id: 'a', name: 'List', concurrentTasks: 4, execution: 'PRIMARY_NODE' });
+		expect(processorDetails(p, 'NiFi Flow', aFlow({ processors: [p] }))).toContain('4 concurrent tasks, run duration 0 ms, primary node only');
 	});
 });
 
@@ -77,6 +106,9 @@ describe('events and messages', () => {
 		const line = eventLine(anEvent({ eventId: 1, time: Date.UTC(2026, 0, 2), type: 'FORK', componentName: 'Split', flowFileUuid: 'u-1', sizeBytes: 2048, relationship: 'ok', details: null, childUuids: ['1', '2', '3', '4', '5', '6'], parentUuids: [] }));
 		expect(line).toBe('2026-01-02T00:00:00.000Z · FORK · at Split · FlowFile u-1 · 2.0 KB · to ok · children 1, 2, 3, 4, 5, …');
 		expect(eventLine(anEvent({ eventId: 1, time: null, type: null, componentName: null, componentId: null }))).toContain('unknown time · UNKNOWN · at unknown');
+		const joined = eventLine(anEvent({ eventId: 2, time: 0, type: 'JOIN', componentName: null, componentId: 'c-1', flowFileUuid: 'u-2', sizeBytes: null, relationship: null, details: 'merged', childUuids: [], parentUuids: ['1', '2', '3', '4', '5', '6', '7'] }));
+		expect(joined).toBe('1970-01-01T00:00:00.000Z · JOIN · at c-1 · FlowFile u-2 · merged · parents 1, 2, 3, 4, 5, …');
+		expect(eventLine(anEvent({ eventId: 3, time: 0, childUuids: ['1'], parentUuids: ['2'] }))).toContain('children 1 · parents 2');
 		const bulletin = { id: 1, time: '19:55:14 UTC', level: 'ERROR', message: `a\nb ${'x'.repeat(700)}`, sourceName: null, sourceId: null, groupId: null, nodeAddress: 'node-1' };
 		const message = bulletinLine(bulletin as Parameters<typeof bulletinLine>[0]);
 		expect(message).toMatch(/^19:55:14 UTC ERROR NiFi on node-1: a b x+…$/);
@@ -104,32 +136,10 @@ describe('the report of an analysis', () => {
 		expect(report('x', base)).toContain('No problems found.');
 		expect(report('x', base)).not.toContain('##');
 	});
-});
 
-describe('a change', () => {
-	it('tells the model what to do next in every state', () => {
-		const headline = (state: ChangeRequest['state']): string => change(aChange({ state })).split('\n')[0] ?? '';
-		expect(headline('waiting')).toMatch(/a person has to approve.*Do not send the request again/);
-		expect(headline('running')).toContain('Call nifi_change_status');
-		expect(headline('done')).toBe('Approved and done.');
-		expect(headline('rejected')).toContain('Nothing was changed');
-		expect(headline('expired')).toContain('Nothing was changed');
-		expect(headline('failed')).toContain('Steps that are done stay done');
-	});
-
-	it('shows what came of each step', () => {
-		const text = change(aChange({
-			state: 'failed', steps: [
-				{ summary: 'Create group “A”', warnings: ['There already is one.'], state: 'done', result: 'Created, id 1' },
-				{ summary: 'Connect “A” to “B”', warnings: [], state: 'failed', result: 'Not allowed' }, { summary: 'Start “A”', warnings: [], state: 'skipped', result: null },
-			],
-		}));
-		expect(text).toContain('1. Create group “A” — done\n   Created, id 1\n   Note: There already is one.\n2. Connect “A” to “B” — failed\n   Not allowed\n3. Start “A” — skipped');
-	});
-
-	it('is put to the person as a question with warnings and the reason', () => {
-		expect(approvalQuestion(aChange())).toBe('Allow this change to NiFi?\n\nAsked by the AI client “AI”.\n\nStop processor “A” in NiFi Flow');
-		const two = aChange({ reason: 'It is stuck', steps: [{ summary: 'One', warnings: ['Careful.'], state: 'waiting', result: null }, { summary: 'Two', warnings: [], state: 'waiting', result: null }] });
-		expect(approvalQuestion(two)).toBe('Allow this change to NiFi?\n\nAsked by the AI client “AI”.\n\n1. One\n   Note: Careful.\n2. Two\n\nReason given by the AI client:\nIt is stuck');
+	it('names the flow when the group has no name, and the step when no component could be read', () => {
+		const text = report('x', { ...base, info: {}, issues: [{ step: 'provenance', component: null, message: 'Timed out' }] });
+		expect(text).toContain('# Analysis of the flow\nanalysis_id x');
+		expect(text).toContain('## Could not be read\n- provenance: Timed out');
 	});
 });

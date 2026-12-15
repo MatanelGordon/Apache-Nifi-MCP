@@ -86,6 +86,12 @@ describe('connecting process groups', () => {
 		expect(await refusal({ from: 'Ingest', to: 'Deliver', to_port: 'slow' })).toBe('Group “Deliver” has no input port called “slow”. It has: “in”, “urgent”.');
 	});
 
+	it('is refused when several ports have the name asked for', async () => {
+		const { nifi, ids, refusal } = await sample();
+		nifi.flow.addPort({ groupId: ids.deliverId, name: 'IN', kind: 'INPUT_PORT' });
+		expect(await refusal({ from: 'Ingest', to: 'Deliver', to_port: 'in' })).toBe('Group “Deliver” has several input ports called “in”. Set to_port to exactly one port.');
+	});
+
 	it('says how to add a missing port, and adds both when told to', async () => {
 		const { nifi, ids, connect, refusal } = await sample();
 		expect(await refusal({ from: 'Billing', to: 'Ingest' })).toBe('Group “Billing” has no output port. Set from_port to a name and create_missing_ports to true to add one.');
