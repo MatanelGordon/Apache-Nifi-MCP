@@ -20,6 +20,10 @@ made within that call. This supersedes ADR-0001.
 - The tool has `allow_changes`, false by default. Only then does the internal model get the
   change tools. It is not a permission, because the calling model sets it. It keeps an
   instruction hidden in flow data from turning a question into a change.
+- Once changes are allowed, a change may only touch what the request names: the component
+  itself or a group that contains it (for parameters: the context or the parameter). The
+  server checks this before a change tool runs, so an instruction hidden in flow data cannot
+  reach another component. `MCP_CHANGE_SCOPE=any` switches the check off.
 - `MCP_READ_ONLY=true` removes the change tools for everyone.
 - What changed is listed by the server from its own log, not by a model.
 - Every change is still checked against the live flow first (`src/changes/`), and a start,
