@@ -142,6 +142,8 @@ If you allow the tool permanently (in Claude Code: “Yes, and don't ask again�
 
 `allow_changes` is not a permission, because the AI client sets it itself. Only with it does the model inside the server get the change tools. That keeps an instruction hidden in flow data, such as a processor comment or a FlowFile attribute, from turning a question into a change. It does not protect against an AI client that sets `allow_changes` on its own.
 
+Even with `allow_changes`, the model changes only what the request names. Before each change the server checks, in code, that the request mentions the component by its name or id, or a process group that contains it. A parameter counts when the request names it or its context. To act on the whole flow, the request says `root`, `whole flow`, `entire flow` or `everything`. Something new at the top level, such as “create a group Archive”, may be named by its own name, and a flow imported there from the registry by the name of the flow. Anything else is refused, and the model says in its answer what else would need changing. So an instruction hidden in flow data cannot change a component the request did not mention. `MCP_CHANGE_SCOPE=any` switches this check off.
+
 To make sure nothing is ever changed, set `MCP_READ_ONLY=true`. Then the model never gets the change tools, whatever the call says.
 
 NiFi's own permissions apply as well: the server acts as the user of the call.
@@ -167,6 +169,7 @@ All are environment variables. Only `VLLM_URL` is required, and Docker Compose s
 | `AGENT_TIMEOUT_SECONDS` | `600` | The longest time one call may take, up to 86400. Then it stops and says so |
 | `MCP_AUTH_TOKEN` | | A token of at least 16 characters. AI clients then send `Authorization: Bearer <token>` with every request. Only over HTTP |
 | `MCP_READ_ONLY` | `false` | `true`: the model can never change NiFi, whatever the AI client asks |
+| `MCP_CHANGE_SCOPE` | `named` | `named`: a change may touch only what the request names (see [Who decides about changes](#who-decides-about-changes)). `any`: no such check |
 | `NIFI_MCP_PORT` | `3001` | With Docker Compose: the port on this computer |
 | `PORT`, `HOST` | `3001`, `127.0.0.1` | Without Docker: where the server listens. The image listens on `0.0.0.0` inside its container |
 | `NIFI_VERIFY_TLS` | `false`, or `true` with `NIFI_CA_FILE` | Check the certificate of NiFi |
@@ -179,7 +182,7 @@ All are environment variables. Only `VLLM_URL` is required, and Docker Compose s
 
 Settings that are on or off take `true`, `false`, `1`, `0`, `yes`, `no`, `on` or `off`. A wrong value stops the server at start, with a message that names it. `MCP_TOKEN` of earlier versions is refused: set `MCP_AUTH_TOKEN` instead.
 
-The server itself speaks plain HTTP. If others reach it over a network, publish the port to them, put it behind a proxy with HTTPS, set `MCP_AUTH_TOKEN` and `TRUST_PROXY=true`, because every call carries a NiFi password. The endpoint refuses requests from browsers.
+The server itself speaks plain HTTP. If others reach it over a network, publish the port to them, put it behind a proxy with HTTPS, set `MCP_AUTH_TOKEN` and `TRUST_PROXY=true`, because every call carries a NiFi password. The endpoint refuses requests from browsers. When the server listens on an address other than `localhost`, `127.0.0.1` or `::1` without `MCP_AUTH_TOKEN`, it prints a warning at start.
 
 ## The tools of the model
 

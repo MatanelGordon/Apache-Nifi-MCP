@@ -49,8 +49,15 @@ describe('what a change tool would change', () => {
 		const { rootId, targetsOf } = await setUp();
 		const whole = { label: 'the whole flow (process group “NiFi Flow”)', names: ['NiFi Flow', rootId, ...ROOT_NAMES] };
 		expect(await targetsOf('set_state', { component: 'root', action: 'stop' })).toEqual([whole]);
-		expect(await targetsOf('create_group', { name: 'Archive' })).toEqual([whole]);
-		expect(await targetsOf('import_flow', { flow: 'audit-trail' })).toEqual([whole]);
+	});
+
+	it('is the whole flow for something new at the top level, also named by its own name', async () => {
+		const { rootId, targetsOf } = await setUp();
+		const whole = (...names: readonly string[]) => [{ label: 'the whole flow (process group “NiFi Flow”)', names: ['NiFi Flow', rootId, ...ROOT_NAMES, ...names] }];
+		expect(await targetsOf('create_group', { name: 'Archive' })).toEqual(whole('Archive'));
+		expect(await targetsOf('create_port', { direction: 'input', name: 'returns', group: 'root' })).toEqual(whole('returns'));
+		// What is imported is the flow, so the request must name the flow: the name the new group gets is not enough.
+		expect(await targetsOf('import_flow', { flow: 'audit-trail', name: 'Archive' })).toEqual(whole('audit-trail'));
 	});
 
 	it('is the group a new group or port goes into', async () => {
@@ -142,9 +149,17 @@ describe('a change the request names', () => {
 		expect(nifi.changes).toEqual([]);
 	});
 
+	it('goes through for a new group at the top level, named by its own name', async () => {
+		const { context } = await setUp();
+		expect(await callTool(ALL_TOOLS, call('create_group', { name: 'Archive' }), context, named('Create a group Archive')))
+			.toMatch(/^Done: Created process group “Archive” in NiFi Flow, id /);
+	});
+
 	it('does not create a group where the request does not say', async () => {
 		const { nifi, context } = await setUp();
-		expect(await callTool(ALL_TOOLS, call('create_group', { name: 'Archive' }), context, named('Create a group Archive')))
+		expect(await callTool(ALL_TOOLS, call('create_group', { name: 'Archive', parent: 'Deliver' }), context, named('Create a group Archive')))
+			.toMatch(/^Not changed: the request does not name process group “Deliver”, nor/);
+		expect(await callTool(ALL_TOOLS, call('create_group', { name: 'Payments' }), context, named('Create a group Archive')))
 			.toMatch(/^Not changed: the request does not name the whole flow \(process group “NiFi Flow”\), nor/);
 		expect(nifi.changes).toEqual([]);
 	});

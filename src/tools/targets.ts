@@ -12,6 +12,17 @@ export async function componentTarget(client: NiFiClient, reference: string, kin
 }
 
 /**
+ * The group something new goes into. At the top level a request may name the new thing instead, as in
+ * “create a group Archive”: it changes nothing that is there. Deeper down the group must be named,
+ * so the model cannot pick some group the request never mentions.
+ */
+export async function placeTarget(client: NiFiClient, group: string, newNames: readonly string[]): Promise<ChangeTarget> {
+	const found = await findComponent(client, group, ['PROCESS_GROUP']);
+	const target = await targetOf(client, found);
+	return found.groupId === null ? { ...target, names: [...target.names, ...newNames] } : target;
+}
+
+/**
  * A component is named by its name, its id, or the name of a group it is in. The root group is not
  * such a group: naming the flow is not naming everything in it.
  */

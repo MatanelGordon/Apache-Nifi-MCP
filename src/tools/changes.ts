@@ -5,7 +5,7 @@ import { ChangeError, quoteName, singleLine } from '../changes/resolve.js';
 import { runSteps, type DoneStep, type FailedStep } from '../changes/run.js';
 import { connectFields, createGroupFields, createPortFields, importFlowFields, setStateFields, type Step } from '../changes/steps.js';
 import { watchWrites } from '../nifi/writes.js';
-import { componentTarget } from './targets.js';
+import { componentTarget, placeTarget } from './targets.js';
 
 /**
  * The tools that change NiFi. Each checks the change against the live flow first, refuses what
@@ -25,7 +25,7 @@ export const changeTools: readonly AgentTool[] = [
 		description: 'Creates an empty process group on a free spot of the canvas.',
 		input: createGroupFields,
 		changesNiFi: true,
-		targets: async ({ parent }, { client }) => [await componentTarget(client, parent, ['PROCESS_GROUP'])],
+		targets: async ({ parent, name }, { client }) => [await placeTarget(client, parent, [name])],
 		run: (fields, context) => change(context, { do: 'create_group', ...fields }),
 	}),
 	defineTool({
@@ -33,7 +33,7 @@ export const changeTools: readonly AgentTool[] = [
 		description: 'Creates an input or output port, through which a process group exchanges FlowFiles with its surroundings.',
 		input: createPortFields,
 		changesNiFi: true,
-		targets: async ({ group }, { client }) => [await componentTarget(client, group, ['PROCESS_GROUP'])],
+		targets: async ({ group, name }, { client }) => [await placeTarget(client, group, [name])],
 		run: (fields, context) => change(context, { do: 'create_port', ...fields }),
 	}),
 	defineTool({
@@ -41,8 +41,8 @@ export const changeTools: readonly AgentTool[] = [
 		description: 'Adds a versioned flow from a NiFi Registry bucket as a new process group. Nothing in it is started.',
 		input: importFlowFields,
 		changesNiFi: true,
-		// The flow and its bucket come from the registry, not from the data of the flow, so only where it goes is checked.
-		targets: async ({ parent }, { client }) => [await componentTarget(client, parent, ['PROCESS_GROUP'])],
+		// What arrives is the flow, so at the top level the request must name the flow, not only the name the new group gets.
+		targets: async ({ parent, flow }, { client }) => [await placeTarget(client, parent, [flow])],
 		run: (fields, context) => change(context, { do: 'import_flow', ...fields }),
 	}),
 	defineTool({
