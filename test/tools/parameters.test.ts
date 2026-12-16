@@ -12,6 +12,8 @@ import { runTool, toolContextFor, toolNamed } from '../support/tool-context.js';
 const resources = useResources();
 const SECRET = 's3cr3t-token';
 const UPDATE_LOOKS = /^\/parameter-contexts\/[^/]+\/update-requests\/[^/]+$/;
+/** What a cancelled update of “db.url” leaves behind. */
+const LEFT_STOPPED = '2 components that were running or enabled before are not now: processor “Tag order” in group “Ingest” (stopped), controller service “Orders database” in group “Ingest” (disabled).';
 
 async function setUp(version = '1.28.0') {
 	const parameters = createFakeParameters({ version });
@@ -280,13 +282,21 @@ describe('set_parameters', () => {
 			expect(log()).toEqual(['Set parameter “db.url” in context “Prod”; NiFi restarted 2 components. NiFi said so, but it could not be read back.']);
 		});
 
-		it('cancels an update it lost track of, and warns that components may be left stopped', async () => {
+		it('cancels an update it lost track of, and records the components it left stopped', async () => {
 			const { nifi, ids, parameters, set, log } = await setUp();
 			nifi.fail({ method: 'GET', path: UPDATE_LOOKS, status: 404, body: 'Gone' });
-			await expect(set({ name: 'db.url', value: 'x' })).rejects.toThrow('NiFi stopped answering about it: Gone. NiFi has not changed the parameters. The update was cancelled, which can leave the components that use these parameters stopped: check them with show_parameter_context.');
-			expect(log()).toEqual([]);
+			await expect(set({ name: 'db.url', value: 'x' })).rejects.toThrow(`NiFi stopped answering about it: Gone. NiFi has not changed the parameters. The update was cancelled. ${LEFT_STOPPED} Start or enable them again with set_state if they should run.`);
+			expect(log()).toEqual([`Failed: Set parameter “db.url” in context “Prod”. NiFi stopped answering about it: Gone. NiFi has not changed the parameters. ${LEFT_STOPPED}`]);
 			expect(parameters.openRequests).toBe(0);
 			expect(nifi.flow.processors.get(ids.tagId)?.state).toBe('STOPPED');
+		});
+
+		it('records the one component a cancelled update left stopped', async () => {
+			const { nifi, set, log } = await setUp();
+			nifi.fail({ method: 'GET', path: UPDATE_LOOKS, status: 404, body: 'Gone' });
+			await expect(set({ name: 'db.password', value: SECRET })).rejects.toThrow('The update was cancelled. 1 component that was running or enabled before is not now: controller service “Orders database” in group “Ingest” (disabled).');
+			expect(log()).toEqual([expect.stringMatching(/^Failed: Set parameter “db\.password” \(sensitive\) in context “Prod”\. .* 1 component that was running or enabled before is not now: controller service “Orders database” in group “Ingest” \(disabled\)\.$/)]);
+			expect(log()[0]).not.toContain(SECRET);
 		});
 
 		it('records what changed while it lost track, and says when NiFi kept the request', async () => {
@@ -298,7 +308,7 @@ describe('set_parameters', () => {
 				},
 			});
 			await expect(set({ name: 'db.url', value: 'x' })).rejects.toThrow('NiFi stopped answering about it: Gone. These were set all the same: “db.url”. NiFi may still be working on it.');
-			expect(log()).toEqual(['Set parameter “db.url” in context “Prod”, but NiFi stopped answering about it: Gone.']);
+			expect(log()).toEqual([`Set parameter “db.url” in context “Prod”, but NiFi stopped answering about it: Gone. ${LEFT_STOPPED}`]);
 		});
 
 		it('says so when it can tell neither the end nor the result', async () => {

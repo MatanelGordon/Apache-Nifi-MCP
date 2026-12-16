@@ -29,7 +29,7 @@ describe('the nifi tool', () => {
 			{ text: 'I did not change anything.' },
 			{ text: 'I created five groups.' },
 		]);
-		const changed = await ai.ask(input({ allow_changes: true, request: 'Create a group Archive' }));
+		const changed = await ai.ask(input({ allow_changes: true, request: 'Create a group Archive in the root group' }));
 		expect(changed.text).toMatch(/^I did not change anything\.\n\nChanges made in NiFi:\n- Created process group “Archive” in NiFi Flow, id [0-9a-f-]{36}$/);
 		expect([...nifi.flow.groups.values()].map(group => group.name)).toContain('Archive');
 		expect((await ai.ask(input({ allow_changes: true }))).text).toBe('I created five groups.\n\nNothing was changed in NiFi.');
@@ -84,7 +84,7 @@ describe('the nifi tool', () => {
 
 		it('and keeps the changes that were made before a failure', async () => {
 			const { vllm, ai, input } = await setUp({ VLLM_MODEL: 'm' }, [{ calls: [{ name: 'create_group', arguments: { name: 'Archive' } }] }, { raw: { choices: [] } }]);
-			const answer = await ai.ask(input({ allow_changes: true }));
+			const answer = await ai.ask(input({ allow_changes: true, request: 'Create a group Archive in the root group' }));
 			expect(answer.isError).toBe(true);
 			expect(answer.text).toMatch(new RegExp(`^The model server at ${vllm.url} answered with something that is not a chat completion\\.\n\nChanges made in NiFi:\n- Created process group “Archive” in NiFi Flow, id `));
 		});

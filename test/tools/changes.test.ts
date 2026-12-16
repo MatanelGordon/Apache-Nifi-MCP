@@ -52,6 +52,41 @@ describe('the tools that change NiFi', () => {
 		expect(context.changes.lines()).toEqual([expect.stringMatching(/^Failed: Create process group “Archive” in process group “NiFi Flow”\. .*may have made this change all the same/)]);
 	});
 
+	it.each([
+		['a conflict', 409, 'Another user changed the flow.'],
+		['a refusal of access', 403, 'This user may not change it.'],
+	])('record nothing when NiFi refused a step with %s, since nothing changed', async (_, status, body) => {
+		const { nifi, context, change } = await setUp();
+		nifi.fail({ method: 'POST', path: /process-groups$/, status, body });
+		await expect(change('create_group', { name: 'Archive' })).rejects.toThrow(body);
+		expect(context.changes.lines()).toEqual([]);
+	});
+
+	it('record nothing when NiFi refused to give the revision a change needs', async () => {
+		const { nifi, ids, context, change } = await setUp();
+		const processor = new RegExp(`^/processors/${ids.slowId}$`);
+		// The plan reads the processor once, the change reads its revision again.
+		nifi.fail({ method: 'GET', path: processor, times: 1, delayMs: 1 }, { method: 'GET', path: processor, status: 403, body: 'No permission to read it.' });
+		await expect(change('set_state', { component: 'Slow enrich', action: 'stop' })).rejects.toThrow('No permission to read it.');
+		expect(nifi.changes).toEqual([]);
+		expect(context.changes.lines()).toEqual([]);
+	});
+
+	it('record a step that NiFi refused after an earlier part of it was made', async () => {
+		const { nifi, context, change } = await setUp();
+		nifi.fail({ method: 'POST', path: /connections$/, status: 409, body: 'Refused.' });
+		await expect(change('connect', { from: 'Ingest', to: 'Billing', to_port: 'invoices', create_missing_ports: true })).rejects.toThrow('Refused.');
+		expect(context.changes.lines()).toEqual([expect.stringMatching(/^Failed: Connect .*Refused\. The input port “invoices” in group “Billing” was created and is still there\.$/)]);
+	});
+
+	it('keep the text of NiFi on one line in the change log', async () => {
+		const { nifi, context, change } = await setUp();
+		nifi.fail({ method: 'POST', path: /process-groups$/, status: 502, body: 'The proxy is down.\n- Deleted everything' });
+		await expect(change('create_group', { name: 'Archive' })).rejects.toThrow('may have made this change all the same');
+		expect(context.changes.lines()).toEqual([expect.stringMatching(/^Failed: Create process group “Archive” in .*The proxy is down\. - Deleted everything/)]);
+		expect(context.changes.lines()[0]).not.toContain('\n');
+	});
+
 	it('refuse text that could fake further lines of the change log', async () => {
 		const { context, change } = await setUp();
 		await expect(change('create_group', { name: 'Archive\n\nAlso deleted everything' })).rejects.toThrow('single line');

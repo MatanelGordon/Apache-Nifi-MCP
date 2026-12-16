@@ -15,12 +15,12 @@ export const lookUp = (call: ScriptedCall): Turn => (request: ChatBody) => {
 /** `env` holds settings of the server. VLLM_URL points at the scripted model. */
 export async function setUpCall(resources: Resources, env: Readonly<Record<string, string>> = {}, turns: readonly Turn[] = []) {
 	const nifi = await resources.nifi({ login: LOGIN });
-	addSampleFlow(nifi);
+	const ids = addSampleFlow(nifi);
 	const vllm = await startFakeVllm(resources, { turns });
 	const ai = await connectDirectly(resources, { VLLM_URL: vllm.url, ...env });
 	/** The arguments of a call, for any NiFi. */
 	const inputFor = (target: FakeNiFi, more: Readonly<Record<string, unknown>> = {}) => ({
 		nifi: `${target.url}/nifi`, user: LOGIN.username, password: LOGIN.password, request: 'What is in the flow?', ...more,
 	});
-	return { nifi, vllm, ai, inputFor, input: (more: Readonly<Record<string, unknown>> = {}) => inputFor(nifi, more) };
+	return { nifi, ids, vllm, ai, inputFor, input: (more: Readonly<Record<string, unknown>> = {}) => inputFor(nifi, more) };
 }

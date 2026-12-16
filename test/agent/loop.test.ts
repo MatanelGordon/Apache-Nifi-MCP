@@ -197,7 +197,7 @@ describe('the agent', () => {
 				return 'Done.';
 			},
 		});
-		const { run } = await setUp([{ calls: [{ name: 'change' }, { name: 'change' }] }], { tools: [change], signal: stop.signal, context: bareContext(stop.signal) });
+		const { run } = await setUp([{ calls: [{ name: 'change' }, { name: 'change' }] }], { tools: [change], signal: stop.signal, context: bareContext(stop.signal), changeScope: 'any' });
 		await expect(runAgent(run)).rejects.toThrow('Cancelled');
 		expect(run.context.changes.lines()).toEqual(['Started “A”.']);
 	});
@@ -219,14 +219,14 @@ describe('the agent', () => {
 				throw new ChangeError('Stopped half way.');
 			},
 		});
-		const { run } = await setUp([{ calls: [{ name: 'change' }] }], { tools: [change], signal: stop.signal, context: bareContext(stop.signal) });
+		const { run } = await setUp([{ calls: [{ name: 'change' }] }], { tools: [change], signal: stop.signal, context: bareContext(stop.signal), changeScope: 'any' });
 		await expect(runAgent(run)).rejects.toThrow('Cancelled');
 	});
 
 	it('runs out of steps after cancellation without asking the model', async () => {
 		const stop = new AbortController();
 		const last = defineTool({ name: 'last', description: 'Last.', input: {}, changesNiFi: true, run: async () => { stop.abort(new Error('Cancelled')); return 'ok'; } });
-		const { vllm, run } = await setUp([{ calls: [{ name: 'last' }] }], { tools: [last], maxSteps: 1, signal: stop.signal, context: bareContext(stop.signal) });
+		const { vllm, run } = await setUp([{ calls: [{ name: 'last' }] }], { tools: [last], maxSteps: 1, signal: stop.signal, context: bareContext(stop.signal), changeScope: 'any' });
 		await expect(runAgent(run)).rejects.toThrow('Cancelled');
 		expect(vllm.requests).toHaveLength(1);
 	});

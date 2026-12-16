@@ -3,6 +3,8 @@
  * `nifi-mcp`: the same server, for AI clients that start a program instead of calling an address.
  * It runs in this process. Only messages of the protocol go to stdout, everything else to stderr.
  */
+import { rmSync } from 'node:fs';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -11,23 +13,36 @@ import { loadConfig, type McpConfig } from '../config.js';
 import { createMcpServer } from './server.js';
 import { createServices } from './services.js';
 
-/** An AI client may start this anywhere, even where nothing can be written. Analyses are temporary anyway. */
-const DEFAULT_DATA_DIR = path.join(tmpdir(), 'nifi-mcp');
+/**
+ * An AI client may start this anywhere, even where nothing can be written, and may start it more
+ * than once. Without DATA_DIR each process gets a folder of its own that only this user can open
+ * (mkdtemp makes it so), so that one does not remove the analyses of another at its start, nor
+ * reads a guide that someone else put there. It goes when the process ends.
+ */
+async function dataDir(): Promise<string> {
+	const given = process.env.DATA_DIR?.trim();
+	if (given) return given;
+	const own = await mkdtemp(path.join(tmpdir(), 'nifi-mcp-'));
+	process.once('exit', () => rmSync(own, { recursive: true, force: true }));
+	return own;
+}
 
-function settings(): McpConfig {
+async function settings(): Promise<McpConfig> {
 	try {
-		return loadConfig({ ...process.env, DATA_DIR: process.env.DATA_DIR?.trim() || DEFAULT_DATA_DIR });
+		return loadConfig({ ...process.env, DATA_DIR: await dataDir() });
 	} catch (error) {
 		console.error(describeError(error));
 		process.exit(1);
 	}
 }
 
-const services = createServices(settings());
+const services = createServices(await settings());
 const transport = new StdioServerTransport();
 transport.onclose = () => {
 	services.close();
 	process.exit(0);
 };
 process.stdin.on('end', () => void transport.close());
+// The folder of its own goes also when the AI client stops this with a signal.
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => void transport.close());
 await createMcpServer(services).connect(transport);

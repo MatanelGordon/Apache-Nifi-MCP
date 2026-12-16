@@ -21,6 +21,14 @@ export interface ToolContext {
 	readonly progress: (message: string) => void;
 }
 
+/** Something a change would change, such as a processor, a group or a parameter. */
+export interface ChangeTarget {
+	/** How the model is told about it, such as processor “Send to bank” in “Sales”. */
+	readonly label: string;
+	/** Any of these in the request is enough: its name or id, or the name of a group it is in. */
+	readonly names: readonly string[];
+}
+
 /** A tool the model of this server can call. The AI client never sees these. */
 export interface AgentTool<Shape extends z.ZodRawShape = z.ZodRawShape> {
 	readonly name: string;
@@ -29,6 +37,11 @@ export interface AgentTool<Shape extends z.ZodRawShape = z.ZodRawShape> {
 	readonly input: Shape;
 	/** Only offered when the caller allowed changes, and never on a read-only server. */
 	readonly changesNiFi: boolean;
+	/**
+	 * What a call would change, found in NiFi without changing anything. A change tool needs it:
+	 * the model may only change what the request names (see `scope.ts`), and one without it is refused.
+	 */
+	targets?(args: z.output<z.ZodObject<Shape>>, context: ToolContext): Promise<readonly ChangeTarget[]>;
 	/** Returns the text the model reads. Throws an expected error (see `isExpected`) for what the model can fix. */
 	run(args: z.output<z.ZodObject<Shape>>, context: ToolContext): Promise<string>;
 }

@@ -35,6 +35,17 @@ async function setUp(env: Readonly<Record<string, string>> = {}, turns: readonly
 	return { nifi, vllm, app, raw, openSession, ask, connect: () => connectTo(resources, app.url, env.MCP_AUTH_TOKEN ? { token: env.MCP_AUTH_TOKEN } : {}) };
 }
 
+/** The model answers the first call only once `release` is called. */
+async function setUpWaitingCall() {
+	let open = (): void => undefined;
+	const gate = new Promise<void>(resolve => { open = resolve; });
+	const waiting: Turn = async () => {
+		await gate;
+		return { text: 'Done at last.' };
+	};
+	return { ...await setUp({}, [waiting]), release: () => open() };
+}
+
 describe('the MCP endpoint', () => {
 	it('introduces itself and answers with the official client', async () => {
 		const { connect, ask } = await setUp({}, [OVERVIEW, { text: 'A flow with three groups.' }]);
@@ -117,6 +128,36 @@ describe('the MCP endpoint', () => {
 		await openSession();
 		expect((await raw(LIST, { 'mcp-session-id': forgotten })).status).toBe(404);
 		expect((await raw(LIST, { 'mcp-session-id': inUse })).status).toBe(200);
+	});
+
+	it('never closes a session with a call in progress to make room', async () => {
+		const { vllm, raw, openSession, connect, ask, release } = await setUpWaitingCall();
+		const ai = await connect();
+		const answer = ai.ask(ask);
+		await vi.waitFor(() => expect(vllm.requests).toHaveLength(1));
+		const idle = await openSession();
+		await Promise.all(Array.from({ length: 98 }, openSession));
+		await openSession();
+		expect((await raw(LIST, { 'mcp-session-id': idle })).status).toBe(404);
+		release();
+		expect(await answer).toEqual({ isError: false, text: 'Done at last.\n\nNothing was changed in NiFi.' });
+		expect((await ai.client.listTools()).tools).toHaveLength(1);
+	});
+
+	it('does not forget a session with a call in progress, however long the call takes', async () => {
+		vi.useFakeTimers({ toFake: ['setInterval'] });
+		const { vllm, connect, ask, release } = await setUpWaitingCall();
+		const ai = await connect();
+		const answer = ai.ask(ask);
+		await vi.waitFor(() => expect(vllm.requests).toHaveLength(1));
+		const start = Date.now();
+		vi.spyOn(Date, 'now').mockReturnValue(start + 125 * 60_000);
+		vi.advanceTimersByTime(5 * 60_000);
+		release();
+		expect(await answer).toEqual({ isError: false, text: 'Done at last.\n\nNothing was changed in NiFi.' });
+		vi.spyOn(Date, 'now').mockReturnValue(start + 180 * 60_000);
+		vi.advanceTimersByTime(5 * 60_000);
+		expect((await ai.client.listTools()).tools).toHaveLength(1);
 	});
 
 	it('forgets a session after an hour without use', async () => {

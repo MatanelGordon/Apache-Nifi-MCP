@@ -120,6 +120,9 @@ const REMOVE_TIMEOUT_MS = 15_000;
 /** What NiFi restarts or enables again after the change. */
 const ACTIVE_STATES: ReadonlySet<string> = new Set(['RUNNING', 'ENABLED', 'ENABLING']);
 
+/** Running or enabled: what NiFi stops for an update, and starts again once it is done. */
+export const isActive = (state: string): boolean => ACTIVE_STATES.has(state.toUpperCase());
+
 export async function listParameterContexts(client: NiFiClient): Promise<ParameterContextSummary[]> {
 	const { parameterContexts = [] } = await client.get<{ parameterContexts?: readonly ContextEntity[] }>('/flow/parameter-contexts');
 	return parameterContexts.map(toSummary);
@@ -177,7 +180,7 @@ async function follow(client: NiFiClient, path: string, first: UpdateRequestEnti
 	}
 	const { failureReason, referencingComponents = [] } = latest.request;
 	// What uses the parameters and runs now was stopped and started again by NiFi: it starts only what it stopped.
-	const restarted = referencingComponents.filter(component => ACTIVE_STATES.has((component.component?.state ?? '').toUpperCase())).length;
+	const restarted = referencingComponents.filter(component => isActive(component.component?.state ?? '')).length;
 	return failureReason ? { state: 'failed', reason: failureReason, restarted } : { state: 'complete', restarted };
 }
 

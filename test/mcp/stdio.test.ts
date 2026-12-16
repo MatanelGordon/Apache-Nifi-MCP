@@ -1,4 +1,5 @@
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -43,6 +44,28 @@ describe('the program for AI clients that start one', () => {
 		expect(await program.exit).toBe(1);
 		expect(program.errors()).toContain('VLLM_URL: is required');
 		expect(program.output()).toBe('');
+	});
+
+	it('keeps analyses in a private data folder of each process, and removes it at the end', async () => {
+		const temp = resources.tempDir();
+		const given = resources.tempDir();
+		const env = { ...FROM_SOURCE, VLLM_URL: 'http://127.0.0.1:9/v1', TMPDIR: temp };
+		const programs = [env, env, { ...env, DATA_DIR: given }].map(settings => startProgram(resources, PROGRAM, { root: PROJECT_ROOT, env: settings }));
+		for (const program of programs) program.process.stdin.write(`${JSON.stringify(INITIALIZE)}\n`);
+		for (const program of programs) await expect.poll(program.output, { timeout: 30_000 }).toContain('"serverInfo"');
+		// tsx keeps a cache there as well.
+		const ours = (): readonly string[] => readdirSync(temp).filter(name => name.startsWith('nifi-mcp'));
+		const folders = ours();
+		expect(folders).toEqual([expect.stringMatching(/^nifi-mcp-\w+$/), expect.stringMatching(/^nifi-mcp-\w+$/)]);
+		for (const folder of folders) expect(statSync(path.join(temp, folder)).mode & 0o777).toBe(0o700);
+		// Ended by the AI client, or stopped with a signal.
+		const [first, second, third] = programs;
+		first?.process.stdin.end();
+		second?.process.kill('SIGTERM');
+		third?.process.stdin.end();
+		expect(await Promise.all(programs.map(program => program.exit))).toEqual([0, 0, 0]);
+		expect(ours()).toEqual([]);
+		expect(existsSync(given)).toBe(true);
 	});
 
 	it('writes only the protocol to its output, and ends with the AI client that started it', async () => {

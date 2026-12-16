@@ -1,10 +1,11 @@
 import { getGroupFlow, mapLimit, mayHaveHappened, type NiFiClient, NiFiError } from 'nifi-analyzer';
 import { z } from 'zod';
-import { defineTool, type AgentTool, type ToolContext } from '../agent/tool.js';
+import { withHeartbeat } from '../agent/heartbeat.js';
+import { defineTool, type AgentTool, type ChangeTarget, type ToolContext } from '../agent/tool.js';
 import { count } from '../agent/words.js';
 import { ChangeError, NOT_FOUND, quoteName, shownName, shownPath, singleLine } from '../changes/resolve.js';
 import {
-	getParameterContext, listParameterContexts, updateParameters,
+	getParameterContext, isActive, listParameterContexts, updateParameters,
 	type ContextReference, type Parameter, type ParameterChange, type ParameterContext, type ParameterContextSummary,
 	type ReferencingComponent, type UpdateOutcome,
 } from '../nifi/parameters.js';
@@ -15,6 +16,7 @@ const MAX_PATHS = 10;
 const MAX_PARALLEL_READS = 5;
 const MAX_SHOWN_VALUE = 500;
 const MAX_NAMED_CONTEXTS = 30;
+const MAX_NAMED_STOPPED = 10;
 const MASK = '********';
 
 const singleLineText = (max: number) => z.string().trim().min(1).max(max).regex(/^[^\p{Cc}\u2028\u2029]*$/u, 'must be a single line');
@@ -61,9 +63,18 @@ export const parameterTools: readonly AgentTool[] = [
 			parameters: z.array(parameterFields).min(1).max(50).describe('The parameters to set, 1 to 50.'),
 		},
 		changesNiFi: true,
-		run: ({ context, parameters }, toolContext) => setParameters(toolContext, context, parameters),
+		targets: ({ context, parameters }, { client }) => parameterTargets(client, context, parameters),
+		run: ({ context, parameters }, toolContext) =>
+			withHeartbeat(toolContext.progress, `Waiting for NiFi to set parameters in context ${quoteName(context)}`, setParameters(toolContext, context, parameters)),
 	}),
 ];
+
+/** Each parameter is named by itself, or by its context. */
+async function parameterTargets(client: NiFiClient, reference: string, wanted: readonly Wanted[]): Promise<readonly ChangeTarget[]> {
+	const context = await findContext(client, reference);
+	const names = [context.name ?? '', context.id];
+	return wanted.map(item => ({ label: `parameter ${quoteName(item.name)} in context ${nameOf(context)}`, names: [item.name, ...names] }));
+}
 
 /** Finds one context by id or name. Names are unique in NiFi, but only with the same upper and lower case. */
 async function findContext(client: NiFiClient, reference: string): Promise<ParameterContextSummary> {
@@ -138,10 +149,15 @@ function usersText(parameters: readonly Parameter[]): string {
 	if (uses.length === 0) return 'No component uses these parameters.';
 	const lines = [...Map.groupBy(uses, use => use.component.id).values()].map(group => {
 		const { component } = group[0] as Use;
-		const place = component.groupName === null ? '' : ` in group ${quoteName(component.groupName)}`;
-		return `- ${component.kind.toLowerCase().replaceAll('_', ' ')} ${quoteName(component.name)}${place}: ${component.state.toLowerCase()} · uses ${group.map(use => quoteName(use.parameter)).join(', ')}`;
+		return `- ${componentText(component)}: ${component.state.toLowerCase()} · uses ${group.map(use => quoteName(use.parameter)).join(', ')}`;
 	});
 	return `## Components that use them\n${lines.join('\n')}`;
+}
+
+/** `processor “Tag order” in group “Ingest”` */
+function componentText(component: ReferencingComponent): string {
+	const place = component.groupName === null ? '' : ` in group ${quoteName(component.groupName)}`;
+	return `${component.kind.toLowerCase().replaceAll('_', ' ')} ${quoteName(component.name)}${place}`;
 }
 
 /** The full path of each group, as far as it is cheap to read. */
@@ -252,21 +268,51 @@ async function settle(client: NiFiClient, before: ParameterContext, pending: rea
 			throw new ChangeError(`NiFi reported the parameters as set, but reading context ${name} back failed: ${reasonOf(after)}. Check with show_parameter_context before setting them again.`);
 		}
 		record(`Failed: ${setText(pending)} in context ${name}. ${ending} Whether NiFi changed them could not be read back.`);
-		throw new ChangeError(`${ending} Reading context ${name} back failed as well: ${reasonOf(after)}. Check with show_parameter_context before trying again.${stoppedText(outcome)}`);
+		throw new ChangeError(`${ending} Reading context ${name} back failed as well: ${reasonOf(after)}. Check with show_parameter_context before trying again.${mayBeStoppedText(outcome)}`);
 	}
 	const hasChanged = outcome.state === 'complete' || after.revision > before.revision;
 	const verdicts = pending.map(item => ({ item, problem: hasChanged ? mismatch(item, after) : null }));
 	const confirmed = hasChanged ? verdicts.filter(verdict => verdict.problem === null).map(verdict => verdict.item) : [];
-	const line = `${setText(confirmed)} in context ${name}${restartedText(outcome)}${afterwardsText(outcome)}`;
-	if (confirmed.length > 0) record(`${line}.`);
-	if (outcome.state === 'complete' && confirmed.length === pending.length) return `Done: ${line}.`;
+	const stopped = stoppedText(leftStopped(before, after, pending));
+	const line = `${setText(confirmed)} in context ${name}${restartedText(outcome)}${afterwardsText(outcome)}.${stopped}`;
+	const failure = hasChanged ? ending : `${ending} NiFi has not changed the parameters.`;
+	// What NiFi stopped for the update and did not start again has changed too, even when the parameters have not.
+	if (confirmed.length > 0) record(line);
+	else if (stopped) record(`Failed: ${setText(pending)} in context ${name}. ${failure}${stopped}`);
+	if (outcome.state === 'complete' && confirmed.length === pending.length) return `Done: ${line}`;
 
 	const missing = verdicts.filter(verdict => !confirmed.includes(verdict.item));
+	const restart = stopped && `${stopped} Start or enable them again with set_state if they should run.`;
 	throw new ChangeError([
-		hasChanged ? ending : `${ending} NiFi has not changed the parameters.`,
+		failure,
 		confirmed.length > 0 && `These were set all the same: ${namesText(confirmed)}.`,
 		hasChanged && missing.length > 0 && `Not as asked: ${missing.map(({ item, problem }) => `${quoteName(item.name)} (${problem})`).join(', ')}.`,
-	].filter(Boolean).join(' ') + stoppedText(outcome));
+	].filter(Boolean).join(' ') + unfinishedText(outcome) + restart);
+}
+
+/**
+ * The components that use these parameters and ran or were enabled before the update, but do not
+ * now, as they are now. Only those NiFi lists both times: one it does not list now may well run.
+ */
+function leftStopped(before: ParameterContext, after: ParameterContext, items: readonly Planned[]): readonly ReferencingComponent[] {
+	const usersOf = (context: ParameterContext): ReadonlyMap<string, ReferencingComponent> => new Map(context.parameters
+		.filter(parameter => items.some(item => item.name === parameter.name))
+		.flatMap(parameter => parameter.referencedBy)
+		.map(component => [component.id, component]));
+	const now = usersOf(after);
+	return [...usersOf(before).values()].flatMap(component => {
+		const later = now.get(component.id);
+		return isActive(component.state) && later !== undefined && !isActive(later.state) ? [later] : [];
+	});
+}
+
+/** ` 2 components that were running or enabled before are not now: …`, or nothing. */
+function stoppedText(components: readonly ReferencingComponent[]): string {
+	if (components.length === 0) return '';
+	const named = components.slice(0, MAX_NAMED_STOPPED).map(component => `${componentText(component)} (${shownName(component.state.toLowerCase())})`);
+	const more = components.length > named.length ? [`and ${components.length - named.length} more`] : [];
+	const were = components.length === 1 ? 'was running or enabled before is' : 'were running or enabled before are';
+	return ` ${count(components.length, 'component')} that ${were} not now: ${[...named, ...more].join(', ')}.`;
 }
 
 /** What NiFi shows now that differs from what was asked. Never the value of a sensitive parameter. */
@@ -299,12 +345,17 @@ function restartedText(outcome: UpdateOutcome): string {
 	return restarted > 0 ? `; NiFi restarted ${count(restarted, 'component')}` : '';
 }
 
-/** A cancelled update does not start again what it stopped. */
-function stoppedText(outcome: UpdateOutcome): string {
+/** A cancelled update does not start again what it stopped. For when the context cannot be read back. */
+function mayBeStoppedText(outcome: UpdateOutcome): string {
 	if (outcome.state !== 'unfinished') return '';
 	return outcome.notRemoved === null
 		? ' The update was cancelled, which can leave the components that use these parameters stopped: check them with show_parameter_context.'
 		: ' NiFi may still be working on it.';
+}
+
+function unfinishedText(outcome: UpdateOutcome): string {
+	if (outcome.state !== 'unfinished') return '';
+	return outcome.notRemoved === null ? ' The update was cancelled.' : ' NiFi may still be working on it.';
 }
 
 /** `Set parameters “db.url” and “db.password” (sensitive)` */
