@@ -49,8 +49,8 @@ describe('the server', () => {
 		const warned = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 		await startApp(resources, { VLLM_URL, HOST: host, PORT: '3456' });
 		expect(warned.mock.calls).toEqual([[
-			`Warning: NiFi MCP listens on ${host} without MCP_AUTH_TOKEN. Anyone who can reach port 3456 can use this server, and every NiFi it can reach. `
-			+ 'Set MCP_AUTH_TOKEN, or publish the port only on 127.0.0.1, as docker-compose.yml does.',
+			`Warning: NiFi MCP listens on ${host} without MCP_AUTH_TOKEN. If other computers can reach port 3456, anyone there can use this server, and every NiFi it can reach. `
+			+ 'Then set MCP_AUTH_TOKEN. In Docker, a port published only on 127.0.0.1, as docker-compose.yml does, stays on this computer.',
 		]]);
 	});
 

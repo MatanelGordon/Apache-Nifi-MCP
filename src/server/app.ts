@@ -38,8 +38,9 @@ export function createApp(config: McpConfig): App {
 /** Without MCP_AUTH_TOKEN, an address that others can reach hands every NiFi this server reaches to them. */
 export function openToOthersWarning({ host, port, mcp }: McpConfig): string | null {
 	if (mcp.authToken || LOOPBACK.test(host.replace(/^\[(.*)\]$/, '$1'))) return null;
-	return `Warning: NiFi MCP listens on ${host} without MCP_AUTH_TOKEN. Anyone who can reach port ${port} can use this server, and every NiFi it can reach. `
-		+ 'Set MCP_AUTH_TOKEN, or publish the port only on 127.0.0.1, as docker-compose.yml does.';
+	// Inside a container the server cannot see how Docker publishes its port, so the warning says when it applies.
+	return `Warning: NiFi MCP listens on ${host} without MCP_AUTH_TOKEN. If other computers can reach port ${port}, anyone there can use this server, and every NiFi it can reach. `
+		+ 'Then set MCP_AUTH_TOKEN. In Docker, a port published only on 127.0.0.1, as docker-compose.yml does, stays on this computer.';
 }
 
 /** Errors of Express itself, such as malformed JSON or a body that is too large, carry a status and a safe message. */
