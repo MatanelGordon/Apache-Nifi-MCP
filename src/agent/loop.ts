@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { untilAborted } from './abort.js';
 import type { ChatMessage, Llm, ToolCall, ToolSpec } from './llm.js';
+import { outOfScope, type ChangeScope, type RequestScope } from './scope.js';
 import { isExpected, type AgentTool, type ToolContext } from './tool.js';
 import { count } from './words.js';
 
@@ -9,8 +10,10 @@ export interface AgentRun {
 	readonly tools: readonly AgentTool[];
 	/** See `prompt.ts`. */
 	readonly system: string;
-	/** What the caller wants, in plain words. */
+	/** What the caller wants, in plain words. Only what it names can be changed. */
 	readonly request: string;
+	/** `named` when left out: see `scope.ts`. */
+	readonly changeScope?: ChangeScope;
 	readonly context: ToolContext;
 	/** Rounds of tool calls before the model has to answer. */
 	readonly maxSteps: number;
@@ -26,6 +29,7 @@ const EMPTY_ANSWER = 'Your last answer was empty. Call a tool, or answer the req
 /** Lets the model call tools until it answers in words. Returns that answer. */
 export async function runAgent(run: AgentRun): Promise<string> {
 	const specs = run.tools.map(toSpec);
+	const scope: RequestScope = { request: run.request, mode: run.changeScope ?? 'named' };
 	let messages: readonly ChatMessage[] = [{ role: 'system', content: run.system }, { role: 'user', content: run.request }];
 	for (let step = 1; step <= run.maxSteps; step++) {
 		run.signal.throwIfAborted();
@@ -40,7 +44,7 @@ export async function runAgent(run: AgentRun): Promise<string> {
 		for (const call of reply.toolCalls) {
 			run.signal.throwIfAborted();
 			run.onProgress?.(`Step ${step}: ${call.function.name}`);
-			const content = await callTool(run.tools, call, run.context);
+			const content = await callTool(run.tools, call, run.context, scope);
 			messages = [...messages, { role: 'tool', tool_call_id: call.id, name: call.function.name, content }];
 		}
 	}
@@ -60,10 +64,10 @@ async function finalAnswer(run: AgentRun, messages: readonly ChatMessage[]): Pro
 
 /**
  * Runs one tool call and returns what the model reads. Every problem becomes text the model
- * can act on, so the loop goes on: an unknown tool, arguments of the wrong form, an expected error.
- * Only cancellation ends it.
+ * can act on, so the loop goes on: an unknown tool, arguments of the wrong form, an expected error,
+ * a change to something the request does not name. Only cancellation ends it.
  */
-export async function callTool(tools: readonly AgentTool[], call: ToolCall, context: ToolContext): Promise<string> {
+export async function callTool(tools: readonly AgentTool[], call: ToolCall, context: ToolContext, scope: RequestScope): Promise<string> {
 	const tool = tools.find(candidate => candidate.name === call.function.name);
 	if (!tool) return `Error: there is no tool called “${call.function.name}”. The tools are: ${tools.map(candidate => candidate.name).join(', ')}.`;
 	const args = parseArguments(call.function.arguments);
@@ -76,6 +80,8 @@ export async function callTool(tools: readonly AgentTool[], call: ToolCall, cont
 		return `Error: wrong arguments for ${tool.name}. ${problems.join('; ')}.${extra} ${fieldsOf(tool)}`;
 	}
 	try {
+		const refusal = await outOfScope(tool, parsed.data, context, scope);
+		if (refusal) return refusal;
 		const work = tool.run(parsed.data, context);
 		// A change runs to its end, so that the log says what it did. Anything else can be left behind.
 		return cut(await (tool.changesNiFi ? work : untilAborted(work, context.signal)));

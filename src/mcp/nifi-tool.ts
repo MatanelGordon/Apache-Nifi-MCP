@@ -57,6 +57,7 @@ export async function answerCall(services: Services, input: NifiInput, extra: Ex
 			tools: toolsFor({ allowChanges: input.allow_changes, readOnly: config.mcp.readOnly }),
 			system: systemPrompt(mode),
 			request: input.request,
+			changeScope: config.mcp.changeScope,
 			context: { client: connection.client, owner: connection.owner, jobs, schemaDoc, changes, signal, progress },
 			maxSteps: config.agent.maxSteps,
 			signal,

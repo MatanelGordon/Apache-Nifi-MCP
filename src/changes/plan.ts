@@ -40,6 +40,10 @@ interface Draft extends PlannedStep {
 }
 
 const ALIAS = /^\$([a-z][a-z0-9_]*)$/i;
+/** What can be started, stopped, enabled or disabled. */
+export const STATE_KINDS: readonly ComponentKind[] = ['PROCESSOR', 'PROCESS_GROUP', 'INPUT_PORT', 'OUTPUT_PORT', 'CONTROLLER_SERVICE'];
+/** What an arrow can start or end at. */
+export const CONNECT_KINDS: readonly ComponentKind[] = ['PROCESSOR', 'PROCESS_GROUP', 'INPUT_PORT', 'OUTPUT_PORT', 'FUNNEL'];
 
 /**
  * Checks a request against the live flow and describes it. Reads only.
@@ -147,7 +151,7 @@ async function target(client: NiFiClient, reference: string, kinds: readonly Com
 }
 
 async function planSetState(client: NiFiClient, step: StepOf<'set_state'>, { labels, planned, readPath }: Before): Promise<Draft> {
-	const component = await target(client, step.component, ['PROCESSOR', 'PROCESS_GROUP', 'INPUT_PORT', 'OUTPUT_PORT', 'CONTROLLER_SERVICE'], labels);
+	const component = await target(client, step.component, STATE_KINDS, labels);
 	const { known } = component;
 	if (known) {
 		const affects = await affectedByState(client, known);
@@ -273,9 +277,8 @@ async function planCreatePort(client: NiFiClient, step: StepOf<'create_port'>, l
 }
 
 async function planConnect(client: NiFiClient, step: StepOf<'connect'>, { labels, planned }: Before): Promise<Draft> {
-	const kinds: readonly ComponentKind[] = ['PROCESSOR', 'PROCESS_GROUP', 'INPUT_PORT', 'OUTPUT_PORT', 'FUNNEL'];
-	const from = await target(client, step.from, kinds, labels);
-	const to = await target(client, step.to, kinds, labels);
+	const from = await target(client, step.from, CONNECT_KINDS, labels);
+	const to = await target(client, step.to, CONNECT_KINDS, labels);
 	const [fromPort, toPort] = await Promise.all([
 		choosePort(client, from, 'source', step.from_port, step.create_missing_ports, labels, planned),
 		choosePort(client, to, 'destination', step.to_port, step.create_missing_ports, labels, planned),

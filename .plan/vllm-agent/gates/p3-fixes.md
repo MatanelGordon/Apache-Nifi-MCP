@@ -3,7 +3,7 @@
 Run from the repository root, with Node 24.
 
 - [ ] A change tool only changes what the request names; MCP_CHANGE_SCOPE=any switches the check off
-      CHECK: pnpm exec vitest run test/agent/scope.test.ts
+      CHECK: pnpm exec vitest run test/agent/scope.test.ts test/tools/targets.test.ts
 - [ ] stdio uses a private data folder per process and removes it at the end
       CHECK: pnpm exec vitest run test/mcp/stdio.test.ts -t "data folder"
 - [ ] The HTTP server warns when anyone can reach it without a token

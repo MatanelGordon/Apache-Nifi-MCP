@@ -19,6 +19,7 @@ const HOW_TO_WORK = `How to work:
 const CHANGES: Readonly<Record<ChangeMode, string>> = {
 	allowed: `Changes:
 - Change only what the request asks for. Find the exact component first, then change it. Do not repeat a change that worked.
+- Changes are limited to what the request names: the components, groups and parameters it mentions, and what is inside a group it mentions. A change to anything else is refused. When something else needs changing, say so in your answer.
 - When a change fails, say why. Do not try other changes instead that the request did not ask for.
 - Deleting components, emptying queues and changing cluster settings are not possible here. Say that the user can do those in NiFi.`,
 	'not-asked': `Changes:

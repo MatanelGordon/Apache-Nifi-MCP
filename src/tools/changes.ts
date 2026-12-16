@@ -1,10 +1,11 @@
 import { withHeartbeat } from '../agent/heartbeat.js';
 import { defineTool, type AgentTool, type ToolContext } from '../agent/tool.js';
-import { planSteps } from '../changes/plan.js';
+import { CONNECT_KINDS, planSteps, STATE_KINDS } from '../changes/plan.js';
 import { ChangeError, quoteName, singleLine } from '../changes/resolve.js';
 import { runSteps, type DoneStep, type FailedStep } from '../changes/run.js';
 import { connectFields, createGroupFields, createPortFields, importFlowFields, setStateFields, type Step } from '../changes/steps.js';
 import { watchWrites } from '../nifi/writes.js';
+import { componentTarget } from './targets.js';
 
 /**
  * The tools that change NiFi. Each checks the change against the live flow first, refuses what
@@ -16,6 +17,7 @@ export const changeTools: readonly AgentTool[] = [
 		description: 'Starts, stops, enables or disables a processor, port, process group or controller service. On a group it acts on everything inside that can be changed, and says what it left out.',
 		input: setStateFields,
 		changesNiFi: true,
+		targets: async ({ component }, { client }) => [await componentTarget(client, component, STATE_KINDS)],
 		run: (fields, context) => change(context, { do: 'set_state', ...fields }),
 	}),
 	defineTool({
@@ -23,6 +25,7 @@ export const changeTools: readonly AgentTool[] = [
 		description: 'Creates an empty process group on a free spot of the canvas.',
 		input: createGroupFields,
 		changesNiFi: true,
+		targets: async ({ parent }, { client }) => [await componentTarget(client, parent, ['PROCESS_GROUP'])],
 		run: (fields, context) => change(context, { do: 'create_group', ...fields }),
 	}),
 	defineTool({
@@ -30,6 +33,7 @@ export const changeTools: readonly AgentTool[] = [
 		description: 'Creates an input or output port, through which a process group exchanges FlowFiles with its surroundings.',
 		input: createPortFields,
 		changesNiFi: true,
+		targets: async ({ group }, { client }) => [await componentTarget(client, group, ['PROCESS_GROUP'])],
 		run: (fields, context) => change(context, { do: 'create_port', ...fields }),
 	}),
 	defineTool({
@@ -37,6 +41,8 @@ export const changeTools: readonly AgentTool[] = [
 		description: 'Adds a versioned flow from a NiFi Registry bucket as a new process group. Nothing in it is started.',
 		input: importFlowFields,
 		changesNiFi: true,
+		// The flow and its bucket come from the registry, not from the data of the flow, so only where it goes is checked.
+		targets: async ({ parent }, { client }) => [await componentTarget(client, parent, ['PROCESS_GROUP'])],
 		run: (fields, context) => change(context, { do: 'import_flow', ...fields }),
 	}),
 	defineTool({
@@ -44,6 +50,7 @@ export const changeTools: readonly AgentTool[] = [
 		description: 'Connects two components on the same canvas: processors, process groups, ports or funnels. For a process group it picks the right port, or creates one when create_missing_ports is true.',
 		input: connectFields,
 		changesNiFi: true,
+		targets: async ({ from, to }, { client }) => [await componentTarget(client, from, CONNECT_KINDS), await componentTarget(client, to, CONNECT_KINDS)],
 		run: (fields, context) => change(context, { do: 'connect', ...fields }),
 	}),
 ];

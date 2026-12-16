@@ -1,7 +1,7 @@
 import { getGroupFlow, mapLimit, mayHaveHappened, type NiFiClient, NiFiError } from 'nifi-analyzer';
 import { z } from 'zod';
 import { withHeartbeat } from '../agent/heartbeat.js';
-import { defineTool, type AgentTool, type ToolContext } from '../agent/tool.js';
+import { defineTool, type AgentTool, type ChangeTarget, type ToolContext } from '../agent/tool.js';
 import { count } from '../agent/words.js';
 import { ChangeError, NOT_FOUND, quoteName, shownName, shownPath, singleLine } from '../changes/resolve.js';
 import {
@@ -63,10 +63,18 @@ export const parameterTools: readonly AgentTool[] = [
 			parameters: z.array(parameterFields).min(1).max(50).describe('The parameters to set, 1 to 50.'),
 		},
 		changesNiFi: true,
+		targets: ({ context, parameters }, { client }) => parameterTargets(client, context, parameters),
 		run: ({ context, parameters }, toolContext) =>
 			withHeartbeat(toolContext.progress, `Waiting for NiFi to set parameters in context ${quoteName(context)}`, setParameters(toolContext, context, parameters)),
 	}),
 ];
+
+/** Each parameter is named by itself, or by its context. */
+async function parameterTargets(client: NiFiClient, reference: string, wanted: readonly Wanted[]): Promise<readonly ChangeTarget[]> {
+	const context = await findContext(client, reference);
+	const names = [context.name ?? '', context.id];
+	return wanted.map(item => ({ label: `parameter ${quoteName(item.name)} in context ${nameOf(context)}`, names: [item.name, ...names] }));
+}
 
 /** Finds one context by id or name. Names are unique in NiFi, but only with the same upper and lower case. */
 async function findContext(client: NiFiClient, reference: string): Promise<ParameterContextSummary> {
