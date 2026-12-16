@@ -11,9 +11,18 @@ export interface McpEndpoint {
 	close(): void;
 }
 
-interface McpSession { readonly server: McpServer; readonly transport: StreamableHTTPServerTransport; readonly lastUsedAt: number }
+interface McpSession {
+	readonly server: McpServer;
+	readonly transport: StreamableHTTPServerTransport;
+	readonly lastUsedAt: number;
+	/** A call of the tool is in progress, which closing the session would break off. */
+	readonly isBusy: () => boolean;
+}
 
-/** Sessions keep a call reachable for its cancellation, which arrives as a request of its own. */
+/**
+ * Sessions keep a call reachable for its cancellation, which arrives as a request of its own.
+ * A session with a call in progress is never closed, neither when idle nor to make room.
+ */
 const IDLE_MS = 60 * 60_000;
 const SWEEP_INTERVAL_MS = 5 * 60_000;
 const MAX_SESSIONS = 100;
@@ -37,17 +46,41 @@ export function createMcpEndpoint(services: Services): McpEndpoint {
 		void session?.server.close();
 	};
 	const sweeper = setInterval(() => {
-		for (const [id, session] of sessions) if (Date.now() - session.lastUsedAt > IDLE_MS) end(id);
+		for (const [id, session] of [...sessions]) {
+			// A call may take longer than a session may idle. Until it ends, its session counts as used.
+			if (session.isBusy()) touch(id, session);
+			else if (Date.now() - session.lastUsedAt > IDLE_MS) end(id);
+		}
 	}, SWEEP_INTERVAL_MS);
 	sweeper.unref();
 
+	/**
+	 * Closes the least recently used session without a call in progress, once there are as many as
+	 * allowed. When every one has a call, the new one comes in all the same: a call ends at the latest
+	 * with AGENT_TIMEOUT_SECONDS, and then its session can go.
+	 */
+	function makeRoom(): void {
+		if (sessions.size < MAX_SESSIONS) return;
+		const idle = [...sessions].find(([, session]) => !session.isBusy());
+		if (idle) end(idle[0]);
+	}
+
 	async function open(): Promise<StreamableHTTPServerTransport> {
-		const [oldest] = sessions.keys();
-		if (oldest !== undefined && sessions.size >= MAX_SESSIONS) end(oldest);
-		const server = createMcpServer(services);
+		makeRoom();
+		let calls = 0;
+		const server = createMcpServer(services, {
+			async aroundCall(call) {
+				calls += 1;
+				try {
+					return await call();
+				} finally {
+					calls -= 1;
+				}
+			},
+		});
 		const transport: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({
 			sessionIdGenerator: randomUUID,
-			onsessioninitialized: id => touch(id, { server, transport, lastUsedAt: Date.now() }),
+			onsessioninitialized: id => touch(id, { server, transport, lastUsedAt: Date.now(), isBusy: () => calls > 0 }),
 			onsessionclosed: id => end(id),
 		});
 		await server.connect(transport as Parameters<McpServer['connect']>[0]);

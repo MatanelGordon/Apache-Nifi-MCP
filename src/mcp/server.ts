@@ -1,10 +1,16 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { APP_VERSION } from '../config.js';
 import { answerCall, nifiDescription, nifiInput } from './nifi-tool.js';
 import type { Services } from './services.js';
 
+export interface McpServerOptions {
+	/** Wraps every call of the tool, such as to know whether one is in progress. */
+	readonly aroundCall?: (call: () => Promise<CallToolResult>) => Promise<CallToolResult>;
+}
+
 /** One tool, `nifi`. The many tools behind it are for the model of this server only (ADR-0004). */
-export function createMcpServer(services: Services): McpServer {
+export function createMcpServer(services: Services, { aroundCall = call => call() }: McpServerOptions = {}): McpServer {
 	const server = new McpServer({ name: 'nifi-mcp', title: 'NiFi MCP', version: APP_VERSION });
 	server.registerTool('nifi', {
 		title: 'NiFi',
@@ -12,6 +18,6 @@ export function createMcpServer(services: Services): McpServer {
 		inputSchema: nifiInput,
 		// It can change NiFi, and the client's own prompt to allow it is the human check (ADR-0003).
 		annotations: { title: 'NiFi', readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
-	}, (input, extra) => answerCall(services, input, extra));
+	}, (input, extra) => aroundCall(() => answerCall(services, input, extra)));
 	return server;
 }
