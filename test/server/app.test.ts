@@ -1,10 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import { startApp } from '../support/app.js';
 
 const resources = useResources();
 const VLLM_URL = 'http://127.0.0.1:9/v1';
 const JSON_HEADERS = { accept: 'application/json, text/event-stream', 'content-type': 'application/json' };
+const AUTH_TOKEN = 'a-configured-test-token';
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
 
 async function request(url: string, init?: RequestInit) {
 	const response = await fetch(url, init);
@@ -38,6 +43,27 @@ describe('the server', () => {
 		expect(await request(`${url}/mcp`, { method: 'POST', headers: JSON_HEADERS, body })).toMatchObject({
 			status: 413, body: { jsonrpc: '2.0', error: { code: -32600, message: 'request entity too large' }, id: null },
 		});
+	});
+
+	it.each(['0.0.0.0', '::', '192.168.1.20', 'nifi-mcp.example.com'])('warns once at start when it listens on %s without a token', async host => {
+		const warned = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		await startApp(resources, { VLLM_URL, HOST: host, PORT: '3456' });
+		expect(warned.mock.calls).toEqual([[
+			`Warning: NiFi MCP listens on ${host} without MCP_AUTH_TOKEN. Anyone who can reach port 3456 can use this server, and every NiFi it can reach. `
+			+ 'Set MCP_AUTH_TOKEN, or publish the port only on 127.0.0.1, as docker-compose.yml does.',
+		]]);
+	});
+
+	it.each([
+		['this computer only', { HOST: '127.0.0.1' }],
+		['localhost', { HOST: 'localhost' }],
+		['the IPv6 loopback', { HOST: '::1' }],
+		['another loopback address', { HOST: '127.0.0.2' }],
+		['a token', { HOST: '0.0.0.0', MCP_AUTH_TOKEN: AUTH_TOKEN }],
+	])('does not warn with %s', async (_, env) => {
+		const warned = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		await startApp(resources, { VLLM_URL, ...env });
+		expect(warned).not.toHaveBeenCalled();
 	});
 
 	it('believes the proxy in front of it only when told to', async () => {

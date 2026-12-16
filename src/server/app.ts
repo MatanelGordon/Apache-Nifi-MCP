@@ -10,9 +10,12 @@ const BODY_LIMIT = '1mb';
 const PARSE_ERROR = -32700;
 const INVALID_REQUEST = -32600;
 const SERVER_ERROR = -32603;
+const LOOPBACK = /^(localhost|127(\.\d{1,3}){3}|::1|::ffff:127(\.\d{1,3}){3})$/i;
 
 /** The server for AI clients: `/mcp` and a health check. There is no page. */
 export function createApp(config: McpConfig): App {
+	const warning = openToOthersWarning(config);
+	if (warning) console.error(warning);
 	const services = createServices(config);
 	const mcp = createMcpEndpoint(services);
 	const app = express();
@@ -30,6 +33,13 @@ export function createApp(config: McpConfig): App {
 			services.close();
 		},
 	};
+}
+
+/** Without MCP_AUTH_TOKEN, an address that others can reach hands every NiFi this server reaches to them. */
+export function openToOthersWarning({ host, port, mcp }: McpConfig): string | null {
+	if (mcp.authToken || LOOPBACK.test(host.replace(/^\[(.*)\]$/, '$1'))) return null;
+	return `Warning: NiFi MCP listens on ${host} without MCP_AUTH_TOKEN. Anyone who can reach port ${port} can use this server, and every NiFi it can reach. `
+		+ 'Set MCP_AUTH_TOKEN, or publish the port only on 127.0.0.1, as docker-compose.yml does.';
 }
 
 /** Errors of Express itself, such as malformed JSON or a body that is too large, carry a status and a safe message. */
