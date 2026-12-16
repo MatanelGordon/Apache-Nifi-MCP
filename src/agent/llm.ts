@@ -5,6 +5,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { untilAborted } from './abort.js';
 import { seconds } from './words.js';
 
 export interface ToolCall {
@@ -139,7 +140,7 @@ export function createLlm(options: LlmOptions): Llm {
 	}
 
 	let model: Promise<string> | null = options.model ? Promise.resolve(options.model) : null;
-	/** Looked up once. Not with the signal of one call, because other calls may wait for it too. */
+	/** Looked up once. Not with the signal of one call, because other calls may wait for it too: a call that ends only stops waiting. */
 	function modelName(): Promise<string> {
 		model ??= send('/models', undefined, NEVER).then(body => {
 			const parsed = modelList.safeParse(body);
@@ -158,7 +159,7 @@ export function createLlm(options: LlmOptions): Llm {
 		address,
 		async chat(messages, tools, signal) {
 			const body = {
-				model: await modelName(),
+				model: await untilAborted(modelName(), signal),
 				messages,
 				temperature: options.temperature ?? 0,
 				...(tools.length > 0 && { tools, tool_choice: 'auto' }),

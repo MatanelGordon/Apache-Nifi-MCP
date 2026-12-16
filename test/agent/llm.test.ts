@@ -128,6 +128,21 @@ describe('the model server', () => {
 		await expect(answer).rejects.toThrow('Cancelled');
 	});
 
+	it('stops waiting for the list of models when the call is cancelled, and lets other calls use it', async () => {
+		const { vllm, llm } = await setUp({}, ['listed']);
+		vllm.fail({ path: '/models', status: 200, body: { object: 'list', data: [{ id: 'listed' }] }, delayMs: 1000, times: 1 });
+		const stop = new AbortController();
+		const started = Date.now();
+		const cancelled = llm.chat(HELLO, [], stop.signal);
+		const other = llm.chat(HELLO, [], NEVER);
+		setTimeout(() => stop.abort(new Error('Cancelled')), 50);
+		await expect(cancelled).rejects.toThrow('Cancelled');
+		expect(Date.now() - started).toBeLessThan(800);
+		expect((await other).content).toBe('The script has ended.');
+		expect(vllm.calls.filter(call => call.path === '/models')).toHaveLength(1);
+		expect(vllm.requests.map(request => request.model)).toEqual(['listed']);
+	});
+
 	it.each([
 		['text that is not JSON', 'not json', 'answered with something that is not JSON.'],
 		['JSON that is no chat completion', { choices: [] }, 'answered with something that is not a chat completion.'],

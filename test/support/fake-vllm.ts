@@ -4,6 +4,7 @@
  */
 import { createServer, type IncomingHttpHeaders } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { Resources } from '../../nifi-analyzer/test/support/cleanup.js';
 
 export interface ScriptedCall {
@@ -44,6 +45,8 @@ export interface VllmFault {
 	readonly headers?: Readonly<Record<string, string>>;
 	/** Cuts the connection without an answer. */
 	readonly reset?: boolean;
+	/** Answers only after this wait. */
+	readonly delayMs?: number;
 	/** Only for this path, such as `/models`. Chat completions when left out. */
 	readonly path?: string;
 	/** Always, when left out. */
@@ -111,6 +114,7 @@ export async function startFakeVllm(resources: Resources, options: FakeVllmOptio
 				outgoing.end(typeof body === 'string' ? body : JSON.stringify(body));
 			};
 			const fault = takeFault(path);
+			if (fault?.delayMs) await sleep(fault.delayMs);
 			if (fault?.reset) return void incoming.socket.destroy();
 			if (fault) return send(fault.status ?? 500, fault.body ?? { error: { message: 'Scripted failure' } }, fault.headers);
 			if (incoming.method === 'GET' && path === '/models') return send(200, { object: 'list', data: models.map(id => ({ id, object: 'model' })) });
