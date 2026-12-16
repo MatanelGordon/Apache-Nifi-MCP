@@ -23,7 +23,9 @@ made within that call. This supersedes ADR-0001.
 - Once changes are allowed, a change may only touch what the request names: the component
   itself or a group that contains it (for parameters: the context or the parameter). The
   server checks this before a change tool runs, so an instruction hidden in flow data cannot
-  reach another component. `MCP_CHANGE_SCOPE=any` switches the check off.
+  reach another component. Something new at the top level may be named by its own name (an
+  imported flow by the flow's name); deeper down, the group it goes into must be named.
+  `MCP_CHANGE_SCOPE=any` switches the check off.
 - `MCP_READ_ONLY=true` removes the change tools for everyone.
 - What changed is listed by the server from its own log, not by a model.
 - Every change is still checked against the live flow first (`src/changes/`), and a start,

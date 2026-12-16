@@ -1,6 +1,6 @@
 # One `nifi` tool, run by a model of our own through vLLM
 
-**Status:** executing
+**Status:** complete
 
 ## Goal
 
@@ -147,3 +147,6 @@ Out of scope: a real model in the normal tests (the model test is separate and n
   - Each phase 2 brief names every tool, the change-log line each change tool records, and its behaviour for running processors, local version changes, new and sensitive parameters. Component history per node is `nifi_component_history_by_node` in `src/tools/cluster.ts`.
   - The e2e compose has only nifi-registry 1.28, so NiFi 2's string versions and branches are covered by unit tests only.
 - 2026-12-16 — Phase 1 done (`3231e1b`). Tool names have no `nifi_` prefix (`show_group`, `set_parameters`, `component_history_by_node`); only the MCP tool is called `nifi`. Formatting helpers live in `src/tools/format.ts`.
+- 2026-12-16 — Phase 2 (cluster, parameters, state, versions, processor settings) and phase 3 (docs, e2e, review fixes) merged. The NiFi 1 runtime manifest is read once per sign-in, not once per processor.
+- 2026-12-16 — The code review found that an instruction hidden in flow data could still steer a change when `allow_changes` is on. Added a check in code (`src/agent/scope.ts`, `MCP_CHANGE_SCOPE`, default `named`): a change runs only when the request names its target, or a non-root group that contains it. Something new at the top level may be named by its own name, and an imported flow by the flow's name; deeper down, the group it goes into must be named. Recorded in ADR-0003.
+- 2026-12-16 — Not covered here: a real model behind vLLM. `pnpm test:models` runs one when `MODELS_VLLM_URL`, `MODELS_VLLM_TOKEN` and `MODELS_VLLM_MODEL` are set.
