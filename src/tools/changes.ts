@@ -1,8 +1,9 @@
 import { defineTool, type AgentTool, type ToolContext } from '../agent/tool.js';
 import { planSteps } from '../changes/plan.js';
-import { ChangeError } from '../changes/resolve.js';
+import { ChangeError, singleLine } from '../changes/resolve.js';
 import { runSteps, type DoneStep, type FailedStep } from '../changes/run.js';
 import { connectFields, createGroupFields, createPortFields, importFlowFields, setStateFields, type Step } from '../changes/steps.js';
+import { watchWrites } from '../nifi/writes.js';
 
 /**
  * The tools that change NiFi. Each checks the change against the live flow first, refuses what
@@ -47,13 +48,17 @@ export const changeTools: readonly AgentTool[] = [
 ];
 
 async function change({ client, changes }: ToolContext, step: Step): Promise<string> {
-	const planned = await planSteps(client, [step]);
-	const outcome = await runSteps(planned, ran => changes.record(logLine(ran)));
+	const watched = watchWrites(client);
+	const planned = await planSteps(watched.client, [step]);
+	// A step that NiFi refused before it took any part of it changed nothing, so it is not listed.
+	const outcome = await runSteps(planned, ran => {
+		if (ran.state === 'done' || watched.mayHaveChanged()) changes.record(logLine(ran));
+	});
 	if (outcome.state === 'failed') throw new ChangeError(outcome.error);
 	return outcome.steps.map(done => [`Done: ${done.result}`, ...done.warnings.map(warning => `Note: ${warning}`)].join('\n')).join('\n');
 }
 
-/** What the person reads under the answer. A failed step may have changed something too, so it is listed. */
+/** What the person reads under the answer. Text from NiFi stays on one line, so that it cannot add items to the list. */
 function logLine({ state, summary, result }: DoneStep | FailedStep): string {
-	return state === 'done' ? result : `Failed: ${summary}. ${result}`;
+	return state === 'done' ? result : `Failed: ${summary}. ${singleLine(result)}`;
 }
