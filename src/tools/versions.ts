@@ -1,5 +1,6 @@
 import { describeError, mapLimit, mayHaveHappened, type NiFiClient, NiFiError } from 'nifi-analyzer';
 import { z } from 'zod';
+import { withHeartbeat } from '../agent/heartbeat.js';
 import { defineTool, type AgentTool, type ToolContext } from '../agent/tool.js';
 import { count } from '../agent/words.js';
 import { ChangeError, findComponent, type Found, quoteName, shownName, shownPath, singleLine } from '../changes/resolve.js';
@@ -53,7 +54,8 @@ export const versionTools: readonly AgentTool[] = [
 				.describe('The version to change to, as show_group_version lists it: a number, or a commit id with a Git registry on NiFi 2. The newest when left out.'),
 		},
 		changesNiFi: true,
-		run: ({ group, version }, context) => changeGroupVersion(context, group, version),
+		run: ({ group, version }, context) =>
+			withHeartbeat(context.progress, `Waiting for NiFi to change the version of group ${quoteName(group)}`, changeGroupVersion(context, group, version)),
 	}),
 ];
 

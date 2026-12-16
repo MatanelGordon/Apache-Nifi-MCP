@@ -1,5 +1,6 @@
 import { getGroupFlow, mapLimit, mayHaveHappened, type NiFiClient, NiFiError } from 'nifi-analyzer';
 import { z } from 'zod';
+import { withHeartbeat } from '../agent/heartbeat.js';
 import { defineTool, type AgentTool, type ToolContext } from '../agent/tool.js';
 import { count } from '../agent/words.js';
 import { ChangeError, NOT_FOUND, quoteName, shownName, shownPath, singleLine } from '../changes/resolve.js';
@@ -62,7 +63,8 @@ export const parameterTools: readonly AgentTool[] = [
 			parameters: z.array(parameterFields).min(1).max(50).describe('The parameters to set, 1 to 50.'),
 		},
 		changesNiFi: true,
-		run: ({ context, parameters }, toolContext) => setParameters(toolContext, context, parameters),
+		run: ({ context, parameters }, toolContext) =>
+			withHeartbeat(toolContext.progress, `Waiting for NiFi to set parameters in context ${quoteName(context)}`, setParameters(toolContext, context, parameters)),
 	}),
 ];
 

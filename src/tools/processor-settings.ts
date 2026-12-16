@@ -1,6 +1,7 @@
 import { describeError, getGroupFlow, type NiFiClient } from 'nifi-analyzer';
 import { z } from 'zod';
 import type { ChangeLog } from '../agent/change-log.js';
+import { withHeartbeat } from '../agent/heartbeat.js';
 import { defineTool, type AgentTool, type ToolContext } from '../agent/tool.js';
 import { count, seconds } from '../agent/words.js';
 import { ChangeError, describe, findComponent, hasInvisible, quoteName, shownName, singleLine, type Found } from '../changes/resolve.js';
@@ -75,7 +76,7 @@ export function createProcessorSettingsTools(timing: Timing = TIMING): readonly 
 			description: 'Changes settings of one processor: property values, scheduling, concurrent tasks, durations, bulletin level, comments or auto-terminated relationships. Give only what should change; a property can be named by its name or display name, and null puts it back to its default. A running processor is stopped, changed and started again; a stopped or disabled one stays so.',
 			input: updateFields,
 			changesNiFi: true,
-			run: (args, context) => update(args, context, timing),
+			run: (args, context) => withHeartbeat(context.progress, `Waiting for NiFi to change the settings of ${quoteName(args.processor)}`, update(args, context, timing)),
 		}),
 	];
 }
