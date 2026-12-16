@@ -220,7 +220,7 @@ scripts/export-image.sh linux/arm64     # for ARM servers
 Then, on the other side, with the file, `docker-compose.yml` and `.env` next to each other:
 
 ```bash
-docker load -i nifi-mcp-1.0.0-amd64.tar.gz
+docker load -i nifi-mcp-2.0.0-amd64.tar.gz
 docker compose up -d --no-build
 ```
 

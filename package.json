@@ -1,6 +1,6 @@
 {
 	"name": "nifi-mcp",
-	"version": "1.0.0",
+	"version": "2.0.0",
 	"description": "One MCP tool that answers questions about Apache NiFi and changes it, worked out by a model of your own through vLLM",
 	"type": "module",
 	"private": true,
