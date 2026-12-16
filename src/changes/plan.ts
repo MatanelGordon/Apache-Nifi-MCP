@@ -4,7 +4,7 @@ import { componentBasis, digest, readContents, type Located } from './basis.js';
 import { ensurePort, findEnd, looseEnds, planConnection, relationshipsOf, type CreatedPortInfo, type End, type Side } from './connect.js';
 import { bendsFor, freePosition } from './layout.js';
 import { planImport } from './import.js';
-import { approvalName, ChangeError, describe, findComponent, NOT_FOUND, quoteName, type ComponentKind, type Found } from './resolve.js';
+import { shownName, ChangeError, describe, findComponent, NOT_FOUND, quoteName, type ComponentKind, type Found } from './resolve.js';
 import { capitalize, finishDisabling, planState, StateError, type Action, type StatePlan } from './state.js';
 import { affectedByState, createPathReader, stateDependency, type Effect, type PathReader, type StateDependency } from './state-dependency.js';
 import type { Step, StepOf } from './steps.js';
@@ -15,15 +15,15 @@ export type Created = ReadonlyMap<string, Found>;
 export interface StepResult { readonly text: string; readonly created?: Found }
 
 export interface PlannedStep {
-	/** Shown to the person who approves. */
+	/** What the step does, in words. The change log names a failed step with it. */
 	readonly summary: string;
 	readonly warnings: readonly string[];
 	readonly label: string | null;
-	/** The same request with references and defaults fixed to what the person saw. */
+	/** The same request with references and defaults fixed to what the summary says. */
 	readonly step: Step;
-	/** A digest of everything in NiFi that the approved words rely on. */
+	/** A digest of everything in NiFi that the summary relies on. */
 	readonly basis: string;
-	/** Changes NiFi. Called only for an approved request. */
+	/** Changes NiFi. */
 	run(created: Created): Promise<StepResult>;
 }
 
@@ -40,11 +40,15 @@ interface Draft extends PlannedStep {
 }
 
 const ALIAS = /^\$([a-z][a-z0-9_]*)$/i;
+/** What can be started, stopped, enabled or disabled. */
+export const STATE_KINDS: readonly ComponentKind[] = ['PROCESSOR', 'PROCESS_GROUP', 'INPUT_PORT', 'OUTPUT_PORT', 'CONTROLLER_SERVICE'];
+/** What an arrow can start or end at. */
+export const CONNECT_KINDS: readonly ComponentKind[] = ['PROCESSOR', 'PROCESS_GROUP', 'INPUT_PORT', 'OUTPUT_PORT', 'FUNNEL'];
 
 /**
  * Checks a request against the live flow and describes it. Reads only.
  *
- * Names are resolved to ids here, so what runs later is what was approved, even if a component
+ * Names are resolved to ids here, so what runs is what the summary says, even if a component
  * with the same name appears in between. Planning the returned steps again and comparing `basis`
  * tells whether the components themselves changed.
  */
@@ -147,7 +151,7 @@ async function target(client: NiFiClient, reference: string, kinds: readonly Com
 }
 
 async function planSetState(client: NiFiClient, step: StepOf<'set_state'>, { labels, planned, readPath }: Before): Promise<Draft> {
-	const component = await target(client, step.component, ['PROCESSOR', 'PROCESS_GROUP', 'INPUT_PORT', 'OUTPUT_PORT', 'CONTROLLER_SERVICE'], labels);
+	const component = await target(client, step.component, STATE_KINDS, labels);
 	const { known } = component;
 	if (known) {
 		const affects = await affectedByState(client, known);
@@ -273,9 +277,8 @@ async function planCreatePort(client: NiFiClient, step: StepOf<'create_port'>, l
 }
 
 async function planConnect(client: NiFiClient, step: StepOf<'connect'>, { labels, planned }: Before): Promise<Draft> {
-	const kinds: readonly ComponentKind[] = ['PROCESSOR', 'PROCESS_GROUP', 'INPUT_PORT', 'OUTPUT_PORT', 'FUNNEL'];
-	const from = await target(client, step.from, kinds, labels);
-	const to = await target(client, step.to, kinds, labels);
+	const from = await target(client, step.from, CONNECT_KINDS, labels);
+	const to = await target(client, step.to, CONNECT_KINDS, labels);
 	const [fromPort, toPort] = await Promise.all([
 		choosePort(client, from, 'source', step.from_port, step.create_missing_ports, labels, planned),
 		choosePort(client, to, 'destination', step.to_port, step.create_missing_ports, labels, planned),
@@ -289,7 +292,7 @@ async function planConnect(client: NiFiClient, step: StepOf<'connect'>, { labels
 		const label = end.known ? `group ${quoteName(end.known.name)}${end.known.showId ? ` (id ${end.known.id})` : ''}` : end.text;
 		return { label: `${label} (${prefix}${word} port ${quoteName(port.name)})`, canvasId: end.known ? await canvasOfGroup(client, end.known.id) : null };
 	};
-	// With both ends known, problems surface now instead of after the approval.
+	// With both ends known, problems surface now instead of half way through a run.
 	const preview = from.known && to.known && !fromPort.open && !toPort.open ? await planConnection(client, from.known, to.known, resolved) : null;
 	const relationships = preview?.relationships ?? (from.known ? await relationshipsOf(client, from.known, step.relationships) : step.relationships ?? []);
 	const source = preview?.source ?? await show(from, 'source', fromPort);
@@ -319,7 +322,7 @@ async function planConnect(client: NiFiClient, step: StepOf<'connect'>, { labels
 				? [{ group: to, kind: 'INPUT_PORT' as const, name: toPort.name }] : []),
 		],
 		async run(created) {
-			// What was approved is done as it was shown, also if the ports of a group changed since.
+			// What was planned is done as the summary says, also if the ports of a group changed since.
 			const plan = preview ?? await planConnection(client, from.get(created), to.get(created), { ...resolved, relationships: [...relationships] });
 			const made: CreatedPortInfo[] = [];
 			try {
@@ -402,7 +405,7 @@ async function canvasOfGroup(client: NiFiClient, id: string): Promise<string> {
 }
 
 function pathOf(flow: { readonly path: ReadonlyArray<{ readonly name: string }> }): string {
-	return flow.path.map(crumb => approvalName(crumb.name)).join(' / ');
+	return flow.path.map(crumb => shownName(crumb.name)).join(' / ');
 }
 
 function createdResult(created: Found): StepResult {

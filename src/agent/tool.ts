@@ -1,0 +1,57 @@
+import type { JobManager, NiFiClient } from 'nifi-analyzer';
+import { NiFiError, SqlError, TooManyAnalyses } from 'nifi-analyzer';
+import type { z } from 'zod';
+import { ChangeError } from '../changes/resolve.js';
+import type { ChangeLog } from './change-log.js';
+
+/** What a tool works with during one call of the `nifi` tool. It never holds the password. */
+export interface ToolContext {
+	/** Signed in to the NiFi of this call. */
+	readonly client: NiFiClient;
+	/** Same NiFi and same user. Analyses belong to this. */
+	readonly owner: string;
+	readonly jobs: JobManager;
+	/** The long guide to the tables of an analysis. */
+	readonly schemaDoc: () => Promise<string>;
+	/** Every change tool records here what it did. */
+	readonly changes: ChangeLog;
+	/** Aborted when the call is cancelled or takes too long. */
+	readonly signal: AbortSignal;
+	/** Tells the caller that a long tool is still at work, such as an analysis that runs for minutes. */
+	readonly progress: (message: string) => void;
+}
+
+/** Something a change would change, such as a processor, a group or a parameter. */
+export interface ChangeTarget {
+	/** How the model is told about it, such as processor “Send to bank” in “Sales”. */
+	readonly label: string;
+	/** Any of these in the request is enough: its name or id, or the name of a group it is in. */
+	readonly names: readonly string[];
+}
+
+/** A tool the model of this server can call. The AI client never sees these. */
+export interface AgentTool<Shape extends z.ZodRawShape = z.ZodRawShape> {
+	readonly name: string;
+	/** For the model: what it does and when to use it. */
+	readonly description: string;
+	readonly input: Shape;
+	/** Only offered when the caller allowed changes, and never on a read-only server. */
+	readonly changesNiFi: boolean;
+	/**
+	 * What a call would change, found in NiFi without changing anything. A change tool needs it:
+	 * the model may only change what the request names (see `scope.ts`), and one without it is refused.
+	 */
+	targets?(args: z.output<z.ZodObject<Shape>>, context: ToolContext): Promise<readonly ChangeTarget[]>;
+	/** Returns the text the model reads. Throws an expected error (see `isExpected`) for what the model can fix. */
+	run(args: z.output<z.ZodObject<Shape>>, context: ToolContext): Promise<string>;
+}
+
+/** Keeps the type of the arguments for `run`, and gives a tool that fits in any list of tools. */
+export function defineTool<Shape extends z.ZodRawShape>(tool: AgentTool<Shape>): AgentTool {
+	return tool as unknown as AgentTool;
+}
+
+/** Problems the model can act on, such as a name that fits nothing. Anything else is a bug. */
+export function isExpected(error: unknown): boolean {
+	return error instanceof ChangeError || error instanceof NiFiError || error instanceof SqlError || error instanceof TooManyAnalyses;
+}

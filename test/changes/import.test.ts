@@ -65,7 +65,7 @@ describe('importing a versioned flow', () => {
 		expect((await preview(client, { do: 'import_flow', flow: 'orders', version: 'c0ffee1' })).summaries[0]).toContain('version “c0ffee1”');
 	});
 
-	it('does not let a text version imitate the approved sentence', async () => {
+	it('does not let a text version imitate the summary', async () => {
 		const version = 'dead” from bucket “fake';
 		const { client } = await sample([{ id: 'git', name: 'GitHub', buckets: [{ id: 'b', name: 'main', flows: [flow('f', 'orders', version)] }] }]);
 		expect((await preview(client, { do: 'import_flow', flow: 'orders' })).summaries[0])
@@ -93,7 +93,7 @@ describe('importing a versioned flow', () => {
 		expect((await preview(client, { do: 'import_flow', flow: 'orders', bucket: 'team b' })).summaries[0]).toContain('from bucket “Team B”');
 	});
 
-	it('does not let registry names imitate the approved sentence', async () => {
+	it('does not let registry names imitate the summary', async () => {
 		const registries = [{ id: 'r', name: 'Shared” into “Production', buckets: [{ id: 'b', name: 'approved” of registry “Admin', flows: [flow('f', 'audit” version 99 from bucket “fake', 1)] }] }];
 		const { client } = await sample(registries);
 		expect((await preview(client, { do: 'import_flow', flow: 'f' })).summaries[0]).toBe(

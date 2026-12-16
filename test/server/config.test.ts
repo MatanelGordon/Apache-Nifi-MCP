@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { APP_VERSION, loadConfig, PROJECT_ROOT } from '../../src/config.js';
+import { APP_VERSION, loadConfig, PROJECT_ROOT, SETTING_NAMES } from '../../src/config.js';
 
+const VLLM_URL = 'http://vllm:8000/v1';
 const TOKEN = 'a-test-token-of-length';
 const problem = (env: NodeJS.ProcessEnv): string => {
 	try {
@@ -14,37 +15,74 @@ const problem = (env: NodeJS.ProcessEnv): string => {
 };
 
 describe('the settings', () => {
-	it('have safe defaults: changes are approved on the page, next to the port of the analyzer', () => {
-		expect(loadConfig({})).toMatchObject({ port: 3001, nifi: { url: undefined, verifyTls: false }, mcp: { token: undefined, readOnly: false, approval: 'web' } });
+	it('have safe defaults: only this computer, no changes without the caller asking, next to the port of the analyzer', () => {
+		expect(loadConfig({ VLLM_URL })).toMatchObject({
+			port: 3001, host: '127.0.0.1', trustProxy: false,
+			nifi: { verifyTls: false, caFile: undefined },
+			vllm: { url: VLLM_URL, token: undefined, model: undefined },
+			agent: { maxSteps: 30, timeoutMs: 600_000 },
+			mcp: { authToken: undefined, readOnly: false, changeScope: 'named' },
+		});
 	});
 
 	it('are those of the analyzer and its own', () => {
 		expect(loadConfig({
-			PORT: '8088', NIFI_URL: 'https://nifi:8443', NIFI_USERNAME: 'admin', NIFI_PASSWORD: 'x', MCP_TOKEN: TOKEN, MCP_READ_ONLY: '1', MCP_APPROVAL: 'auto',
-		})).toMatchObject({ port: 8088, nifi: { url: 'https://nifi:8443', username: 'admin' }, mcp: { token: TOKEN, readOnly: true, approval: 'auto' } });
+			VLLM_URL, VLLM_TOKEN: 'vllm-key', VLLM_MODEL: 'Qwen/Qwen3-32B', AGENT_MAX_STEPS: '12', AGENT_TIMEOUT_SECONDS: '90.5',
+			MCP_AUTH_TOKEN: TOKEN, MCP_READ_ONLY: '1', MCP_CHANGE_SCOPE: 'any', PORT: '8088', HOST: '0.0.0.0', TRUST_PROXY: 'true',
+		})).toMatchObject({
+			port: 8088, host: '0.0.0.0', trustProxy: true,
+			vllm: { url: VLLM_URL, token: 'vllm-key', model: 'Qwen/Qwen3-32B' },
+			agent: { maxSteps: 12, timeoutMs: 90_500 },
+			mcp: { authToken: TOKEN, readOnly: true, changeScope: 'any' },
+		});
 	});
 
-	it.each([['PORT', '70000'], ['NIFI_VERIFY_TLS', 'maybe'], ['MCP_READ_ONLY', 'ture'], ['MCP_APPROVAL', 'never'], ['MCP_TOKEN', 'short']])('are refused with the name of the wrong one (%s=%s)', (name, value) => {
-		expect(problem({ [name]: value })).toMatch(new RegExp(`^Invalid settings:\n  ${name}: `));
+	it('need the address of vLLM', () => {
+		expect(problem({})).toBe('Invalid settings:\n  VLLM_URL: is required: the address of the OpenAI-compatible API of vLLM, such as http://vllm:8000/v1');
 	});
 
-	it('do not accept a fixed key without a NiFi it could be for', () => {
-		expect(problem({ MCP_TOKEN: TOKEN })).toContain('MCP_TOKEN: also needs NIFI_URL');
+	it.each([
+		['VLLM_URL', 'vllm:8000', 'must be an http:// or https:// address'],
+		['VLLM_URL', 'ftp://vllm/v1', 'must be an http:// or https:// address'],
+		['VLLM_URL', 'http://user:secret@vllm:8000/v1', 'must not contain a login. Put the token into VLLM_TOKEN.'],
+		['AGENT_MAX_STEPS', '0', ''],
+		['AGENT_MAX_STEPS', '2.5', ''],
+		['AGENT_TIMEOUT_SECONDS', '-1', ''],
+		['MCP_AUTH_TOKEN', 'short', 'must have at least 16 characters'],
+		['MCP_READ_ONLY', 'ture', ''],
+		['MCP_CHANGE_SCOPE', 'everything', 'must be named \\(the model changes only what the request names\\) or any'],
+		['PORT', '70000', ''],
+		['NIFI_VERIFY_TLS', 'maybe', ''],
+	])('are refused with the name of the wrong one (%s=%s)', (name, value, message) => {
+		expect(problem({ VLLM_URL, [name]: value })).toMatch(new RegExp(`^Invalid settings:\n  ${name}: ${message.replaceAll('.', '\\.')}`));
+	});
+
+	it('refuse the token of earlier versions, instead of leaving the server open', () => {
+		const said = problem({ VLLM_URL, MCP_TOKEN: 'something-long-enough' });
+		expect(said).toBe('Invalid settings:\n  MCP_TOKEN: is no longer used. Set MCP_AUTH_TOKEN instead.');
+	});
+
+	it('ignore the address and login of NiFi of earlier versions, which now come with every call', () => {
+		expect(loadConfig({ VLLM_URL, NIFI_URL: 'not even an address', NIFI_USERNAME: 'admin', NIFI_PASSWORD: 'x' })).toEqual(loadConfig({ VLLM_URL }));
 	});
 
 	// Docker Compose passes a variable that is not set as empty text.
-	it.each(['PORT', 'NIFI_URL', 'MCP_TOKEN', 'MCP_READ_ONLY', 'MCP_APPROVAL'])('take an empty %s as not set', name => {
-		expect(loadConfig({ [name]: '' })).toEqual(loadConfig({}));
+	it.each(['PORT', 'VLLM_TOKEN', 'VLLM_MODEL', 'AGENT_MAX_STEPS', 'MCP_AUTH_TOKEN', 'MCP_READ_ONLY', 'MCP_CHANGE_SCOPE', 'MCP_TOKEN'])('take an empty %s as not set', name => {
+		expect(loadConfig({ VLLM_URL, [name]: ' ' })).toEqual(loadConfig({ VLLM_URL }));
 	});
 
-	it('can all be set with Docker Compose', () => {
+	it('can all be set with Docker Compose, except those the image sets itself', () => {
 		const compose = readFileSync(path.join(PROJECT_ROOT, 'docker-compose.yml'), 'utf8');
-		const documented = readFileSync(path.join(PROJECT_ROOT, 'README.md'), 'utf8').split('\n')
-			// The image sets these itself, and the README has to say that they are for running without it.
-			.filter(line => !line.includes('| Without Docker: '))
-			.flatMap(line => /^\| (`[A-Z_`, ]+) \|/.exec(line)?.[1]?.replaceAll('`', '').split(', ') ?? []);
-		expect(documented).toContain('MCP_READ_ONLY');
-		expect(documented.filter(name => !compose.includes(`\${${name}:-`))).toEqual([]);
+		const dockerfile = readFileSync(path.join(PROJECT_ROOT, 'Dockerfile'), 'utf8');
+		const setByImage = ['PORT', 'HOST', 'DATA_DIR'];
+		expect(setByImage.every(name => dockerfile.includes(` ${name}=`))).toBe(true);
+		expect(SETTING_NAMES.filter(name => !setByImage.includes(name) && !compose.includes(`${name}: \${${name}:-`))).toEqual([]);
+		expect(SETTING_NAMES).toEqual(expect.arrayContaining(['VLLM_URL', 'MCP_AUTH_TOKEN', 'MCP_READ_ONLY']));
+	});
+
+	it('publish the port in Docker Compose to this computer only', () => {
+		const compose = readFileSync(path.join(PROJECT_ROOT, 'docker-compose.yml'), 'utf8');
+		expect(compose).toContain('- "127.0.0.1:${NIFI_MCP_PORT:-3001}:3001"');
 	});
 
 	it('know this program, not the analyzer inside it', () => {

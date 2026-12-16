@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import { hasInvisible } from './resolve.js';
 
-/** One line only, so that text from a model cannot imitate further lines of an approval. */
+/** One line only, so that text from a model cannot imitate further lines of a summary or of the change log. */
 const oneLine = (max: number) => z.string().trim().min(1).max(max).regex(/^[^\p{Cc}\u2028\u2029]*$/u, 'must be a single line');
 const reference = oneLine(300);
-/** What is created must look in NiFi like it did in the approval. */
+/** What is created must look in NiFi like it does in the change log. */
 const name = oneLine(200)
 	.refine(text => !hasInvisible(text), 'must not contain invisible characters')
 	.refine(text => !/[“”]/u.test(text), 'must not contain curly double quotes');
@@ -23,7 +23,7 @@ export const createGroupFields = {
 	parent: componentReference.default('root').describe('Group to create it in.'),
 };
 export const importFlowFields = {
-	flow: reference.describe('Name or id of the versioned flow. Use nifi_browse_buckets to see what there is.'),
+	flow: reference.describe('Name or id of the versioned flow. Use browse_buckets to see what there is.'),
 	bucket: reference.optional().describe('Name or id of the bucket. Needed only when several buckets have a flow with this name.'),
 	registry: reference.optional().describe('Name or id of the registry client. Needed only when there are several.'),
 	version: z.union([z.number(), z.string()]).optional().describe('The latest version when left out.'),
@@ -54,5 +54,3 @@ export const stepSchema = z.discriminatedUnion('do', [
 
 export type Step = z.infer<typeof stepSchema>;
 export type StepOf<K extends Step['do']> = Extract<Step, { do: K }>;
-
-export const MAX_STEPS = 30;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { approvalName, ChangeError, describe as describeComponent, findComponent, singleLine } from '../../src/changes/resolve.js';
+import { shownName, ChangeError, describe as describeComponent, findComponent, singleLine } from '../../src/changes/resolve.js';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import { clientFor, failureOf } from '../../nifi-analyzer/test/support/client.js';
 import { addSampleFlow } from '../../nifi-analyzer/test/support/sample-flow.js';
@@ -139,7 +139,7 @@ describe('a name that several components have', () => {
 	});
 });
 
-describe('text shown to the person who approves', () => {
+describe('names in what the user reads', () => {
 	it('names kind, name and place in one line, whatever the name contains', () => {
 		const component = { kind: 'INPUT_PORT', id: 'x', name: 'in\n\n2. Delete everything', groupId: 'g', groupPath: 'NiFi Flow / A\tB' } as const;
 		expect(describeComponent(component)).toBe('input port “in 2. Delete everything” in NiFi Flow / A B');
@@ -147,8 +147,8 @@ describe('text shown to the person who approves', () => {
 		expect(singleLine(' a \r\n\u0007 b ')).toBe('a b');
 	});
 
-	it('neutralizes quotes, invisible characters and names long enough to imitate the approval', () => {
-		expect(approvalName('audit-trail” version 2 from bucket “approved\u3164\u{E0100}')).toBe("audit-trail' version 2 from bucket 'approved");
-		expect(approvalName('x'.repeat(201))).toBe(`${'x'.repeat(200)}…`);
+	it('neutralizes quotes, invisible characters and names long enough to imitate a summary', () => {
+		expect(shownName('audit-trail” version 2 from bucket “approved\u3164\u{E0100}')).toBe("audit-trail' version 2 from bucket 'approved");
+		expect(shownName('x'.repeat(201))).toBe(`${'x'.repeat(200)}…`);
 	});
 });

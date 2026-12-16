@@ -1,82 +1,73 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type * as Config from '../../src/config.js';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
-import { LOGIN } from '../../nifi-analyzer/test/support/client.js';
 import { startApp } from '../support/app.js';
-import type * as AppSupport from '../support/app.js';
 
 const resources = useResources();
-const HOUR_MS = 3_600_000;
+const VLLM_URL = 'http://127.0.0.1:9/v1';
+const JSON_HEADERS = { accept: 'application/json, text/event-stream', 'content-type': 'application/json' };
+const AUTH_TOKEN = 'a-configured-test-token';
 
-afterEach(() => void vi.restoreAllMocks());
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+
+async function request(url: string, init?: RequestInit) {
+	const response = await fetch(url, init);
+	const text = await response.text();
+	return { status: response.status, headers: response.headers, body: JSON.parse(text) as unknown };
+}
 
 describe('the server', () => {
-	it('tells the page its defaults and where changes are approved', async () => {
-		const browser = (await startApp(resources, { NIFI_URL: 'https://nifi.example:8443', NIFI_VERIFY_TLS: 'true' })).browser();
-		expect((await browser.get('/app')).body).toEqual({
-			version: expect.stringMatching(/^\d+\.\d+\.\d+/), defaultUrl: 'https://nifi.example:8443', verifyTlsByDefault: true, approval: 'web',
+	it('answers a health check, without telling what it is built with', async () => {
+		const { url } = await startApp(resources, { VLLM_URL });
+		const health = await request(`${url}/health`);
+		expect(health).toMatchObject({ status: 200, body: { status: 'ok' } });
+		expect(health.headers.get('x-powered-by')).toBeNull();
+	});
+
+	it.each(['/', '/connect', '/api/session', '/mcp/x'])('has nothing at %s, and says where AI clients go', async address => {
+		const { url } = await startApp(resources, { VLLM_URL });
+		expect(await request(`${url}${address}`)).toMatchObject({ status: 404, body: { error: 'Not found. AI clients connect to /mcp.' } });
+	});
+
+	it('answers a request that is not JSON in the words of the protocol', async () => {
+		const { url } = await startApp(resources, { VLLM_URL });
+		expect(await request(`${url}/mcp`, { method: 'POST', headers: JSON_HEADERS, body: '{"jsonrpc":' })).toMatchObject({
+			status: 400, body: { jsonrpc: '2.0', error: { code: -32700 }, id: null },
 		});
-		expect(await browser.fetch('/health')).toMatchObject({ status: 200, body: { status: 'ok' } });
 	});
 
-	it('serves the page for every address of it, but never in place of the API or the AI endpoint', async () => {
-		const root = resources.tempDir();
-		mkdirSync(path.join(root, 'dist', 'web'), { recursive: true });
-		writeFileSync(path.join(root, 'dist', 'web', 'index.html'), '<title>NiFi MCP</title>');
-		vi.resetModules();
-		vi.doMock('../../src/config.js', async original => ({ ...await original<typeof Config>(), PROJECT_ROOT: root }));
-		try {
-			const support = await import('../support/app.js') as typeof AppSupport;
-			const browser = (await support.startApp(resources)).browser();
-			for (const address of ['/', '/changes', '/connect']) expect(await browser.fetch(address)).toMatchObject({ status: 200, body: '<title>NiFi MCP</title>' });
-			expect((await browser.fetch('/api/nope')).headers.get('content-type')).toContain('json');
-			expect((await browser.fetch('/mcp')).status).toBe(401);
-		} finally {
-			vi.doUnmock('../../src/config.js');
-			vi.resetModules();
-		}
-	});
-});
-
-describe('a session', () => {
-	it.each(['/session', '/changes', '/mcp-token'])('is needed for %s', async address => {
-		expect(await (await startApp(resources)).browser().get(address)).toMatchObject({ status: 401, body: { kind: 'signed-out' } });
+	it('refuses a request that is too large', async () => {
+		const { url } = await startApp(resources, { VLLM_URL });
+		const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { padding: 'x'.repeat(1_100_000) } });
+		expect(await request(`${url}/mcp`, { method: 'POST', headers: JSON_HEADERS, body })).toMatchObject({
+			status: 413, body: { jsonrpc: '2.0', error: { code: -32600, message: 'request entity too large' }, id: null },
+		});
 	});
 
-	it('is needed to approve something or to get a key', async () => {
-		const browser = (await startApp(resources)).browser();
-		const replies = [await browser.post('/changes/x', { decision: 'approve' }), await browser.post('/mcp-token'), await browser.delete('/mcp-token')];
-		expect(replies.map(reply => reply.status)).toEqual([401, 401, 401]);
+	it.each(['0.0.0.0', '::', '192.168.1.20', 'nifi-mcp.example.com'])('warns once at start when it listens on %s without a token', async host => {
+		const warned = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		await startApp(resources, { VLLM_URL, HOST: host, PORT: '3456' });
+		expect(warned.mock.calls).toEqual([[
+			`Warning: NiFi MCP listens on ${host} without MCP_AUTH_TOKEN. Anyone who can reach port 3456 can use this server, and every NiFi it can reach. `
+			+ 'Set MCP_AUTH_TOKEN, or publish the port only on 127.0.0.1, as docker-compose.yml does.',
+		]]);
 	});
 
-	it('does not stay open because a forgotten tab keeps looking for changes', async () => {
-		const [nifi, app] = [await resources.nifi({ login: LOGIN }), await startApp(resources)];
-		const browser = app.browser();
-		await browser.signIn(nifi);
-		const start = Date.now();
-		const later = (hours: number) => vi.spyOn(Date, 'now').mockReturnValue(start + hours * HOUR_MS);
-		later(7);
-		expect((await browser.get('/changes')).status).toBe(200);
-		later(13);
-		expect((await browser.get('/changes')).status).toBe(401);
+	it.each([
+		['this computer only', { HOST: '127.0.0.1' }],
+		['localhost', { HOST: 'localhost' }],
+		['the IPv6 loopback', { HOST: '::1' }],
+		['another loopback address', { HOST: '127.0.0.2' }],
+		['a token', { HOST: '0.0.0.0', MCP_AUTH_TOKEN: AUTH_TOKEN }],
+	])('does not warn with %s', async (_, env) => {
+		const warned = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		await startApp(resources, { VLLM_URL, ...env });
+		expect(warned).not.toHaveBeenCalled();
 	});
 
-	it('lives in a cookie of its own, because the analyzer may run on the same computer', async () => {
-		const [nifi, app] = [await resources.nifi({ login: LOGIN }), await startApp(resources)];
-		const browser = app.browser();
-		await browser.signIn(nifi);
-		expect([...browser.cookies.keys()]).toEqual(['nifi_mcp_session']);
-	});
-});
-
-describe('a request forged by another site', () => {
-	it('cannot approve anything or create a key, because it lacks the header only the own page can set', async () => {
-		const [nifi, app] = [await resources.nifi({ login: LOGIN }), await startApp(resources)];
-		const browser = app.browser();
-		await browser.signIn(nifi);
-		const init = { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"decision":"approve"}' };
-		for (const address of ['/api/changes/x', '/api/mcp-token']) expect(await browser.fetch(address, init)).toMatchObject({ status: 403, body: { kind: 'invalid' } });
+	it('believes the proxy in front of it only when told to', async () => {
+		const { url } = await startApp(resources, { VLLM_URL, TRUST_PROXY: 'true' });
+		expect((await request(`${url}/health`, { headers: { 'x-forwarded-for': '10.0.0.1' } })).status).toBe(200);
 	});
 });

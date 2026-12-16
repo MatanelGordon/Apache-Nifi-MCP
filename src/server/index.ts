@@ -5,9 +5,9 @@ import { createApp } from './app.js';
 serve({
 	loadConfig,
 	createApp,
-	greeting: ({ mcp }, address) => [
+	greeting: ({ mcp, vllm }, address) => [
 		`NiFi MCP ${APP_VERSION} is ready.`,
-		`Approve changes and create keys on ${address}`,
-		`AI clients connect to ${address}/mcp${mcp.readOnly ? ' (read-only)' : ''}`,
+		`AI clients connect to ${address}/mcp${mcp.readOnly ? ' (read-only)' : ''}${mcp.authToken ? ' with the token of MCP_AUTH_TOKEN' : ''}`,
+		`The model is reached at ${new URL(vllm.url).host}`,
 	].join('\n'),
 });

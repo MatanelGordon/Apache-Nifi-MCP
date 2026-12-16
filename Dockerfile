@@ -15,6 +15,7 @@ ENV NODE_ENV=production HOST=0.0.0.0 PORT=3001 DATA_DIR=/data
 WORKDIR /app
 COPY --from=build /out ./
 # Lets an AI client that can only start programs use: docker exec -i <container> nifi-mcp
+# It runs the same server in its own process, with the settings of the container.
 RUN chmod +x dist/app/mcp/stdio.js \
 	&& ln -s /app/dist/app/mcp/stdio.js /usr/local/bin/nifi-mcp \
 	&& mkdir /data && chown node:node /data

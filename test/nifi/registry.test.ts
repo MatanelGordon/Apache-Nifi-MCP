@@ -39,4 +39,21 @@ describe('NiFi Registry', () => {
 		expect(await listFlows(client, 'r', 'b')).toEqual([{ id: 'f', name: 'f', description: '' }]);
 		expect(await listFlowVersions(client, 'r', 'b', 'f')).toEqual([{ version: 1, createdAt: 0, author: '', comments: '' }]);
 	});
+
+	it('takes registry clients in what NiFi 1 and 2 call them, and those it may not see', async () => {
+		const nifi = await resources.nifi();
+		nifi.fail({ path: /^\/flow\/registries$/, contentType: 'application/json', body: JSON.stringify({ registries: [
+			{ id: 'one', registry: { name: 'Old', type: 'org.apache.nifi.registry.NifiRegistryFlowRegistryClient' } },
+			{ component: { id: 'two', name: 'New' } },
+			{},
+		] }) });
+		nifi.fail({ path: /buckets$/, contentType: 'application/json', body: JSON.stringify({ buckets: [{ bucket: { id: 'inner', name: 'Team' } }, {}] }) });
+		const client = clientFor(nifi);
+		expect(await listRegistryClients(client)).toEqual([
+			{ id: 'one', name: 'Old', type: 'NifiRegistryFlowRegistryClient' },
+			{ id: 'two', name: 'New', type: '' },
+			{ id: '', name: 'No permission to view', type: '' },
+		]);
+		expect(await listBuckets(client, 'one')).toEqual([{ id: 'inner', name: 'Team' }, { id: '', name: 'No permission to view' }]);
+	});
 });

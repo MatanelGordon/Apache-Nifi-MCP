@@ -23,5 +23,4 @@ package `nifi-analyzer`, through what its `src/index.ts` exports.
 - While developing, `tsconfig.json` and `aliases.ts` point the package to its
   source. A build uses its compiled package. Both must not mix in one process, because
   each would have its own `NiFiError` class.
-- The web page shares the components and styles of the analyzer's page.
-- Only the analyzer reads. Everything that changes NiFi stays here (ADR-0001).
+- Only the analyzer reads. Everything that changes NiFi stays here (ADR-0003).

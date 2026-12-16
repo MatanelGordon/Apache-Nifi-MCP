@@ -1,61 +1,212 @@
 # NiFi MCP
 
-Lets Claude and other AI clients work with your Apache NiFi in plain words: find out why a flow is slow, follow a FlowFile, and start, stop, build and connect things. Nothing in NiFi changes until a person approves it.
+Lets Claude and other AI clients work with your Apache NiFi in plain words: find out why a flow is slow, follow a FlowFile, start and stop things, change parameters, processor settings and versions.
+
+The AI client sees one tool, `nifi`. It sends the address of NiFi, a login and a request in plain words. A model of your own, served by [vLLM](https://docs.vllm.ai), does the work inside the server: it picks among about thirty NiFi tools, runs analyses and SQL, makes the changes that were asked for, and answers in a few sentences. The AI client never sees the tool list, the SQL or the raw answers of NiFi, so it spends few tokens.
 
 Works with NiFi 1.x and 2.x, on one server or a cluster, and needs no internet access.
 
 > **You:** Why is the Deliver group slow, and can you fix it?
 >
-> **Claude:** “Slow enrich” is the bottleneck. The queue in front of it is full, and that holds up everything before it. It runs one task at a time, so raise its concurrent tasks in NiFi. Until then I can stop “Generate orders”, so that the queue can empty. Please approve that on the Changes page.
-
-![The page Changes, where two requests of an AI client wait for approval](docs/images/changes.png)
+> **Claude** calls `nifi` with *“Why is the group Deliver slow?”*, and gets back:
+>
+> “Slow enrich” in Deliver is the bottleneck. The queue “to enrich” in front of it is full, 50 of 50 FlowFiles, and that holds up everything before it. It runs one task at a time.
+>
+> Nothing was changed in NiFi.
+>
+> **Claude:** “Slow enrich” is the bottleneck: it runs one task at a time. Shall I give it four?
 
 It is built on [NiFi Analyzer](https://github.com/MatanelGordon/nifi-analyzer), which is included as a git submodule and does the analyzing.
 
 ## What it can do
 
-| On its own | Only after you approve |
+| Read | Change, only with `allow_changes` |
 |---|---|
-| Find components by name, read their settings, state and errors | Start, stop, enable and disable processors, ports, process groups and controller services |
-| Read queues, throughput, history and messages | Create process groups and ports |
-| Follow a FlowFile through the flow | Import a flow from a NiFi Registry bucket |
-| Analyze a flow: what is slow, full, failing or invalid | Draw connections between processors, ports, funnels and process groups |
-| Query the result of an analysis with SQL | Several of these as one plan, approved once |
-| List buckets, flows and versions | |
+| Find components by name, type, comment or property value | Start, stop, enable and disable processors, ports, process groups and controller services |
+| Read settings, state, errors, queues, throughput and history | Create process groups and ports |
+| Follow FlowFiles through the flow (provenance) | Connect processors, ports, funnels and process groups |
+| Analyze a flow: what is slow, full, failing or invalid, and query the result with SQL | Import a flow from a NiFi Registry bucket |
+| Cluster nodes, their heartbeats and history, and how the work is spread over them | Set parameters: change a value, or add a parameter |
+| Parameter contexts, processor settings, versioned groups and their local changes | Change processor settings: properties, scheduling, concurrent tasks, comments and more |
+| Registries, buckets, flows and versions | Change a versioned process group to another version |
 
-It cannot delete components, empty queues or edit properties.
+It cannot delete components or parameters, empty queues, change cluster settings, add processors, or commit local changes to a registry. Asked for one of these, it says so.
 
-Components go by name or path, such as `Deliver / Slow enrich`. Nobody has to look up ids, revisions or positions: the server finds them, places new components in a free spot, and waits until NiFi has really carried out a change.
+Components go by name or path, such as `Deliver / Slow enrich`. Nobody has to look up ids or revisions. When a name fits several components, the model names them and asks which one is meant. Every change is checked against the live flow first. A start, stop, enable or disable is read back until NiFi reports it, and asked for again when it did not take, three times at most.
 
 ## Start
 
-### 1. Run the server
+### 1. Run vLLM
+
+The model needs to call tools on its own. Start vLLM with `--enable-auto-tool-choice`, the `--tool-call-parser` that fits the model, and enough context: 32k tokens at least, because NiFi answers are long.
+
+```bash
+vllm serve Qwen/Qwen3-32B --enable-auto-tool-choice --tool-call-parser hermes --max-model-len 32768 --api-key "$VLLM_TOKEN"
+```
+
+Choose a model that is good at tool calling. A weak model calls tools badly, and gives weak answers. The parser for each model family is in the vLLM documentation under *Tool Calling*: `hermes` for Qwen, `llama3_json` for Llama 3, `mistral` for Mistral.
+
+### 2. Run the server
 
 ```bash
 git clone --recurse-submodules https://github.com/MatanelGordon/Apache-Nifi-MCP.git
 cd Apache-Nifi-MCP
+```
+
+Put the settings for vLLM into a file called `.env` next to `docker-compose.yml`:
+
+```bash
+VLLM_URL=http://host.docker.internal:8000/v1   # vLLM on this computer. The default, so it can be left out
+VLLM_TOKEN=the --api-key of vLLM                # if it has one
+VLLM_MODEL=Qwen/Qwen3-32B                       # the first model vLLM serves, when left out
+```
+
+Then:
+
+```bash
 docker compose up -d
 ```
 
-Already cloned without the submodule? Run `git submodule update --init`.
+The server listens on <http://localhost:3001/mcp>, for this computer only. Already cloned without the submodule? Run `git submodule update --init`.
 
-### 2. Create a key
-
-Open <http://localhost:3001>, and sign in with the address, username and password you use for NiFi itself. Then create a key on the page **Connect AI**.
-
-When NiFi runs on the same computer, its address is `https://localhost:8443`, as in the browser. Docker Compose takes care that `localhost` is your computer and not the container.
+When vLLM runs elsewhere, `VLLM_URL` is its address, such as `http://gpu-server:8000/v1`. It ends in `/v1`.
 
 ### 3. Connect your AI client
 
-The page shows the settings for each client. For Claude Code it is one command:
+For Claude Code:
 
 ```bash
-claude mcp add --transport http nifi http://localhost:3001/mcp --header "Authorization: Bearer YOUR_KEY"
+claude mcp add --transport http nifi http://localhost:3001/mcp
 ```
 
-For a client that can only start programs, use `docker exec -i -e NIFI_MCP_TOKEN=YOUR_KEY nifi-mcp nifi-mcp`.
+With `MCP_AUTH_TOKEN` set, add the token:
 
-Then ask something: “Why is my flow slow?”
+```bash
+claude mcp add --transport http nifi http://localhost:3001/mcp --header "Authorization: Bearer YOUR_TOKEN"
+```
+
+An analysis of a large flow can take minutes. If Claude Code gives up on a call too early, raise its time-out for MCP tools, in milliseconds, above `AGENT_TIMEOUT_SECONDS`:
+
+```bash
+MCP_TOOL_TIMEOUT=660000 claude
+```
+
+For a client that can only start programs (stdio), the container has the same server as a program. It uses the settings of the container:
+
+```bash
+claude mcp add nifi -- docker exec -i nifi-mcp nifi-mcp
+```
+
+Then ask something, with the address and login of NiFi: “Why is my flow slow? NiFi is at https://nifi.example.com:8443, user alice, password …”.
+
+When NiFi runs on the same computer, its address is `https://localhost:8443`, as in the browser. Docker Compose takes care that `localhost` is your computer and not the container.
+
+## The `nifi` tool
+
+| Field | Type | Meaning |
+|---|---|---|
+| `nifi` | URL | Address of NiFi as in the browser, such as `https://nifi.example.com:8443/nifi`. `localhost` leads to `LOCALHOST_ADDRESS` |
+| `user` | text | NiFi username. Empty for a NiFi without login |
+| `password` | text | Password of that user. Empty for a NiFi without login |
+| `request` | text, 1 to 4000 characters | What the user wants, in plain words |
+| `allow_changes` | true or false, default false | True only when the user asked to change NiFi |
+
+```json
+{
+  "nifi": "https://nifi.example.com:8443/nifi",
+  "user": "alice",
+  "password": "…",
+  "request": "Stop everything in the group Deliver.",
+  "allow_changes": true
+}
+```
+
+The answer is the text of the model, and then the list of changes, written by the server from its own log and not by the model:
+
+```text
+All three processors in Deliver are stopped now.
+
+Changes made in NiFi:
+- Stopped 3 components in process group “Deliver” in NiFi Flow
+```
+
+Without changes, the last line is `Nothing was changed in NiFi.` A change that failed halfway is listed too, starting with `Failed:`, because it may have changed something. Problems the user can fix, such as a wrong password, a NiFi that cannot be reached or a vLLM that is down, come back as an error with a plain sentence.
+
+When the client asks for progress, the server reports each step, such as `Step 3: show_group`. Clients that honour progress keep the call alive meanwhile.
+
+## Who decides about changes
+
+**Your AI client's permission prompt is the human check** ([ADR-0003](.adr/0003-changes-run-without-a-separate-approval.md)). The server makes a change within the call, at once. Claude Code asks you before every call of `nifi`, and shows the request and `allow_changes`. Read them before you allow the call.
+
+If you allow the tool permanently (in Claude Code: “Yes, and don't ask again”, or `mcp__nifi__nifi` in the allowed tools), every change runs without asking you.
+
+`allow_changes` is not a permission, because the AI client sets it itself. Only with it does the model inside the server get the change tools. That keeps an instruction hidden in flow data, such as a processor comment or a FlowFile attribute, from turning a question into a change. It does not protect against an AI client that sets `allow_changes` on its own.
+
+Even with `allow_changes`, the model changes only what the request names. Before each change the server checks, in code, that the request mentions the component by its name or id, or a process group that contains it. A parameter counts when the request names it or its context. To act on the whole flow, the request says `root`, `whole flow`, `entire flow` or `everything`. Something new at the top level, such as “create a group Archive”, may be named by its own name, and a flow imported there from the registry by the name of the flow. Anything else is refused, and the model says in its answer what else would need changing. So an instruction hidden in flow data cannot change a component the request did not mention. `MCP_CHANGE_SCOPE=any` switches this check off.
+
+To make sure nothing is ever changed, set `MCP_READ_ONLY=true`. Then the model never gets the change tools, whatever the call says.
+
+NiFi's own permissions apply as well: the server acts as the user of the call.
+
+## Passwords
+
+The NiFi password travels in every call from the AI client, so the client and its conversation see it. Use a NiFi user with only the permissions it needs.
+
+The password is never sent to the model in vLLM. The server signs in to NiFi itself, and the tools of the model use that signed-in client. The server keeps the login in memory only, for 15 minutes after its last use, so that calls in a row do not sign in every time.
+
+After NiFi refuses a username and password, the server does not try the same pair again for 10 minutes, so that a company directory does not lock the account. A corrected password works at once.
+
+## Settings
+
+All are environment variables. Only `VLLM_URL` is required, and Docker Compose sets it for a vLLM on the same computer. With Docker Compose, put them into a file called `.env` next to `docker-compose.yml`. Empty means the default.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `VLLM_URL` | `http://host.docker.internal:8000/v1` with Docker Compose. Required otherwise | The OpenAI-compatible API of vLLM, ending in `/v1`. `http://` or `https://`, without a login in it |
+| `VLLM_TOKEN` | | The `--api-key` of vLLM, sent as `Authorization: Bearer` |
+| `VLLM_MODEL` | The first model vLLM serves | The model to use |
+| `AGENT_MAX_STEPS` | `30` | Rounds of tool calls for one request, 1 to 200. Then the model answers with what it found, and says what is left undone |
+| `AGENT_TIMEOUT_SECONDS` | `600` | The longest time one call may take, up to 86400. Then it stops and says so |
+| `MCP_AUTH_TOKEN` | | A token of at least 16 characters. AI clients then send `Authorization: Bearer <token>` with every request. Only over HTTP |
+| `MCP_READ_ONLY` | `false` | `true`: the model can never change NiFi, whatever the AI client asks |
+| `MCP_CHANGE_SCOPE` | `named` | `named`: a change may touch only what the request names (see [Who decides about changes](#who-decides-about-changes)). `any`: no such check |
+| `NIFI_MCP_PORT` | `3001` | With Docker Compose: the port on this computer |
+| `PORT`, `HOST` | `3001`, `127.0.0.1` | Without Docker: where the server listens. The image listens on `0.0.0.0` inside its container |
+| `NIFI_VERIFY_TLS` | `false`, or `true` with `NIFI_CA_FILE` | Check the certificate of NiFi |
+| `NIFI_CA_FILE` | | Certificate file of your own authority. Switches the check on. With Docker Compose, also remove the `#` in front of `./certs:/certs:ro`, put the file into the folder `certs`, and use `/certs/your-file.pem` |
+| `LOCALHOST_ADDRESS` | `host.docker.internal` with Docker Compose | Where `localhost` in the address of NiFi leads |
+| `DATA_DIR` | `./data` | Without Docker: where analyses are kept. The stdio program outside Docker uses `nifi-mcp` in the temporary folder of the system |
+| `ANALYSIS_TTL_HOURS` | `24` | Analyses are deleted this long after they finish |
+| `MAX_PARALLEL_ANALYSES` | `2` | More wait their turn |
+| `TRUST_PROXY` | `false` | Set to `true` behind a proxy, so that the server believes its `X-Forwarded-For` and `X-Forwarded-Proto` |
+
+Settings that are on or off take `true`, `false`, `1`, `0`, `yes`, `no`, `on` or `off`. A wrong value stops the server at start, with a message that names it. `MCP_TOKEN` of earlier versions is refused: set `MCP_AUTH_TOKEN` instead.
+
+The server itself speaks plain HTTP. If others reach it over a network, publish the port to them, put it behind a proxy with HTTPS, set `MCP_AUTH_TOKEN` and `TRUST_PROXY=true`, because every call carries a NiFi password. The endpoint refuses requests from browsers. When the server listens on an address other than `localhost`, `127.0.0.1` or `::1` without `MCP_AUTH_TOKEN`, it prints a warning at start.
+
+## The tools of the model
+
+The AI client never sees these. The model in vLLM uses them. Without `allow_changes`, and always with `MCP_READ_ONLY=true`, it does not get the tools that change NiFi.
+
+| Tool | What it does |
+|---|---|
+| `overview` | Version, cluster, overall state and the top of the flow |
+| `find` | Finds components by name, id, type, comment or property value |
+| `show_group`, `show_component` | What is in a group; the settings, state and messages of one component or connection |
+| `messages`, `history` | Errors and warnings of the last five minutes; throughput of a processor over time |
+| `trace` | Provenance events: what happened to FlowFiles |
+| `list_services`, `browse_buckets` | Controller services; registries, buckets and flows |
+| `analyze`, `analysis_result` | Runs NiFi Analyzer on a group, and returns its findings |
+| `query`, `query_help` | SQL on the result of an analysis, and its tables |
+| `show_cluster`, `node_status_history`, `component_history_by_node` | Nodes and their state; memory, load and threads of each node over time; how the work of a component is spread over the nodes |
+| `list_parameter_contexts`, `show_parameter_context` | Parameter contexts, their parameters and who uses them. Secret values are never shown |
+| `show_processor_settings` | Every setting and property of one processor, with defaults and allowed values |
+| `list_versioned_groups`, `show_group_version` | Groups under version control, their state, local changes and versions |
+| `set_state` | Changes NiFi: start, stop, enable or disable a component or everything in a group |
+| `create_group`, `create_port`, `connect`, `import_flow` | Changes NiFi: new groups and ports, connections, a flow from a registry |
+| `set_parameters` | Changes NiFi: parameter values. NiFi stops and restarts what uses them by itself |
+| `update_processor_settings` | Changes NiFi: settings of one processor. A running processor is stopped, changed and started again |
+| `change_group_version` | Changes NiFi: a versioned group to another version. A group with local changes is refused |
 
 ## On a network without internet
 
@@ -66,67 +217,14 @@ scripts/export-image.sh                 # for Intel and AMD servers
 scripts/export-image.sh linux/arm64     # for ARM servers
 ```
 
-Then, on the other side, with the file and `docker-compose.yml` next to each other:
+Then, on the other side, with the file, `docker-compose.yml` and `.env` next to each other:
 
 ```bash
-docker load -i nifi-mcp-1.0.0-amd64.tar.gz
+docker load -i nifi-mcp-2.0.0-amd64.tar.gz
 docker compose up -d --no-build
 ```
 
-The server talks to your NiFi and to nothing else.
-
-## How approval works
-
-1. The AI client asks for a change. The server checks it against the live flow first, and refuses what cannot work, with the reason.
-2. The request appears on the page **Changes**, in plain words: *Stop processor “Slow enrich” in NiFi Flow / Deliver*. For a whole group it says how many components, and names the first ones. It waits there for 15 minutes.
-3. You approve or reject it. The server then plans the change once more. If anything came out differently than what you were shown, nothing runs.
-4. The AI client gets the result, step by step.
-
-Only someone signed in to the same NiFi with the same username can approve. A key acts as the NiFi user who created it, so NiFi's own permissions apply as well. Every request and decision is written to the server's log.
-
-A NiFi without a login is different. It cannot tell people apart, and neither can this server: whoever can open its page can approve. Keep the page away from others there, or set `MCP_READ_ONLY=true`.
-
-Some clients can show the question themselves. Set `MCP_APPROVAL=auto` to allow that, if you trust the client to really ask. `MCP_READ_ONLY=true` switches changes off altogether.
-
-## Settings
-
-All are environment variables, and all are optional. With Docker Compose, put them into a file called `.env` next to `docker-compose.yml`.
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `NIFI_MCP_PORT` | `3001` | With Docker Compose: the port on your computer |
-| `PORT`, `HOST` | `3001`, `0.0.0.0` | Without Docker: where the server listens |
-| `NIFI_URL` | | Filled in on the sign-in page |
-| `NIFI_VERIFY_TLS` | `false` | Check NiFi's certificate |
-| `NIFI_CA_FILE` | | Certificate file of your own authority. Switches the check on. With Docker Compose, also remove the `#` in front of `./certs:/certs:ro`, put the file into the folder `certs`, and use `/certs/your-file.pem` |
-| `LOCALHOST_ADDRESS` | `host.docker.internal` with Docker Compose | Where `localhost` in the address of NiFi leads |
-| `MCP_APPROVAL` | `web` | `auto` lets the AI client show the question too |
-| `MCP_READ_ONLY` | `false` | AI clients cannot ask for changes |
-| `MCP_TOKEN` | | A fixed key, at least 16 characters, that survives restarts. It acts as `NIFI_USERNAME` with `NIFI_PASSWORD` at `NIFI_URL`. To approve its changes, sign in as that same user |
-| `DATA_DIR` | `./data` | Without Docker: where analyses are kept |
-| `ANALYSIS_TTL_HOURS` | `24` | Analyses are deleted this long after they finish |
-| `MAX_PARALLEL_ANALYSES` | `2` | More wait their turn |
-| `TRUST_PROXY` | `false` | Set to `true` behind a proxy, so that the server believes its `X-Forwarded-For` and `X-Forwarded-Proto` |
-
-The server itself speaks plain HTTP. If others reach it over a network, put it behind a proxy with HTTPS and set `TRUST_PROXY=true`, because people type their NiFi password into it.
-
-Passwords and keys are only kept in memory. After a restart, people sign in again and create a new key, unless you set `MCP_TOKEN`.
-
-## The tools
-
-| Tool | What it does |
-|---|---|
-| `nifi_overview` | Version, cluster, and the top of the flow |
-| `nifi_find` | Finds components by name, type, comment or property value |
-| `nifi_show_group`, `nifi_show_component` | What is in a group; the settings and state of one component |
-| `nifi_messages`, `nifi_history` | Recent errors and warnings; throughput over time |
-| `nifi_trace` | Provenance events: what happened to FlowFiles |
-| `nifi_list_services`, `nifi_browse_buckets` | Controller services; registries, buckets, flows and versions |
-| `nifi_analyze`, `nifi_analysis_result` | Runs NiFi Analyzer, and returns its findings |
-| `nifi_query`, `nifi_query_help` | SQL on the result of an analysis |
-| `nifi_set_state`, `nifi_create_group`, `nifi_create_port`, `nifi_import_flow`, `nifi_connect` | One change, after approval |
-| `nifi_apply_plan` | Several changes, with one approval |
-| `nifi_change_status` | Whether a change was approved, and what it did |
+vLLM and its model have to be there as well. The server talks to your NiFi and to vLLM, and to nothing else.
 
 ## When something does not work
 
@@ -135,8 +233,13 @@ Passwords and keys are only kept in memory. After a restart, people sign in agai
 | “refused the connection” | Wrong port. Or the container was started without Docker Compose, where `localhost` is the container itself: set `LOCALHOST_ADDRESS` |
 | “refuses requests addressed to” | NiFi only answers to names it knows. Use the name you use in the browser, or add this one to `nifi.web.proxy.host` in `nifi.properties` |
 | “did not accept this username and password” | Use the login of NiFi's own sign-in page. Certificates and single sign-on are not supported |
-| “This key is missing or no longer valid” | The server was restarted, or the key was replaced. Create a new one |
-| “has changed since you were asked”, “is no longer possible” | Somebody changed something in NiFi in the meantime. Nothing was done. Ask for the change again |
+| “Could not reach the model server” | vLLM is not running, or `VLLM_URL` is wrong. From inside the container, `localhost` is the container: use `host.docker.internal` or the name of the vLLM server |
+| “The model server … has no /chat/completions (HTTP 404)” | `VLLM_URL` has to end in `/v1` |
+| “The model server … refused access (HTTP 401)” | `VLLM_TOKEN` is missing or is not the `--api-key` of vLLM |
+| “The model server … refused the request (HTTP 400)” about tool choice | Start vLLM with `--enable-auto-tool-choice` and a `--tool-call-parser` |
+| “took longer than … and was stopped” | Ask for less at a time, or raise `AGENT_TIMEOUT_SECONDS` |
+| “Send the token of MCP_AUTH_TOKEN” | The AI client has to send `Authorization: Bearer <token>` |
+| Answers that miss the point, or tools called wrongly | The model is too weak for tool calling, or its context too short. Try a larger model, or more `--max-model-len` |
 
 ## Development
 
@@ -145,15 +248,19 @@ Needs Node.js 22.12 or newer, and pnpm 10.
 ```bash
 git submodule update --init
 pnpm install
-pnpm dev             # server on 3001, web page with live reload on 5174
-pnpm test            # unit and integration tests, with a simulated NiFi
-pnpm test:coverage
-pnpm test:browser    # drives the page in a real Chrome or Edge
+VLLM_URL=http://localhost:8000/v1 pnpm dev   # server on 3001, restarts on changes
 pnpm typecheck
-pnpm build
+pnpm build                                   # then: VLLM_URL=… pnpm start
 ```
 
-The end-to-end tests run against NiFi 1.28, NiFi 2.2 and a two-node cluster in containers:
+### Tests
+
+```bash
+pnpm test            # unit and integration tests, with a simulated NiFi and a scripted model
+pnpm test:coverage   # the same, and fails below 90 % of lines, statements, functions or branches
+```
+
+The end-to-end tests run every capability against NiFi 1.28, NiFi 2.2 and a two-node cluster in containers:
 
 ```bash
 docker compose -f nifi-analyzer/test/e2e/docker-compose.yml --profile '*' up -d
@@ -161,16 +268,27 @@ pnpm test:e2e
 docker compose -f nifi-analyzer/test/e2e/docker-compose.yml --profile '*' down -v
 ```
 
-Whether AI models understand the tools is tested with real ones, through [OpenRouter](https://openrouter.ai), against the same containers. A script plays the person who approves or rejects, and the model only gets the tools:
+Whether a real model does the right thing is tested separately, against the same containers. The test plays the AI client: it calls `nifi` with plain requests, such as “why is my flow slow?”, a question for SQL, stopping a processor with and without `allow_changes`, setting a parameter, changing a processor property and the version of a group, and a processor comment with an instruction that must not be followed. Then it looks at NiFi itself.
+
+The model is any OpenAI-compatible API that can call tools: your vLLM, or [OpenRouter](https://openrouter.ai) as a stand-in.
 
 ```bash
-export OPENROUTER_API_KEY=...            # never in a file of this repository
-MODELS=openai/gpt-6-luna pnpm test:models
+docker compose -f nifi-analyzer/test/e2e/docker-compose.yml --profile v2 up -d
+
+export MODELS_VLLM_URL=http://localhost:8000/v1     # your vLLM
+pnpm test:models
+
+export MODELS_VLLM_URL=https://openrouter.ai/api/v1 # or OpenRouter
+export MODELS_VLLM_TOKEN=...                        # never in a file of this repository
+export MODELS_VLLM_MODEL=qwen/qwen4-35b-a3b
+pnpm test:models
 ```
 
-This costs money, $0.01 to $0.05 for one cheap model, and sends the made-up data of the containers to OpenRouter. It stops when the key has spent `MODELS_BUDGET` dollars in total (`0.5`). `MODELS` takes several names separated by commas, and `MODELS_NIFI` is `v1`, `v2` or `cluster`. The conversations are kept in `data/models`. Read them too: a model can pass every check and still explain something badly.
+Without `MODELS_VLLM_URL` it is skipped, and `pnpm test` never runs it. `MODELS_VLLM_MODEL` is the first model of the endpoint when left out, and required for OpenRouter. `MODELS_NIFI` is `v1`, `v2` (the default) or `cluster`. Everything NiFi answers is sent to the endpoint, so the test only uses the made-up data of the containers.
 
-To use a newer NiFi Analyzer:
+With OpenRouter it costs money. It stops when the key has spent `MODELS_BUDGET` dollars in total (`0.5`), and prints what the run cost. An endpoint that reports no cost, such as vLLM, gets the token counts instead. Every call is kept in `data/models`. Read them too: a model can pass every check and still explain something badly.
+
+### A newer NiFi Analyzer
 
 ```bash
 git submodule update --remote nifi-analyzer
@@ -179,12 +297,14 @@ pnpm install && pnpm test && git commit -am "chore: update NiFi Analyzer"
 
 | Folder | What is in it |
 |---|---|
-| `src/mcp` | The tools, and the endpoint AI clients connect to |
-| `src/changes` | Plans changes, waits for approval, carries them out |
-| `src/nifi` | What only this server needs from NiFi. `mutations.ts` is the only file that can change it |
-| `src/server` | Web server, keys and JSON API |
-| `web` | The web page (React) |
-| `nifi-analyzer` | NiFi Analyzer: NiFi client, analyses, sign-in, page components |
+| `src/mcp` | The `nifi` tool, and the endpoints AI clients connect to: HTTP and stdio |
+| `src/agent` | The model: the vLLM client, the loop of tool calls, its instructions and the change log |
+| `src/tools` | The tools of the model |
+| `src/changes` | Checks start, stop, create, import and connect against the live flow, and carries them out. A start or stop is read back until NiFi reports it |
+| `src/nifi` | What only this server needs from NiFi. Every change to NiFi starts here |
+| `src/server` | The web server |
+| `nifi-analyzer` | NiFi Analyzer: NiFi client, analyses, sign-in |
+| `test/models` | The test with a real model |
 | `.adr` | Decisions, and why they were made |
 
 ## License

@@ -1,5 +1,5 @@
-# docker compose up -d     starts NiFi MCP on http://localhost:3001
-# See README.md for every setting.
+# docker compose up -d     starts NiFi MCP on http://127.0.0.1:3001/mcp
+# Put values into a file called .env next to this one. Empty means the default. See README.md for every setting.
 services:
   nifi-mcp:
     image: nifi-mcp:latest
@@ -8,19 +8,30 @@ services:
     restart: unless-stopped
     init: true
     ports:
-      - "${NIFI_MCP_PORT:-3001}:3001"
+      # Only this computer can reach it. To serve others, put a proxy with TLS in front and set MCP_AUTH_TOKEN.
+      - "127.0.0.1:${NIFI_MCP_PORT:-3001}:3001"
     environment:
-      # Put values into a file called .env next to this one. Empty means the default.
-      NIFI_URL: ${NIFI_URL:-}
-      NIFI_USERNAME: ${NIFI_USERNAME:-}
-      NIFI_PASSWORD: ${NIFI_PASSWORD:-}
+      # The OpenAI-compatible API of vLLM, ending in /v1. vLLM has to call tools on its own, so start it with
+      # --enable-auto-tool-choice and the --tool-call-parser of its model, such as hermes for Qwen.
+      VLLM_URL: ${VLLM_URL:-http://host.docker.internal:8000/v1}
+      # The --api-key of vLLM, if it has one.
+      VLLM_TOKEN: ${VLLM_TOKEN:-}
+      # The first model that vLLM serves, when empty.
+      VLLM_MODEL: ${VLLM_MODEL:-}
+      # Rounds of tool calls for one request (30), and the most time for one request in seconds (600).
+      AGENT_MAX_STEPS: ${AGENT_MAX_STEPS:-}
+      AGENT_TIMEOUT_SECONDS: ${AGENT_TIMEOUT_SECONDS:-}
+      # AI clients send this as "Authorization: Bearer <token>". At least 16 characters.
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}
+      # true: the model can never change NiFi, whatever the AI client asks.
+      MCP_READ_ONLY: ${MCP_READ_ONLY:-}
+      # named: the model changes only what the request names, so that an instruction hidden in the flow cannot
+      # make it change something else (the default). any: no such check.
+      MCP_CHANGE_SCOPE: ${MCP_CHANGE_SCOPE:-}
       NIFI_VERIFY_TLS: ${NIFI_VERIFY_TLS:-}
       NIFI_CA_FILE: ${NIFI_CA_FILE:-}
       # A NiFi on this same computer is found at https://localhost:8443, as in the browser.
       LOCALHOST_ADDRESS: ${LOCALHOST_ADDRESS:-host.docker.internal}
-      MCP_APPROVAL: ${MCP_APPROVAL:-}
-      MCP_READ_ONLY: ${MCP_READ_ONLY:-}
-      MCP_TOKEN: ${MCP_TOKEN:-}
       ANALYSIS_TTL_HOURS: ${ANALYSIS_TTL_HOURS:-}
       MAX_PARALLEL_ANALYSES: ${MAX_PARALLEL_ANALYSES:-}
       TRUST_PROXY: ${TRUST_PROXY:-}

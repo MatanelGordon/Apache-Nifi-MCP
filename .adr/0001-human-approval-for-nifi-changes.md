@@ -7,7 +7,7 @@ and nothing is sent to NiFi until a person approves it. By default that happens 
 the web page of the server, which the AI client has no access to. With
 `MCP_APPROVAL=auto`, the client may also ask with its own prompt (elicitation).
 
-**Status:** accepted
+**Status:** superseded by ADR-0003 (2026-12-15)
 
 ## Considered options
 

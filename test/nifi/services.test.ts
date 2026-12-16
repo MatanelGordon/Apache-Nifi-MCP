@@ -25,6 +25,18 @@ describe('controller services', () => {
 		nifi.fail({ path: /controller-services/, status: 200, body: '{}', contentType: 'application/json' });
 		expect(await getControllerServices(clientFor(nifi), 'root', { includeAncestors: true, includeDescendants: true })).toEqual([]);
 	});
+
+	it('are listed also when the user may not see them or what uses them', async () => {
+		const nifi = await resources.nifi();
+		nifi.fail({ path: /controller-services/, status: 200, contentType: 'application/json', body: JSON.stringify({ controllerServices: [
+			{ id: 'hidden', parentGroupId: 'g' },
+			{ component: { referencingComponents: [{}] } },
+		] }) });
+		expect(await getControllerServices(clientFor(nifi), 'root', { includeAncestors: true, includeDescendants: true })).toEqual([
+			{ id: 'hidden', name: 'No permission to view', type: 'Unknown', groupId: 'g', state: 'UNKNOWN', validationErrors: [], usedBy: [] },
+			{ id: '', name: 'No permission to view', type: 'Unknown', groupId: null, state: 'UNKNOWN', validationErrors: [], usedBy: [{ id: '', name: 'No permission to view', state: 'UNKNOWN' }] },
+		]);
+	});
 });
 
 describe('the messages of a group', () => {

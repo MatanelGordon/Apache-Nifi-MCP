@@ -1,7 +1,9 @@
-import { describeError, type GroupEntityDto, type NiFiClient, type PortEntityDto, type ProcessorEntityDto, type RunStatus, sleep, toPort, toProcessGroup, toProcessor } from 'nifi-analyzer';
-import { setComponentState, setGroupState, setServiceState, type RunnableKind, type RunState } from '../nifi/mutations.js';
-import { entityBasis, type Entity, type GroupItem, readContents, RESOURCE } from './basis.js';
+import { describeError, type NiFiClient, type RunStatus, sleep } from 'nifi-analyzer';
+import { setComponentState, setGroupState, setServiceState, type RunnableKind } from '../nifi/mutations.js';
+import { entityBasis, type GroupItem, readContents } from './basis.js';
 import { ChangeError, describe, quoteName, type Found } from './resolve.js';
+import { amount, confirm, type Confirmation, type Confirmed, groupResult, oneResult, type Reading, type Target, type Timing, TIMING } from './state-confirm.js';
+import { groupReader, readRunnable, readService, runnableReading, serviceReading } from './state-readings.js';
 
 export type Action = 'start' | 'stop' | 'enable' | 'disable';
 
@@ -13,11 +15,9 @@ export interface StatePlan {
 	readonly warnings: readonly string[];
 	/** What the plan relies on, read together with it. */
 	readonly basis: object;
+	/** Says what NiFi did, once every component reports it. Fails when not a single one got there. */
 	run(): Promise<string>;
 }
-
-const SETTLE_TIMEOUT_MS = 15_000;
-const SETTLE_INTERVAL_MS = 500;
 
 /** Long enough for NiFi to check the settings of a whole group, and short enough for somebody who waits for the plan. */
 const CHECK_TIMEOUT_MS = 3000;
@@ -37,51 +37,53 @@ async function onceChecked<T>(read: () => Promise<T>, isChecking: (now: T) => bo
 	return now;
 }
 
-export function planState(client: NiFiClient, component: Found, action: Action): Promise<StatePlan> {
+const TARGETS: Readonly<Record<Action, Target>> = { start: 'RUNNING', stop: 'STOPPED', enable: 'ENABLED', disable: 'DISABLED' };
+
+/** `timing` of the read-back after the change; only tests shorten it. */
+export function planState(client: NiFiClient, component: Found, action: Action, timing: Timing = TIMING): Promise<StatePlan> {
 	switch (component.kind) {
-		case 'PROCESS_GROUP': return planGroup(client, component, action);
-		case 'CONTROLLER_SERVICE': return planService(client, component, action);
-		case 'PROCESSOR': case 'INPUT_PORT': case 'OUTPUT_PORT': return planRunnable(client, component, component.kind, action);
+		case 'PROCESS_GROUP': return planGroup(client, component, action, timing);
+		case 'CONTROLLER_SERVICE': return planService(client, component, action, timing);
+		case 'PROCESSOR': case 'INPUT_PORT': case 'OUTPUT_PORT': return planRunnable(client, component, component.kind, action, timing);
 		case 'FUNNEL': throw new ChangeError('A funnel has no state. It always passes FlowFiles on.');
 	}
 }
 
-// --- Processors and ports ------------------------------------------------------
-
-interface Runnable { readonly status: RunStatus; readonly problems: readonly string[]; readonly threads: number; readonly basis: object }
-
-async function readRunnable(client: NiFiClient, kind: RunnableKind, id: string): Promise<Runnable> {
-	const entity = await client.get<ProcessorEntityDto & PortEntityDto & Entity>(`/${RESOURCE[kind]}/${id}`);
-	const { status, validationErrors, throughput } = kind === 'PROCESSOR' ? toProcessor(entity, '') : toPort(entity, kind, '');
-	return { status, problems: validationErrors, threads: throughput.activeThreads, basis: entityBasis(kind, id, entity) };
+/** Confirms the change that was just sent. A change NiFi took is done, even when its new state cannot be read. */
+async function confirmed(component: Found, ids: readonly string[], confirmation: Confirmation, timing: Timing, result: (outcome: Confirmed) => string): Promise<string> {
+	let outcome: Confirmed;
+	try {
+		outcome = await confirm(ids, confirmation, timing);
+	} catch (error) {
+		return acceptedButUnreadable(component, error);
+	}
+	return result(outcome);
 }
 
-async function planRunnable(client: NiFiClient, component: Found, kind: RunnableKind, action: Action): Promise<StatePlan> {
-	const { status, problems, basis } = await onceChecked(() => readRunnable(client, kind, component.id), now => now.status === 'Validating');
+// --- Processors and ports ------------------------------------------------------
+
+async function planRunnable(client: NiFiClient, component: Found, kind: RunnableKind, action: Action, timing: Timing): Promise<StatePlan> {
+	const { now: { status, problems }, basis } = await onceChecked(() => readRunnable(client, kind, component.id), ({ now }) => now.status === 'Validating');
 	const text = describe(component);
-	const set = async (state: RunState, until: (now: Runnable) => boolean): Promise<string> => {
-		await setComponentState(client, kind, component.id, state);
-		try {
-			return await settle(component, () => readRunnable(client, kind, component.id), until);
-		} catch (error) {
-			return acceptedButUnreadable(component, error);
-		}
+	const set = async (target: Target): Promise<string> => {
+		const send = (): Promise<void> => setComponentState(client, kind, component.id, target === 'ENABLED' ? 'STOPPED' : target);
+		await send();
+		const read = async (): Promise<readonly Reading[]> => [runnableReading((await readRunnable(client, kind, component.id)).now, target)];
+		return confirmed(component, [component.id], { read, resend: send }, timing, outcome => oneResult(capitalize(text), target, outcome));
 	};
-	// NiFi checks the settings again after a stop, and reports “validating” meanwhile.
-	const isStopped = (now: Runnable): boolean => now.status !== 'Running' && now.status !== 'Validating' && now.threads === 0;
 
 	switch (action) {
 		case 'start':
 			if (status === 'Running') throw new StateError(`${capitalize(text)} is already running.`);
 			if (status === 'Disabled') throw new StateError(`${capitalize(text)} is disabled. Enable it first.`);
 			if (problems.length > 0) throw new StateError(`${capitalize(text)} cannot start until this is fixed:\n${problems.map(p => `- ${p}`).join('\n')}`);
-			return { summary: `Start ${text}`, warnings: [], basis, run: () => set('RUNNING', now => now.status === 'Running') };
+			return { summary: `Start ${text}`, warnings: [], basis, run: () => set('RUNNING') };
 		case 'stop':
 			if (status !== 'Running') throw new StateError(`${capitalize(text)} is not running (${status.toLowerCase()}).`);
-			return { summary: `Stop ${text}`, warnings: [], basis, run: () => set('STOPPED', isStopped) };
+			return { summary: `Stop ${text}`, warnings: [], basis, run: () => set('STOPPED') };
 		case 'enable':
 			if (status !== 'Disabled') throw new StateError(`${capitalize(text)} is not disabled (${status.toLowerCase()}).`);
-			return { summary: `Enable ${text}`, warnings: ['It will be enabled but not started.'], basis, run: () => set('STOPPED', now => now.status !== 'Disabled') };
+			return { summary: `Enable ${text}`, warnings: ['It will be enabled but not started.'], basis, run: () => set('ENABLED') };
 		case 'disable':
 			if (status === 'Disabled') throw new StateError(`${capitalize(text)} is already disabled.`);
 			return {
@@ -89,10 +91,10 @@ async function planRunnable(client: NiFiClient, component: Found, kind: Runnable
 				warnings: [],
 				basis,
 				run: async () => {
-					const disable = (): Promise<string> => set('DISABLED', now => now.status === 'Disabled');
+					const disable = (): Promise<string> => set('DISABLED');
 					// NiFi only disables what has fully stopped, and the state may have changed since the plan.
-					const isRunning = (await readRunnable(client, kind, component.id)).status === 'Running';
-					return isRunning ? finishDisabling(await set('STOPPED', isStopped), disable) : disable();
+					const isRunning = (await readRunnable(client, kind, component.id)).now.status === 'Running';
+					return isRunning ? finishDisabling(await set('STOPPED'), disable) : disable();
 				},
 			};
 	}
@@ -107,25 +109,9 @@ export async function finishDisabling(stopped: string, disable: () => Promise<st
 	}
 }
 
-async function settle(component: Found, read: () => Promise<Runnable>, until: (now: Runnable) => boolean): Promise<string> {
-	const deadline = Date.now() + SETTLE_TIMEOUT_MS;
-	let now = await read();
-	while (!until(now) && Date.now() < deadline) {
-		await sleep(SETTLE_INTERVAL_MS);
-		now = await read();
-	}
-	const state = `${capitalize(describe(component))} is now ${now.status.toLowerCase()}`;
-	return until(now) ? state : `${state}. NiFi accepted the change, but ${now.threads > 0 ? `${now.threads} tasks are still finishing` : 'it has not taken effect yet'}.`;
-}
-
 // --- Process groups --------------------------------------------------------------
 
-const GROUP_STATES = { start: 'RUNNING', stop: 'STOPPED', enable: 'ENABLED', disable: 'DISABLED' } as const;
 type GroupCounts = Readonly<Record<'running' | 'stopped' | 'invalid' | 'disabled', number>>;
-
-async function readGroup(client: NiFiClient, id: string): Promise<GroupCounts> {
-	return toProcessGroup(await client.get<GroupEntityDto>(`/process-groups/${id}`), null);
-}
 
 /** What an action on a whole group is for. Everything else in the group is left alone. */
 const ACTS_ON: Readonly<Record<Action, readonly RunStatus[]>> = {
@@ -133,7 +119,7 @@ const ACTS_ON: Readonly<Record<Action, readonly RunStatus[]>> = {
 };
 const MAX_NAMED = 5;
 
-async function planGroup(client: NiFiClient, component: Found, action: Action): Promise<StatePlan> {
+async function planGroup(client: NiFiClient, component: Found, action: Action, timing: Timing): Promise<StatePlan> {
 	const { items, basis } = await onceChecked(() => readContents(client, component.id), now => now.items.some(item => item.status === 'Validating'));
 	const candidates = items.filter(item => ACTS_ON[action].includes(item.status));
 	const affected = candidates.filter(item => item.mayOperate);
@@ -149,24 +135,20 @@ async function planGroup(client: NiFiClient, component: Found, action: Action): 
 		...(action === 'disable' && counts.running > 0 ? [`${skipped(counts.running, 'running component')}. Stop ${them(counts.running)} first to disable ${them(counts.running)} too.`] : []),
 		...(forbidden.length > 0 ? [`${skipped(forbidden.length, 'component')}, because this NiFi user may not ${action} ${them(forbidden.length)}.`] : []),
 	];
+	const target = TARGETS[action];
 	return {
 		summary: `${capitalize(action)} everything in ${describe(component)}: ${amount(affected.length, 'component')} — ${listNames(affected)}`,
 		warnings,
 		basis,
 		async run() {
-			await setGroupState(client, component.id, GROUP_STATES[action], affected);
-			let after: GroupCounts;
-			try {
-				after = await settleGroup(client, component.id, action, forbidden.length);
-			} catch (error) {
-				return acceptedButUnreadable(component, error);
-			}
-			return `${capitalize(describe(component))} now has ${showCounts(after)} processors and ports`;
+			await setGroupState(client, component.id, target, affected);
+			// Asked again through the group as well: NiFi 2 does not start or stop a component of a stateless group on its own.
+			const confirmation: Confirmation = { read: groupReader(client, component.id, target, affected), resend: one => setGroupState(client, component.id, target, [one]) };
+			return confirmed(component, affected.map(item => item.id), confirmation, timing, outcome => groupResult(describe(component), target, outcome));
 		},
 	};
 }
 
-const amount = (count: number, what: string): string => `${count} ${what}${count === 1 ? '' : 's'}`;
 const skipped = (count: number, what: string): string => `${amount(count, what)} ${count === 1 ? 'is' : 'are'} skipped`;
 const them = (count: number): string => count === 1 ? 'it' : 'them';
 const showCounts = ({ running, stopped, invalid, disabled }: GroupCounts): string => `${running} running, ${stopped} stopped, ${invalid} invalid, ${disabled} disabled`;
@@ -176,29 +158,10 @@ function listNames(items: readonly GroupItem[]): string {
 	return [...shown, ...(items.length > MAX_NAMED ? [`and ${items.length - MAX_NAMED} more`] : [])].join(', ');
 }
 
-/** The components change one after the other, so this waits until only those are left that stay as they are. */
-async function settleGroup(client: NiFiClient, id: string, action: Action, staying: number): Promise<GroupCounts> {
-	const remaining = (c: GroupCounts): number => ({ start: c.stopped, stop: c.running, enable: c.disabled, disable: c.stopped })[action];
-	const deadline = Date.now() + SETTLE_TIMEOUT_MS;
-	let now = await readGroup(client, id);
-	while (remaining(now) > staying && Date.now() < deadline) {
-		await sleep(SETTLE_INTERVAL_MS);
-		now = await readGroup(client, id);
-	}
-	return now;
-}
-
 // --- Controller services -----------------------------------------------------------
 
-interface ServiceDto extends Entity {
-	readonly component?: Entity['component'] & {
-		readonly referencingComponents?: ReadonlyArray<{ readonly component?: { readonly name?: string; readonly state?: string } }>;
-	};
-}
-
-async function planService(client: NiFiClient, component: Found, action: Action): Promise<StatePlan> {
-	const read = (): Promise<ServiceDto> => client.get<ServiceDto>(`/controller-services/${component.id}`);
-	const entity = await read();
+async function planService(client: NiFiClient, component: Found, action: Action, timing: Timing): Promise<StatePlan> {
+	const entity = await readService(client, component.id);
 	const { component: service } = entity;
 	const state = service?.state ?? 'UNKNOWN';
 	const text = describe(component);
@@ -218,18 +181,10 @@ async function planService(client: NiFiClient, component: Found, action: Action)
 		warnings: [],
 		basis: entityBasis(component.kind, component.id, entity),
 		async run() {
-			await setServiceState(client, component.id, wanted);
-			try {
-				const deadline = Date.now() + SETTLE_TIMEOUT_MS;
-				let now = (await read()).component?.state;
-				while (now !== wanted && Date.now() < deadline) {
-					await sleep(SETTLE_INTERVAL_MS);
-					now = (await read()).component?.state;
-				}
-				return `${capitalize(text)} is now ${now?.toLowerCase() ?? 'unknown'}${now === wanted ? '' : '. NiFi accepted the change, but it has not finished.'}`;
-			} catch (error) {
-				return acceptedButUnreadable(component, error);
-			}
+			const send = (): Promise<void> => setServiceState(client, component.id, wanted);
+			await send();
+			const read = async (): Promise<readonly Reading[]> => [serviceReading(component.id, await readService(client, component.id), wanted)];
+			return confirmed(component, [component.id], { read, resend: send }, timing, outcome => oneResult(capitalize(text), wanted, outcome));
 		},
 	};
 }

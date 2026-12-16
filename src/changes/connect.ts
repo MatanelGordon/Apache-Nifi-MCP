@@ -1,7 +1,7 @@
 import { getGroupFlow, type GroupFlow, type NiFiClient, type Port, sleep } from 'nifi-analyzer';
 import { createPort, type ConnectionEnd } from '../nifi/mutations.js';
 import { freePosition } from './layout.js';
-import { approvalName, ChangeError, describe, quoteName, type Found } from './resolve.js';
+import { shownName, ChangeError, describe, quoteName, type Found } from './resolve.js';
 import type { StepOf } from './steps.js';
 
 /** Ports of remote process groups are the only ends of an arrow that cannot be chosen. */
@@ -43,7 +43,7 @@ export async function planConnection(client: NiFiClient, from: Found, to: Found,
 	const existing = canvas.connections.find(c => c.source.id === source.end?.id && c.destination.id === destination.end?.id);
 	return {
 		source, destination, relationships,
-		warnings: existing ? [`There already is a connection between them (${approvalName(existing.name || 'unnamed')}).`] : [],
+		warnings: existing ? [`There already is a connection between them (${shownName(existing.name || 'unnamed')}).`] : [],
 	};
 }
 
