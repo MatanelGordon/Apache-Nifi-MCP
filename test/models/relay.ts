@@ -76,8 +76,9 @@ export async function startRelay(resources: Resources, { url, token, budget }: R
 			return { status: BUDGET_SPENT, type: 'application/json', body: JSON.stringify({ error: { message } }) };
 		}
 		const request = JSON.parse(text) as ChatBody;
-		// Cost in every answer, and only providers that can call tools. Other servers do not know these fields.
-		const body = openRouter ? { ...request, usage: { include: true }, provider: { require_parameters: true } } : request;
+		// Cost in every answer. Other servers do not know this field. OpenRouter already sends a request with
+		// tools only to providers that can call tools; requiring every field as well left some models none.
+		const body = openRouter ? { ...request, usage: { include: true } } : request;
 		const answer = await forward('POST', CHAT, JSON.stringify(body));
 		const completion = parse(answer.body);
 		const reply = completion?.choices?.[0]?.message;
