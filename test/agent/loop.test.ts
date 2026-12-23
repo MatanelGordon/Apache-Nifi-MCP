@@ -142,6 +142,21 @@ describe('the agent', () => {
 		expect(logged).toHaveBeenCalledWith('The tool fail failed:', expect.any(TypeError));
 	});
 
+	it('masks a secret that straddles the cut in a long tool result', async () => {
+		const secret = 'only-for-NiFi';
+		const context = { ...bareContext(), mask: (text: string) => text.replaceAll(secret, '***') };
+		const text = 'x'.repeat(MAX_RESULT_CHARS - 8) + secret;
+		const { vllm, run } = await setUp([{ calls: [{ name: 'echo', arguments: { text } }] }, { text: 'Done.' }], { context });
+		await runAgent(run);
+		expect(toolResults(vllm.requests[1])[0]?.slice(-3)).toBe('***');
+	});
+
+	it.each([1, 2])('masks passwords with spaces before trimming the answer (maxSteps %i)', async maxSteps => {
+		const context = { ...bareContext(), mask: (text: string) => text.replaceAll(' spaced secret ', '***') };
+		const { run } = await setUp([{ calls: [{ name: 'clock' }] }, { text: ' spaced secret ' }], { context, maxSteps });
+		expect(await runAgent(run)).toBe('***');
+	});
+
 	it('cuts a long result and says so', async () => {
 		const { vllm, run } = await setUp([{ calls: [{ name: 'echo', arguments: { text: 'x', times: MAX_RESULT_CHARS + 1 } }, { name: 'echo', arguments: { text: 'y', times: MAX_RESULT_CHARS } }] }, { text: 'Long.' }]);
 		await runAgent(run);

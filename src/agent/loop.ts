@@ -34,7 +34,7 @@ export async function runAgent(run: AgentRun): Promise<string> {
 	for (let step = 1; step <= run.maxSteps; step++) {
 		run.signal.throwIfAborted();
 		const reply = await run.llm.chat(messages, specs, run.signal);
-		const answer = reply.content?.trim();
+		const answer = masked(run.context, reply.content ?? '').trim();
 		if (reply.toolCalls.length === 0 && answer) return answer;
 		if (reply.toolCalls.length === 0) {
 			messages = [...messages, { role: 'assistant', content: reply.content ?? '' }, { role: 'user', content: EMPTY_ANSWER }];
@@ -45,7 +45,7 @@ export async function runAgent(run: AgentRun): Promise<string> {
 			run.signal.throwIfAborted();
 			run.onProgress?.(`Step ${step}: ${call.function.name}`);
 			const content = await callTool(run.tools, call, run.context, scope);
-			messages = [...messages, { role: 'tool', tool_call_id: call.id, name: call.function.name, content: run.context.mask?.(content) ?? content }];
+			messages = [...messages, { role: 'tool', tool_call_id: call.id, name: call.function.name, content: cut(masked(run.context, content)) }];
 		}
 	}
 	return finalAnswer(run, messages);
@@ -59,7 +59,7 @@ async function finalAnswer(run: AgentRun, messages: readonly ChatMessage[]): Pro
 		content: `You have used all ${count(run.maxSteps, 'step')}, so no more tools can be called. Answer the request now with what you found, and say what is left undone.`,
 	};
 	const reply = await run.llm.chat([...messages, last], [], run.signal);
-	return reply.content?.trim() || `The model did not come to an answer within ${count(run.maxSteps, 'step')}.`;
+	return masked(run.context, reply.content ?? '').trim() || `The model did not come to an answer within ${count(run.maxSteps, 'step')}.`;
 }
 
 /**
@@ -84,7 +84,7 @@ export async function callTool(tools: readonly AgentTool[], call: ToolCall, cont
 		if (refusal) return refusal;
 		const work = tool.run(parsed.data, context);
 		// A change runs to its end, so that the log says what it did. Anything else can be left behind.
-		return cut(await (tool.changesNiFi ? work : untilAborted(work, context.signal)));
+		return tool.changesNiFi ? await work : await untilAborted(work, context.signal);
 	} catch (error) {
 		if (context.signal.aborted) throw context.signal.reason;
 		if (isExpected(error)) return `Error: ${(error as Error).message}`;
@@ -115,6 +115,11 @@ function fieldsOf(tool: AgentTool): string {
 	if (names.length === 0) return `${tool.name} takes no arguments: send {}.`;
 	const required = new Set(z.toJSONSchema(z.object(tool.input), { io: 'input' }).required ?? []);
 	return `Fields of ${tool.name}: ${names.map(name => required.has(name) ? `${name} (required)` : name).join(', ')}.`;
+}
+
+// Cutting or trimming first can leave part of the password where the mask can no longer find it.
+function masked(context: ToolContext, text: string): string {
+	return context.mask?.(text) ?? text;
 }
 
 function cut(text: string): string {
