@@ -75,7 +75,10 @@ export async function answerCall(services: Services, input: NifiInput, extra: Ex
 			system: systemPrompt(mode),
 			request: input.request,
 			changeScope: config.mcp.changeScope,
-			context: { client: connection.client, owner: connection.owner, jobs, schemaDoc, changes, signal, progress, ...(mask && { mask }) },
+			context: {
+				client: connection.client, owner: connection.owner, jobs, schemaDoc, changes, signal, progress,
+				profilesConfigured: config.profiles.size > 0, ...(mask && { mask }),
+			},
 			maxSteps: config.agent.maxSteps,
 			signal,
 			onProgress: progress,

@@ -109,6 +109,24 @@ describe('a NiFi profile', () => {
 		expect(nifi.requests).toEqual([]);
 	});
 
+	it('protects a failed analysis when the same user reads it with a new password', async () => {
+		const { ai, nifi, vllm } = await setUp();
+		await ai.ask(input);
+		// The cached client still works, but the analysis thread has to sign in again.
+		nifi.fail({ path: /^\/access\/token$/, status: 403, body: `Repeated ${LOGIN.password}`, times: 1 });
+		const analyze = lookUp({ name: 'analyze' });
+		const read = lookUp({ name: 'analysis_result' });
+		vllm.script(analyze, analyze, read, read, read, read);
+		expect((await ai.ask(input)).text).toContain('The analysis failed');
+		nifi.changePassword('another+password');
+		for (const login of [{ profile: 'other' }, { nifi: nifi.url, user: LOGIN.username, password: 'another+password' }]) {
+			const answer = await ai.ask({ ...login, request });
+			expect(answer.text).toContain('The analysis failed');
+			expect(answer.text).not.toContain(LOGIN.password);
+		}
+		expect(JSON.stringify(vllm.calls)).not.toContain(LOGIN.password);
+	});
+
 	it('keeps even a clipped sign-in form out of a profile error', async () => {
 		const { ai, nifi, vllm } = await setUp();
 		nifi.fail({ path: /^\/access\/token$/, status: 403, body: `${'x'.repeat(960)} username=admin&password=${LOGIN.password}` });

@@ -11,6 +11,8 @@ export interface ToolContext {
 	/** Same NiFi and same user. Analyses belong to this. */
 	readonly owner: string;
 	readonly jobs: JobManager;
+	/** Even an explicit login can read analyses started with a saved password. */
+	readonly profilesConfigured?: boolean;
 	/** The long guide to the tables of an analysis. */
 	readonly schemaDoc: () => Promise<string>;
 	/** Every change tool records here what it did. */

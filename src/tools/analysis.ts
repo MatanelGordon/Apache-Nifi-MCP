@@ -85,7 +85,14 @@ async function waitForAnalysis(context: ToolContext, id: string): Promise<string
 	if (!job) throw new SqlError('There is no analysis with this id. It may have expired.');
 	const result = jobs.report(owner, id);
 	if (result) return report(id, result);
-	if (job.state === 'failed') throw new SqlError(`The analysis failed: ${job.error}`);
+	if (job.state === 'failed') {
+		// The worker signs in separately. Its error can echo a password from a different call.
+		if (context.profilesConfigured) {
+			const step = job.step ? ` at step “${job.step}”` : '';
+			throw new SqlError(`The analysis failed${step}. Check the NiFi login and permissions before running analyze again.`);
+		}
+		throw new SqlError(`The analysis failed: ${job.error}`);
+	}
 	if (job.state === 'cancelled') return 'The analysis was cancelled.';
 	return `Still running (${stepOf(job)}). Call analysis_result with analysis_id ${id} to keep waiting.`;
 }
