@@ -15,6 +15,14 @@ function step(...results: readonly [string, string][]): readonly ChatMessage[] {
 	];
 }
 
+function fit(messages: readonly ChatMessage[], tokens: number): readonly ChatMessage[] {
+	const history = compactHistory(messages, tokens);
+	if (!history) throw new Error(`The history did not fit in ${tokens} tokens.`);
+	expect(estimateTokens(history)).toBeLessThanOrEqual(tokens);
+	expect(compactHistory(history, tokens)).toBe(history);
+	return history;
+}
+
 describe('the context budget', () => {
 	it('counts roughly one token per four characters, including the arguments of a call', () => {
 		const call = (args: string): ChatMessage => ({
@@ -29,46 +37,54 @@ describe('the context budget', () => {
 		const old = step(['overview', 'a'.repeat(4000)], ['find', 'b'.repeat(4000)]);
 		const recent = step(['analyze', 'c'.repeat(1500)], ['query', 'd'.repeat(1500)]);
 		const messages = [...start, ...old, ...recent];
-		const history = compactHistory(messages, 2200)!;
+		const history = fit(messages, 2200);
 		expect(history).toEqual([
 			...start, old[0],
 			{ ...old[1], content: expect.stringMatching(/^\[Omitted 4000 characters from overview\. Call it again if needed.*\]$/) },
 			old[2], ...recent,
 		]);
-		expect(estimateTokens(history)).toBeLessThanOrEqual(2200);
-		expect(compactHistory(history, 2200)).toBe(history);
 		expect(messages[3]?.content).toBe('a'.repeat(4000));
 	});
 
 	it('leaves short results and previous notices alone as more results arrive', () => {
 		const messages = [...start, ...step(['clock', 'Noon'], ['find', 'x'.repeat(8000)]), ...step(['query', 'y'.repeat(3000)])];
-		const first = compactHistory(messages, 1200)!;
-		const next = compactHistory([...first, ...step(['overview', 'z'.repeat(3000)])], 1200)!;
+		const first = fit(messages, 1200);
+		const next = fit([...first, ...step(['overview', 'z'.repeat(3000)])], 1200);
 		expect(next[3]?.content).toBe('Noon');
 		expect(next[4]?.content).toContain('8000 characters from find');
 		expect(next[6]?.content).toContain('3000 characters from query');
 		expect(next.at(-1)?.content).toBe('z'.repeat(3000));
 	});
 
+	it('keeps the most recent results through thirty steps with long answers from NiFi', () => {
+		let history = start;
+		for (let i = 1; i <= 30; i++) {
+			const result = String(i).padEnd(16_000, 'x');
+			history = fit([...history, ...step([`tool_${i}`, result])], 16_384);
+			expect(history.at(-1)?.content).toBe(result);
+		}
+		expect(history).toHaveLength(62);
+		expect(history[3]?.content).toContain('16000 characters from tool_1.');
+		expect(history.at(-3)?.content).toBe('29'.padEnd(16_000, 'x'));
+	});
+
 	it('cuts the largest remaining result only after omitting older ones and counts the cut notice too', () => {
 		const messages = [
-			...start, ...step(['find', 'a'.repeat(2000)]), ...step(['query', 'b'.repeat(4000)], ['overview', 'c'.repeat(1000)]),
+			...start, ...step(['find', 'a'.repeat(2000)]), ...step(['overview', 'c'.repeat(1000)], ['query', 'b'.repeat(4000)]),
 			{ role: 'assistant', content: '' }, { role: 'user', content: 'Please answer.' },
 		] as const;
-		const history = compactHistory(messages, 700)!;
+		const history = fit(messages, 700);
 		expect(history[3]?.content).toContain('2000 characters from find');
-		expect(history[5]?.content).toMatch(/^b+\n\n\[Cut: the result has 4000 characters and only the first \d+ are shown\./);
-		expect(history.slice(6)).toEqual(messages.slice(6));
-		expect(estimateTokens(history)).toBeLessThanOrEqual(700);
-		expect(compactHistory(history, 700)).toBe(history);
+		expect(history[5]).toEqual(messages[5]);
+		expect(history[6]?.content).toMatch(/^b+\n\n\[Cut: the result has 4000 characters and only the first \d+ are shown\./);
+		expect(history.slice(7)).toEqual(messages.slice(7));
 	});
 
 	it('cuts more than one result if necessary and signals when even the calls do not fit', () => {
 		const messages = [...start, ...step(['find', 'a'.repeat(3000)], ['query', 'b'.repeat(2000)])];
-		const history = compactHistory(messages, 300)!;
+		const history = fit(messages, 300);
 		expect(history[3]?.content).toContain('[Cut:');
 		expect(history[4]?.content).toContain('[Cut:');
-		expect(estimateTokens(history)).toBeLessThanOrEqual(300);
 		expect(compactHistory(messages, estimateTokens(start) + 1)).toBeUndefined();
 	});
 });
