@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { createChangeLog } from '../../src/agent/change-log.js';
 import { estimateTokens } from '../../src/agent/context.js';
 import { createLlm, type Llm } from '../../src/agent/llm.js';
-import { MAX_RESULT_CHARS, runAgent, type AgentRun } from '../../src/agent/loop.js';
+import { callTool, MAX_RESULT_CHARS, runAgent, type AgentRun } from '../../src/agent/loop.js';
 import { defineTool, type AgentTool, type ToolContext } from '../../src/agent/tool.js';
 import { ChangeError } from '../../src/changes/resolve.js';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
@@ -142,6 +142,13 @@ describe('the agent', () => {
 		await runAgent(run);
 		expect(toolResults(vllm.requests[1])).toEqual(['Error: the tool fail failed unexpectedly. Try another way, or say in your answer that this part could not be done.']);
 		expect(logged).toHaveBeenCalledWith('The tool fail failed:', expect.any(TypeError));
+	});
+
+	it('applies the same result limit when a tool is called directly', async () => {
+		const args = JSON.stringify({ text: 'x', times: MAX_RESULT_CHARS + 1 });
+		const call = { id: 'a', type: 'function' as const, function: { name: 'echo', arguments: args } };
+		const text = await callTool([echo], call, bareContext(), { request: 'Echo.', mode: 'named' });
+		expect(text.indexOf('\n\n[Cut:')).toBe(MAX_RESULT_CHARS);
 	});
 
 	it('cuts a long result and says so', async () => {

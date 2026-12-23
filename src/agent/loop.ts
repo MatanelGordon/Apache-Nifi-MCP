@@ -57,20 +57,17 @@ export async function runAgent(run: AgentRun): Promise<string> {
 		for (const call of reply.toolCalls) {
 			run.signal.throwIfAborted();
 			run.onProgress?.(`Step ${step}: ${call.function.name}`);
-			const before = run.context.changes.lines().length;
-			const content = await callTool(run.tools, call, run.context, scope);
-			const tool = run.tools.find(candidate => candidate.name === call.function.name);
-			const change = tool?.changesNiFi ? changeNotice(content, run.context.changes.lines().length > before) : undefined;
-			messages = [...messages, toolResult(call, content, change)];
+			const result = await runTool(run.tools, call, run.context, scope);
+			messages = [...messages, result];
 		}
 	}
 	return finalAnswer(run, messages, 'steps');
 }
 
 // A tool can fail after writing to NiFi. Keep the warning even when the result itself has to go.
-function changeNotice(content: string, recorded: boolean): string {
+function changeNotice(recorded: boolean, failed: boolean): string {
 	if (!recorded) return 'No change recorded. Check NiFi before trying again.';
-	return content.startsWith('Error:') ? 'Change may be partial. Do not repeat it.' : 'Change recorded. Do not repeat it.';
+	return failed ? 'Change may be partial. Do not repeat it.' : 'Change recorded. Do not repeat it.';
 }
 
 function finalPrompt(run: AgentRun, limit: 'steps' | 'context', hasResults: boolean): readonly ChatMessage[] {
@@ -112,28 +109,37 @@ async function finalAnswer(run: AgentRun, messages: readonly ChatMessage[], limi
  * a change to something the request does not name. Only cancellation ends it.
  */
 export async function callTool(tools: readonly AgentTool[], call: ToolCall, context: ToolContext, scope: RequestScope): Promise<string> {
+	return (await runTool(tools, call, context, scope)).content;
+}
+
+async function runTool(tools: readonly AgentTool[], call: ToolCall, context: ToolContext, scope: RequestScope) {
 	const tool = tools.find(candidate => candidate.name === call.function.name);
-	if (!tool) return `Error: there is no tool called “${call.function.name}”. The tools are: ${tools.map(candidate => candidate.name).join(', ')}.`;
+	if (!tool) return toolResult(call, `Error: there is no tool called “${call.function.name}”. The tools are: ${tools.map(candidate => candidate.name).join(', ')}.`);
+	const before = context.changes.lines().length;
+	const answer = (content: string, failed = false) => {
+		const change = tool.changesNiFi ? changeNotice(context.changes.lines().length > before, failed) : undefined;
+		return toolResult(call, content, change);
+	};
 	const args = parseArguments(call.function.arguments);
-	if (args === undefined) return `Error: the arguments of ${tool.name} are not a JSON object. ${fieldsOf(tool)}`;
+	if (args === undefined) return answer(`Error: the arguments of ${tool.name} are not a JSON object. ${fieldsOf(tool)}`, true);
 	const parsed = z.object(tool.input).safeParse(args);
 	if (!parsed.success) {
 		const problems = parsed.error.issues.map(issue => `${issue.path.join('.') || 'arguments'}: ${issue.message}`);
 		const unknown = Object.keys(args).filter(key => !(key in tool.input));
 		const extra = unknown.length > 0 ? ` Unknown fields: ${unknown.join(', ')}.` : '';
-		return `Error: wrong arguments for ${tool.name}. ${problems.join('; ')}.${extra} ${fieldsOf(tool)}`;
+		return answer(`Error: wrong arguments for ${tool.name}. ${problems.join('; ')}.${extra} ${fieldsOf(tool)}`, true);
 	}
 	try {
 		const refusal = await outOfScope(tool, parsed.data, context, scope);
-		if (refusal) return refusal;
+		if (refusal) return answer(refusal);
 		const work = tool.run(parsed.data, context);
 		// A change runs to its end, so that the log says what it did. Anything else can be left behind.
-		return await (tool.changesNiFi ? work : untilAborted(work, context.signal));
+		return answer(await (tool.changesNiFi ? work : untilAborted(work, context.signal)));
 	} catch (error) {
 		if (context.signal.aborted) throw context.signal.reason;
-		if (isExpected(error)) return `Error: ${(error as Error).message}`;
+		if (isExpected(error)) return answer(`Error: ${(error as Error).message}`, true);
 		console.error(`The tool ${tool.name} failed:`, error);
-		return `Error: the tool ${tool.name} failed unexpectedly. Try another way, or say in your answer that this part could not be done.`;
+		return answer(`Error: the tool ${tool.name} failed unexpectedly. Try another way, or say in your answer that this part could not be done.`, true);
 	}
 }
 
