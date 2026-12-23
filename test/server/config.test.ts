@@ -21,19 +21,19 @@ describe('the settings', () => {
 			nifi: { verifyTls: false, caFile: undefined },
 			vllm: { url: VLLM_URL, token: undefined, model: undefined },
 			agent: { maxSteps: 30, timeoutMs: 600_000 },
-			mcp: { authToken: undefined, readOnly: false, changeScope: 'named' },
+			mcp: { authToken: undefined, readOnly: false, requirePlan: false, planTtlMs: 900_000, changeScope: 'named' },
 		});
 	});
 
 	it('are those of the analyzer and its own', () => {
 		expect(loadConfig({
 			VLLM_URL, VLLM_TOKEN: 'vllm-key', VLLM_MODEL: 'Qwen/Qwen3-32B', AGENT_MAX_STEPS: '12', AGENT_TIMEOUT_SECONDS: '90.5',
-			MCP_AUTH_TOKEN: TOKEN, MCP_READ_ONLY: '1', MCP_CHANGE_SCOPE: 'any', PORT: '8088', HOST: '0.0.0.0', TRUST_PROXY: 'true',
+			MCP_AUTH_TOKEN: TOKEN, MCP_READ_ONLY: '1', MCP_REQUIRE_PLAN: 'yes', MCP_PLAN_TTL_MINUTES: '2', MCP_CHANGE_SCOPE: 'any', PORT: '8088', HOST: '0.0.0.0', TRUST_PROXY: 'true',
 		})).toMatchObject({
 			port: 8088, host: '0.0.0.0', trustProxy: true,
 			vllm: { url: VLLM_URL, token: 'vllm-key', model: 'Qwen/Qwen3-32B' },
 			agent: { maxSteps: 12, timeoutMs: 90_500 },
-			mcp: { authToken: TOKEN, readOnly: true, changeScope: 'any' },
+			mcp: { authToken: TOKEN, readOnly: true, requirePlan: true, planTtlMs: 120_000, changeScope: 'any' },
 		});
 	});
 
@@ -50,6 +50,9 @@ describe('the settings', () => {
 		['AGENT_TIMEOUT_SECONDS', '-1', ''],
 		['MCP_AUTH_TOKEN', 'short', 'must have at least 16 characters'],
 		['MCP_READ_ONLY', 'ture', ''],
+		['MCP_REQUIRE_PLAN', 'sometimes', ''],
+		['MCP_PLAN_TTL_MINUTES', '0', ''],
+		['MCP_PLAN_TTL_MINUTES', '1441', ''],
 		['MCP_CHANGE_SCOPE', 'everything', 'must be named \\(the model changes only what the request names\\) or any'],
 		['PORT', '70000', ''],
 		['NIFI_VERIFY_TLS', 'maybe', ''],
@@ -67,7 +70,7 @@ describe('the settings', () => {
 	});
 
 	// Docker Compose passes a variable that is not set as empty text.
-	it.each(['PORT', 'VLLM_TOKEN', 'VLLM_MODEL', 'AGENT_MAX_STEPS', 'MCP_AUTH_TOKEN', 'MCP_READ_ONLY', 'MCP_CHANGE_SCOPE', 'MCP_TOKEN'])('take an empty %s as not set', name => {
+	it.each(['PORT', 'VLLM_TOKEN', 'VLLM_MODEL', 'AGENT_MAX_STEPS', 'MCP_AUTH_TOKEN', 'MCP_READ_ONLY', 'MCP_REQUIRE_PLAN', 'MCP_PLAN_TTL_MINUTES', 'MCP_CHANGE_SCOPE', 'MCP_TOKEN'])('take an empty %s as not set', name => {
 		expect(loadConfig({ VLLM_URL, [name]: ' ' })).toEqual(loadConfig({ VLLM_URL }));
 	});
 

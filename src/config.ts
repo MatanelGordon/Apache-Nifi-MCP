@@ -31,6 +31,8 @@ const current = z.object({
 	AGENT_TIMEOUT_SECONDS: z.coerce.number().positive().max(MAX_TIMEOUT_SECONDS).default(600),
 	MCP_AUTH_TOKEN: z.string().trim().min(MIN_TOKEN_LENGTH, `must have at least ${MIN_TOKEN_LENGTH} characters`).optional(),
 	MCP_READ_ONLY: flag.default(false),
+	MCP_REQUIRE_PLAN: flag.default(false),
+	MCP_PLAN_TTL_MINUTES: z.coerce.number().int().min(1).max(1440).default(15),
 	MCP_CHANGE_SCOPE: z.enum(CHANGE_SCOPES, { error: 'must be named (the model changes only what the request names) or any' }).default('named'),
 });
 
@@ -59,7 +61,13 @@ export interface McpConfig {
 	readonly vllm: { readonly url: string; readonly token: string | undefined; readonly model: string | undefined };
 	readonly agent: { readonly maxSteps: number; readonly timeoutMs: number };
 	/** `changeScope`: whether a change must be named by the request (see `agent/scope.ts`). */
-	readonly mcp: { readonly authToken: string | undefined; readonly readOnly: boolean; readonly changeScope: ChangeScope };
+	readonly mcp: {
+		readonly authToken: string | undefined;
+		readonly readOnly: boolean;
+		readonly changeScope: ChangeScope;
+		readonly requirePlan: boolean;
+		readonly planTtlMs: number;
+	};
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
@@ -77,6 +85,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
 		nifi: { verifyTls: base.nifi.verifyTls, caFile: base.nifi.caFile, localhostAddress: base.nifi.localhostAddress },
 		vllm: { url: own.VLLM_URL, token: own.VLLM_TOKEN, model: own.VLLM_MODEL },
 		agent: { maxSteps: own.AGENT_MAX_STEPS, timeoutMs: own.AGENT_TIMEOUT_SECONDS * 1000 },
-		mcp: { authToken: own.MCP_AUTH_TOKEN, readOnly: own.MCP_READ_ONLY, changeScope: own.MCP_CHANGE_SCOPE },
+		mcp: {
+			authToken: own.MCP_AUTH_TOKEN, readOnly: own.MCP_READ_ONLY, changeScope: own.MCP_CHANGE_SCOPE,
+			requirePlan: own.MCP_REQUIRE_PLAN, planTtlMs: own.MCP_PLAN_TTL_MINUTES * 60_000,
+		},
 	};
 }

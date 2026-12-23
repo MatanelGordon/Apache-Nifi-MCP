@@ -25,6 +25,9 @@ services:
       MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}
       # true: the model can never change NiFi, whatever the AI client asks.
       MCP_READ_ONLY: ${MCP_READ_ONLY:-}
+      # Require a dry run and a second call to confirm it. Plans expire after 15 minutes by default.
+      MCP_REQUIRE_PLAN: ${MCP_REQUIRE_PLAN:-}
+      MCP_PLAN_TTL_MINUTES: ${MCP_PLAN_TTL_MINUTES:-}
       # named: the model changes only what the request names, so that an instruction hidden in the flow cannot
       # make it change something else (the default). any: no such check.
       MCP_CHANGE_SCOPE: ${MCP_CHANGE_SCOPE:-}
