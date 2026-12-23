@@ -69,7 +69,7 @@ export async function replay(calls: readonly PlannedCall[], tools: readonly Agen
 			}
 			// Once a write starts, wait for the change log even on cancellation.
 			context.signal.throwIfAborted();
-			await change.run();
+			await change.run(true);
 		} catch (error) {
 			if (!isExpected(error)) throw error;
 			throw new ChangeError(`Plan stopped at step ${index + 1} (${call.name}): ${(error as Error).message} Check the change log and make a new dry run.`);

@@ -152,12 +152,14 @@ async function prepareVersion({ client, changes }: ToolContext, reference: strin
 		summary: `Change version of ${summary}. NiFi stops and restarts affected components.`,
 		basis: digest([found.id, revision.version, control.registryId, control.bucketId, control.flowId, control.branch, control.version, target.version]),
 		touches: [found.id],
-		async run() {
+		async run(requireComplete) {
 			const result = await updateGroupVersion(client, found.id, { revision, control }, target.version).catch((error: unknown) => {
 				if (mayHaveHappened(error)) changes.record(`Failed: Change version of ${summary}. ${text(describeError(error))}`);
 				throw error;
 			});
-			return report({ changes, summary, name, before: control, target: target.version, result, ...await readAfterwards(client, found.id, result, runningBefore) });
+			const answer = report({ changes, summary, name, before: control, target: target.version, result, ...await readAfterwards(client, found.id, result, runningBefore) });
+			if (requireComplete && result.state !== 'done') throw new ChangeError(howItWent(result));
+			return answer;
 		},
 	};
 }

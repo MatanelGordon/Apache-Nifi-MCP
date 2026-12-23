@@ -63,7 +63,7 @@ async function prepare({ client, changes }: ToolContext, step: Step): Promise<Pr
 		summary: [planned.summary, ...planned.warnings.map(warning => `Note: ${warning}`)].map(singleLine).join(' '),
 		basis: digest([planned.step, planned.basis, planned.affectedIds]),
 		touches: [...touches(planned.step), ...planned.affectedIds ?? []],
-		run: () => execute(watched, changes, planned),
+		run: requireComplete => execute(watched, changes, planned, requireComplete),
 	};
 }
 
@@ -78,11 +78,11 @@ function touches(step: Step): readonly string[] {
 	}
 }
 
-async function execute(watched: WatchedClient, changes: ToolContext['changes'], planned: PlannedStep): Promise<string> {
+async function execute(watched: WatchedClient, changes: ToolContext['changes'], planned: PlannedStep, requireComplete = false): Promise<string> {
 	// A step that NiFi refused before it took any part of it changed nothing, so it is not listed.
 	const outcome = await runSteps([planned], ran => {
 		if (ran.state === 'done' || watched.mayHaveChanged()) changes.record(logLine(ran));
-	});
+	}, requireComplete);
 	if (outcome.state === 'failed') throw new ChangeError(outcome.error);
 	return outcome.steps.map(done => [`Done: ${done.result}`, ...done.warnings.map(warning => `Note: ${warning}`)].join('\n')).join('\n');
 }

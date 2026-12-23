@@ -196,6 +196,19 @@ describe('dry runs and confirmation', () => {
 		expect(vllm.requests).toHaveLength(2);
 	});
 
+	it('stops after a failed rename and records the group that was imported', async () => {
+		const load = { name: 'import_flow', arguments: { flow: 'audit-trail', name: 'Returns' } };
+		const { ai, input, nifi, ids } = await setUp({}, [{ calls: [load, stop] }, { text: 'Ready.' }]);
+		const args = { ...change, request: 'Import audit-trail as Returns and stop Slow enrich' };
+		const id = planId((await ai.ask(input({ ...args, dry_run: true }))).text);
+		nifi.fail({ method: 'PUT', path: /process-groups\/[^/]+$/, status: 409, body: 'Not now.' });
+		const result = await ai.ask(input({ ...args, confirm_plan_id: id }));
+		expect(result.isError).toBe(true);
+		expect(result.text).toContain('Plan stopped at step 1 (import_flow)');
+		expect(result.text).toMatch(/Changes made in NiFi:\n- .*audit-trail.*could not be renamed/);
+		expect(nifi.flow.processors.get(ids.slowId)?.state).toBe('RUNNING');
+	});
+
 	it('rechecks the live flow and spends the plan even if the first step fails', async () => {
 		const { ai, input, nifi, ids } = await setUp({}, [{ calls: [stop, create] }, { text: 'Ready.' }]);
 		const confirm = input({ ...change, confirm_plan_id: planId((await ai.ask(input(dry))).text) });

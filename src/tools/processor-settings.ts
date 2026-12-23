@@ -155,9 +155,9 @@ async function prepareUpdate(args: UpdateArgs, { client, changes: log }: ToolCon
 		summary: `Change ${text}: ${plan.changes.map(c => phrase(c, before)).join(', ')}.${restart}`,
 		basis: digest([found.id, before.revision, before.state, before.isStarting, plan.config]),
 		touches: [found.id],
-		async run() {
+		async run(requireComplete = false) {
 			const applied = await updateProcessor(client, before, plan.config, timing);
-			return report(hideSecrets(applied, plan.changes), plan.changes, { text, log, timing, before });
+			return report(hideSecrets(applied, plan.changes), plan.changes, { text, log, timing, before, requireComplete });
 		},
 	};
 }
@@ -303,7 +303,7 @@ function hideSecrets(applied: Applied, changes: readonly Change[]): Applied {
 	return { ...applied, after, failure: applied.failure && hide(applied.failure), restart };
 }
 
-interface Reporting { readonly text: string; readonly log: ChangeLog; readonly timing: Timing; readonly before: ProcessorSettings }
+interface Reporting { readonly requireComplete: boolean; readonly text: string; readonly log: ChangeLog; readonly timing: Timing; readonly before: ProcessorSettings }
 
 const RESTART_LOG: Readonly<Record<Restart['kind'], string>> = {
 	'was-not-running': '', 'waits-until-valid': '; NiFi starts it once it is valid, as it was waiting to', started: '; stopped and started again',
@@ -338,7 +338,7 @@ function report(applied: Applied, changes: readonly Change[], reporting: Reporti
 	}
 }
 
-function sent({ after, failure, restart }: Extract<Applied, { kind: 'sent' }>, changes: readonly Change[], { text, log, before }: Reporting): string {
+function sent({ after, failure, restart }: Extract<Applied, { kind: 'sent' }>, changes: readonly Change[], { text, log, before, requireComplete }: Reporting): string {
 	// When NiFi answered with an error, what showed already before proves nothing, such as a secret that was set.
 	const isProven = (change: Change): boolean => took(change, after) && (failure === null || !took(change, before));
 	const confirmed = changes.filter(isProven);
@@ -354,7 +354,9 @@ function sent({ after, failure, restart }: Extract<Applied, { kind: 'sent' }>, c
 	}
 	const line = `Changed ${text}: ${confirmed.map(c => phrase(c, after)).join(', ')}${RESTART_LOG[restart.kind]}.`;
 	log.record(line);
-	return [line, missed && `Not confirmed:\n${missed}`, failure && `NiFi answered with an error all the same: ${failure}`, state].filter(Boolean).join('\n');
+	const result = [line, missed && `Not confirmed:\n${missed}`, failure && `NiFi answered with an error all the same: ${failure}`, state].filter(Boolean).join('\n');
+	if (requireComplete && (missed || failure || LEFT_STOPPED[restart.kind])) throw new ChangeError(result);
+	return result;
 }
 
 function restartText(restart: Restart): string {

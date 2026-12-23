@@ -37,7 +37,8 @@ export interface PreparedChange {
 	readonly basis: string;
 	/** Changes to the same thing need separate dry runs. */
 	readonly touches: readonly string[];
-	run(): Promise<string>;
+	/** A partial result can guide the model in a direct call, but must stop a confirmed sequence. */
+	run(requireComplete?: boolean): Promise<string>;
 }
 
 /** A tool the model of this server can call. The AI client never sees these. */
@@ -73,7 +74,7 @@ export function defineChangeTool<Shape extends z.ZodRawShape>(tool: Omit<AgentTo
 		const message = `Waiting for NiFi to ${tool.waitingFor(args)}`;
 		const change = await withHeartbeat(context.progress, message, tool.prepare(args, context));
 		if (typeof change === 'string') return change;
-		return { ...change, run: () => withHeartbeat(context.progress, message, change.run()) };
+		return { ...change, run: requireComplete => withHeartbeat(context.progress, message, change.run(requireComplete)) };
 	};
 	return defineTool<Shape>({
 		...tool, changesNiFi: true, prepare,

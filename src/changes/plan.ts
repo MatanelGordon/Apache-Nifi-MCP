@@ -26,7 +26,7 @@ export interface PlannedStep {
 	/** A digest of everything in NiFi that the summary relies on. */
 	readonly basis: string;
 	/** Changes NiFi. */
-	run(created: Created): Promise<StepResult>;
+	run(created: Created, requireComplete?: boolean): Promise<StepResult>;
 }
 
 interface Draft extends PlannedStep {
@@ -166,7 +166,7 @@ async function planSetState(client: NiFiClient, step: StepOf<'set_state'>, { lab
 			basis: digest(plan.basis),
 			within: [],
 			effect: { affects, action: step.action },
-			run: async () => ({ text: await plan.run() }),
+			run: async (_created, requireComplete) => ({ text: await plan.run(requireComplete) }),
 		};
 	}
 	const isImported = component.label !== null && hasImportedContent(component.label, labels, planned);

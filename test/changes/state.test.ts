@@ -297,6 +297,14 @@ describe.each(VERSIONS)('on NiFi %s, a state change that NiFi does not carry out
 		expect([ids.slowId, ids.auditId].map(id => nifi.flow.processors.get(id)?.state)).toEqual(['STOPPED', 'STOPPED']);
 	});
 
+	it('stops a confirmed plan if only part of a group started', async () => {
+		const { nifi, planFast } = await atWork({ invalidOnStart: { 'Call API': ['Missing URL'] } }, version);
+		const sales = nifi.flow.addGroup({ name: 'Sales' });
+		for (const name of ['Read orders', 'Call API']) nifi.flow.addProcessor({ groupId: sales.id, name });
+		const change = await planFast('Sales', 'start');
+		await expect(change.run(true)).rejects.toThrow('Started 1 of 2 components');
+	});
+
 	it('in a group where one processor turns out invalid when it starts, says which and why', async () => {
 		const { nifi, planFast } = await atWork({ invalidOnStart: { 'Call API': ["'HTTP URL' is required"] } }, version);
 		const sales = nifi.flow.addGroup({ name: 'Sales' });

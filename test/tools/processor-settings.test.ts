@@ -71,6 +71,15 @@ describe('the processor settings tools', () => {
 		expect([error.message, ...lines()].join(' ')).not.toContain(value);
 	});
 
+	it('stops confirmation if NiFi accepted only part of the processor settings', async () => {
+		const { context, lines } = await setUp({ afterUpdate: p => ({ config: { ...p.config, concurrentlySchedulableTaskCount: 1 } }) });
+		const draft = startPlan();
+		const scope = { mode: 'named', request: 'Set Batch Size and tasks on Enrich' } as const;
+		await preview(draft, UPDATE, { processor: 'Enrich', properties: { 'Batch Size': '5' }, concurrent_tasks: 4 }, context, scope);
+		await expect(replay(draft.calls, [UPDATE], context, scope)).rejects.toThrow('Not confirmed');
+		expect(lines()).toEqual([`Changed ${WHERE}: “Batch Size” to “5”.`]);
+	});
+
 	it('previews settings without stopping the processor or showing a secret', async () => {
 		const { nifi, context } = await setUp({ processor: { state: 'RUNNING' } });
 		const prepared = await UPDATE.prepare?.({ processor: 'Enrich', properties: { Password: 'another secret' }, concurrent_tasks: 4 }, context);

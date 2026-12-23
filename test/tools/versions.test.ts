@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { preview, replay, startPlan } from '../../src/agent/plans.js';
 import { versionTools } from '../../src/tools/versions.js';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import { LOGIN } from '../../nifi-analyzer/test/support/client.js';
@@ -27,6 +28,16 @@ async function setUp(version = '1.28.0', behaviour: UpdateBehaviour = {}) {
 const REGISTRY = 'in bucket “shared-flows” of registry “Shared registry”';
 
 describe('planning a change of version', () => {
+	it('stops confirmation on a failed restart even if the group reached the new version', async () => {
+		const { context } = await setUp('1.28.0', { failure: 'Could not restart Split orders', applies: true });
+		const tool = toolNamed('change_group_version');
+		const draft = startPlan();
+		const scope = { mode: 'named', request: 'Upgrade Sales' } as const;
+		await preview(draft, tool, { group: 'Sales' }, context, scope);
+		await expect(replay(draft.calls, [tool], context, scope)).rejects.toThrow('Could not restart Split orders');
+		expect(context.changes.lines()[0]).toContain('Changed version');
+	});
+
 	it('chooses a version and checks local changes without starting an update', async () => {
 		const { nifi, context } = await setUp();
 		const tool = toolNamed('change_group_version');
