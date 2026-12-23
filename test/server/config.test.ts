@@ -143,6 +143,22 @@ describe('NiFi profiles at startup', () => {
 		expect(problem({ ...env, SECRET: 'test-password' })).toContain('profiles.prod.label');
 	});
 
+	it.each([
+		'{"profiles":{"prod":{},"pr\\u006fd":{"url":"https://nifi","username":"user","passwordEnv":"SECRET"}}}',
+		'{"profiles":{"prod":{"url":"https://first","url":"https://second","username":"user","passwordEnv":"SECRET"}}}',
+		'{"profiles":{},"profiles":{"prod":{"url":"https://nifi","username":"user","passwordEnv":"SECRET"}}}',
+	])('refuse duplicate keys before resolving any passwords (%s)', json => {
+		const message = problem(settings(json));
+		expect(message).toContain('duplicate');
+		expect(message).not.toContain('SECRET');
+	});
+
+	it('allow repeated fields in separate profiles and punctuation inside strings', () => {
+		const entry = { ...login, passwordEnv: 'SECRET', label: 'Orders "url": { }' };
+		const env = settings({ profiles: { primary: entry, backup: entry } });
+		expect(loadConfig({ ...env, SECRET: 'test-password' }).profiles.size).toBe(2);
+	});
+
 	it('explain an unreadable or broken file without quoting its contents', () => {
 		expect(problem({ VLLM_URL, NIFI_PROFILES_FILE: 'missing.json' })).toContain('NIFI_PROFILES_FILE: cannot read missing.json');
 		const message = problem(settings('{"password": "do-not-print",}'));

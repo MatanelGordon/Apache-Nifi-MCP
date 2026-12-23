@@ -46,6 +46,21 @@ function read(path: string, setting: string): string {
 	}
 }
 
+// JSON.parse keeps only the last URL or profile of the same name. Once the syntax is known
+// to be valid, look at object boundaries and whole strings so punctuation in labels is harmless.
+function rejectDuplicates(contents: string): void {
+	const objects: Set<string>[] = [];
+	for (const [token, quoted, colon] of contents.matchAll(/[{}]|("(?:[^"\\]|\\.)*")(\s*:)?/g)) {
+		if (token === '{') objects.push(new Set());
+		if (token === '}') objects.pop();
+		if (!quoted || !colon) continue;
+		const keys = objects.at(-1);
+		const key = JSON.parse(quoted) as string;
+		if (keys?.has(key)) throw new Error('Invalid settings:\n  NIFI_PROFILES_FILE: duplicate profile name or field. Give each name only once.');
+		keys?.add(key);
+	}
+}
+
 /** Read once at start. Neither a JSON syntax error nor a validation error may quote the file. */
 export function loadProfiles(path: string, env: NodeJS.ProcessEnv): ReadonlyMap<string, Profile> {
 	const contents = read(path, 'NIFI_PROFILES_FILE');
@@ -55,6 +70,7 @@ export function loadProfiles(path: string, env: NodeJS.ProcessEnv): ReadonlyMap<
 	} catch {
 		throw new Error('Invalid settings:\n  NIFI_PROFILES_FILE: expected a JSON file');
 	}
+	rejectDuplicates(contents);
 	const parsed = file.safeParse(json);
 	if (!parsed.success) {
 		const problems = parsed.error.issues.map(issue => {
