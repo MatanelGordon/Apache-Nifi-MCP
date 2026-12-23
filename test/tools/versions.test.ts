@@ -38,6 +38,19 @@ describe('planning a change of version', () => {
 		expect(context.changes.lines()[0]).toContain('Changed version');
 	});
 
+	it('refuses to confirm a different latest version after a new publication', async () => {
+		const { context, nifi } = await setUp();
+		const tool = toolNamed('change_group_version');
+		const draft = startPlan();
+		const scope = { mode: 'named', request: 'Upgrade Sales' } as const;
+		await preview(draft, tool, { group: 'Sales' }, context, scope);
+		expect(draft.calls[0]?.summary).toContain('from 3 to 5');
+		const versions = [{ version: 6, timestamp: SAMPLE_NOW }];
+		nifi.registry.set([{ id: 'registry-1', name: 'Shared registry', buckets: [{ id: 'bucket-1', name: 'shared-flows', flows: [{ id: 'sales', name: 'sales', versions }] }] }]);
+		await expect(replay(draft.calls, [tool], context, scope)).rejects.toThrow('no longer matches');
+		expect(nifi.changes).toEqual([]);
+	});
+
 	it('chooses a version and checks local changes without starting an update', async () => {
 		const { nifi, context } = await setUp();
 		const tool = toolNamed('change_group_version');
