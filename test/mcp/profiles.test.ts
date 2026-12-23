@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import { LOGIN } from '../../nifi-analyzer/test/support/client.js';
 import { answerCall } from '../../src/mcp/nifi-tool.js';
-import { startFakeVllm } from '../support/fake-vllm.js';
+import { startFakeVllm, toolsOffered } from '../support/fake-vllm.js';
 import { connectDirectly } from '../support/mcp.js';
 import { lookUp } from '../support/nifi-call.js';
 
@@ -17,7 +17,7 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-async function setUp(requireProfiles = false) {
+async function setUp(requireProfiles = false, readOnly = false) {
 	const nifi = await resources.nifi({ login: LOGIN });
 	const vllm = await startFakeVllm(resources);
 	const NIFI_PROFILES_FILE = path.join(resources.tempDir(), 'profiles.json');
@@ -27,7 +27,7 @@ async function setUp(requireProfiles = false) {
 		other: { ...login, passwordEnv: 'OTHER_PASSWORD' },
 	} }));
 	const ai = await connectDirectly(resources, {
-		VLLM_URL: vllm.url, NIFI_PROFILES_FILE, MCP_REQUIRE_PROFILES: String(requireProfiles),
+		VLLM_URL: vllm.url, NIFI_PROFILES_FILE, MCP_REQUIRE_PROFILES: String(requireProfiles), MCP_READ_ONLY: String(readOnly),
 		PROD_PASSWORD: LOGIN.password, OTHER_PASSWORD: 'another+password',
 	});
 	return { nifi, vllm, ai };
@@ -69,6 +69,24 @@ describe('a NiFi profile', () => {
 		expect(failed.text).toContain('Profile other: Could not use NiFi');
 		expect(failed.text).not.toContain('another+password');
 		expect(nifi.requests.filter(entry => entry.path === '/access/token')).toHaveLength(2);
+	});
+
+	it('shares a pending profile sign-in across concurrent calls', async () => {
+		const { ai, nifi } = await setUp(true);
+		nifi.fail({ path: /^\/access\/token$/, delayMs: 30 });
+		const answers = await Promise.all([ai.ask(input), ai.ask(input)]);
+		expect(answers.map(answer => answer.isError)).toEqual([false, false]);
+		expect(nifi.logins).toBe(1);
+	});
+
+	it.each([false, true])('refuses a change the model was not offered (read-only: %s)', async readOnly => {
+		const { ai, nifi, vllm } = await setUp(true, readOnly);
+		const create = lookUp({ name: 'create_group', arguments: { name: 'Archive' } });
+		vllm.script(create, create);
+		const answer = await ai.ask({ ...input, request: 'Create a group Archive', allow_changes: readOnly });
+		expect(toolsOffered(vllm.requests[0])).not.toContain('create_group');
+		expect(answer.text).toContain('there is no tool called “create_group”');
+		expect(nifi.changes).toEqual([]);
 	});
 
 	it('does not count the profile name as a target of a change', async () => {
