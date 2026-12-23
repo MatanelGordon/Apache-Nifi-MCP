@@ -167,7 +167,10 @@ const them = (count: number): string => count === 1 ? 'it' : 'them';
 const showCounts = ({ running, stopped, invalid, disabled }: GroupCounts): string => `${running} running, ${stopped} stopped, ${invalid} invalid, ${disabled} disabled`;
 
 function listNames(items: readonly GroupItem[]): string {
-	const shown = items.slice(0, MAX_NAMED).map(item => quoteName(item.name));
+	// The same group can come back in a different order when the plan is confirmed.
+	const byName = new Intl.Collator('en', { numeric: true });
+	const ordered = [...items].sort((a, b) => byName.compare(a.name, b.name) || a.id.localeCompare(b.id));
+	const shown = ordered.slice(0, MAX_NAMED).map(item => quoteName(item.name));
 	return [...shown, ...(items.length > MAX_NAMED ? [`and ${items.length - MAX_NAMED} more`] : [])].join(', ');
 }
 

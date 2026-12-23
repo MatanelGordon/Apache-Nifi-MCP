@@ -148,10 +148,19 @@ describe('a port', () => {
 });
 
 describe('a process group', () => {
+	it('shows the same summary when NiFi lists the members in a different order', async () => {
+		const { nifi, ids } = await sample();
+		const change = await plan(nifi, 'Deliver', 'stop');
+		const slow = nifi.flow.processors.get(ids.slowId)!;
+		nifi.flow.processors.delete(ids.slowId);
+		nifi.flow.processors.set(ids.slowId, slow);
+		expect((await plan(nifi, 'Deliver', 'stop')).summary).toBe(change.summary);
+	});
+
 	it('is stopped with everything in it, and says how many before and after', async () => {
 		const { nifi } = await sample();
 		const change = await plan(nifi, 'Deliver', 'stop');
-		expect(change).toMatchObject({ summary: 'Stop everything in process group “Deliver” in NiFi Flow: 3 components — “Slow enrich”, “Audit log”, “in”', warnings: [] });
+		expect(change).toMatchObject({ summary: 'Stop everything in process group “Deliver” in NiFi Flow: 3 components — “Audit log”, “in”, “Slow enrich”', warnings: [] });
 		expect(await change.run()).toBe('Stopped 3 components in process group “Deliver” in NiFi Flow');
 	});
 
