@@ -1,10 +1,32 @@
-import type { ChatMessage } from './llm.js';
+import type { ChatMessage, ToolCall } from './llm.js';
 
 const CHARS_PER_TOKEN = 4;
 const RECALL = 'Call it again if needed for a read. Do not repeat a change.';
 
 // A NiFi result can itself contain the text of a notice. Only trust notices we made.
-const omitted = new WeakSet<ChatMessage>();
+const sizes = new WeakMap<ChatMessage, { total: number; shown: number }>();
+type Result = Extract<ChatMessage, { role: 'tool' }>;
+
+/** About 4000 tokens. Small models lose track of the request behind longer results. */
+export const MAX_RESULT_CHARS = 16_000;
+
+function cutNotice(total: number, shown: number, advice: string): string {
+	return `\n\n[Cut: the result has ${total} characters and only the first ${shown} are shown. ${advice}]`;
+}
+
+function shortened(message: Result, total: number, shown: number, notice: string): Result {
+	const result = { ...message, content: message.content.slice(0, shown) + notice };
+	sizes.set(result, { total, shown });
+	return result;
+}
+
+/** Apply the per-result limit before adding a tool answer to the history. */
+export function toolResult(call: ToolCall, content: string): Result {
+	const message: Result = { role: 'tool', tool_call_id: call.id, name: call.function.name, content };
+	if (content.length <= MAX_RESULT_CHARS) return message;
+	const advice = 'Ask for less, such as a smaller group, a narrower search or fewer rows.';
+	return shortened(message, content.length, MAX_RESULT_CHARS, cutNotice(content.length, MAX_RESULT_CHARS, advice));
+}
 
 /** Count the calls and their arguments too. The model reads the result itself, without JSON escaping. */
 function characters(messages: readonly ChatMessage[]): number {
@@ -35,11 +57,10 @@ export function compactHistory(messages: readonly ChatMessage[], tokens: number)
 			continue;
 		}
 		const { name, content } = message;
-		const stub = `[Omitted ${content.length} characters from ${name.replace(/\s+/g, ' ')}. ${RECALL}]`;
-		if (content.length <= stub.length || omitted.has(message)) continue;
-		const notice = { ...message, content: stub };
-		omitted.add(notice);
-		history[index] = notice;
+		const total = sizes.get(message)?.total ?? content.length;
+		const stub = `[Omitted ${total} characters from ${name.replace(/\s+/g, ' ')}. ${RECALL}]`;
+		if (content.length <= stub.length) continue;
+		history[index] = shortened(message, total, 0, stub);
 		excess -= content.length - stub.length;
 		if (excess <= 0) return history;
 	}
@@ -47,12 +68,16 @@ export function compactHistory(messages: readonly ChatMessage[], tokens: number)
 	// Shorten the largest result first so the others can often stay whole.
 	for (const { index, message } of recent.sort((a, b) => b.message.content.length - a.message.content.length)) {
 		const length = message.content.length;
-		const notice = (shown: number) => `\n\n[Cut: the result has ${length} characters and only the first ${shown} are shown. Ask for less.]`;
-		const shown = Math.max(1, length - excess - notice(length).length);
-		const content = message.content.slice(0, shown) + notice(shown);
-		if (content.length >= length) continue;
-		history[index] = { ...message, content };
-		excess -= length - content.length;
+		// A previous cut may already have added a notice. Never count that as part of the result.
+		const previous = sizes.get(message);
+		const total = previous?.total ?? length;
+		const available = previous?.shown ?? length;
+		const room = length - excess - cutNotice(total, available, 'Ask for less.').length;
+		const shown = Math.min(available, Math.max(1, room));
+		const result = shortened(message, total, shown, cutNotice(total, shown, 'Ask for less.'));
+		if (result.content.length >= length) continue;
+		history[index] = result;
+		excess -= length - result.content.length;
 		if (excess <= 0) return history;
 	}
 	return undefined;

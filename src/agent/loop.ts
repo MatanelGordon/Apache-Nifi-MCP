@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { untilAborted } from './abort.js';
-import { compactHistory, estimateTokens } from './context.js';
+import { compactHistory, estimateTokens, toolResult } from './context.js';
 import { LlmError, type ChatMessage, type Llm, type ToolCall, type ToolSpec } from './llm.js';
 import { outOfScope, type ChangeScope, type RequestScope } from './scope.js';
 import { isExpected, type AgentTool, type ToolContext } from './tool.js';
@@ -24,8 +24,7 @@ export interface AgentRun {
 	readonly onProgress?: (message: string) => void;
 }
 
-/** About 4000 tokens. Small models lose track of the request behind longer results. */
-export const MAX_RESULT_CHARS = 16_000;
+export { MAX_RESULT_CHARS } from './context.js';
 
 const EMPTY_ANSWER = 'Your last answer was empty. Call a tool, or answer the request.';
 const TOO_SMALL = 'The instructions and request need more room. Shorten the request or raise AGENT_CONTEXT_TOKENS.';
@@ -59,7 +58,7 @@ export async function runAgent(run: AgentRun): Promise<string> {
 			run.signal.throwIfAborted();
 			run.onProgress?.(`Step ${step}: ${call.function.name}`);
 			const content = await callTool(run.tools, call, run.context, scope);
-			messages = [...messages, { role: 'tool', tool_call_id: call.id, name: call.function.name, content }];
+			messages = [...messages, toolResult(call, content)];
 		}
 	}
 	return finalAnswer(run, messages, 'steps');
@@ -114,7 +113,7 @@ export async function callTool(tools: readonly AgentTool[], call: ToolCall, cont
 		if (refusal) return refusal;
 		const work = tool.run(parsed.data, context);
 		// A change runs to its end, so that the log says what it did. Anything else can be left behind.
-		return cut(await (tool.changesNiFi ? work : untilAborted(work, context.signal)));
+		return await (tool.changesNiFi ? work : untilAborted(work, context.signal));
 	} catch (error) {
 		if (context.signal.aborted) throw context.signal.reason;
 		if (isExpected(error)) return `Error: ${(error as Error).message}`;
@@ -145,9 +144,4 @@ function fieldsOf(tool: AgentTool): string {
 	if (names.length === 0) return `${tool.name} takes no arguments: send {}.`;
 	const required = new Set(z.toJSONSchema(z.object(tool.input), { io: 'input' }).required ?? []);
 	return `Fields of ${tool.name}: ${names.map(name => required.has(name) ? `${name} (required)` : name).join(', ')}.`;
-}
-
-function cut(text: string): string {
-	if (text.length <= MAX_RESULT_CHARS) return text;
-	return `${text.slice(0, MAX_RESULT_CHARS)}\n\n[Cut: the result has ${text.length} characters and only the first ${MAX_RESULT_CHARS} are shown. Ask for less, such as a smaller group, a narrower search or fewer rows.]`;
 }

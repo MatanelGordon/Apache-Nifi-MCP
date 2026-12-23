@@ -152,6 +152,15 @@ describe('the agent', () => {
 		expect(exact).toBe('y'.repeat(MAX_RESULT_CHARS));
 	});
 
+	it('reports the original length when the context cuts a result already at the individual limit', async () => {
+		const { vllm, run } = await setUp([
+			{ calls: [{ name: 'echo', arguments: { text: 'x', times: 20_000 } }] },
+			{ text: 'Long.' },
+		], { contextTokens: 4100 });
+		await runAgent(run);
+		expect(toolResults(vllm.requests[1])[0]).toMatch(/^x+\n\n\[Cut: the result has 20000 characters/);
+	});
+
 	it('keeps each question within budget, including the last one without tools', async () => {
 		const chat = vi.fn<Llm['chat']>(async (messages, tools) => {
 			if (!tools.length) return { content: 'Done.', toolCalls: [] };
