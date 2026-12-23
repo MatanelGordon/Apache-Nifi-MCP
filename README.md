@@ -2,7 +2,7 @@
 
 Lets Claude and other AI clients work with your Apache NiFi in plain words: find out why a flow is slow, follow a FlowFile, start and stop things, change parameters, processor settings and versions.
 
-The AI client sees one tool, `nifi`. It sends the address of NiFi, a login and a request in plain words. A model of your own, served by [vLLM](https://docs.vllm.ai), does the work inside the server: it picks among about thirty NiFi tools, runs analyses and SQL, makes the changes that were asked for, and answers in a few sentences. The AI client never sees the tool list, the SQL or the raw answers of NiFi, so it spends few tokens.
+The AI client sees one tool, `nifi`. It sends a request in plain words and either a [profile name](#named-nifi-profiles) or the address and login of NiFi. A model of your own, served by [vLLM](https://docs.vllm.ai), does the work inside the server: it picks among about thirty NiFi tools, runs analyses and SQL, makes the changes that were asked for, and answers in a few sentences. The AI client never sees the tool list, the SQL or the raw answers of NiFi, so it spends few tokens.
 
 Works with NiFi 1.x and 2.x, on one server or a cluster, and needs no internet access.
 
@@ -97,7 +97,7 @@ For a client that can only start programs (stdio), the container has the same se
 claude mcp add nifi -- docker exec -i nifi-mcp nifi-mcp
 ```
 
-Then ask something, with the address and login of NiFi: “Why is my flow slow? NiFi is at https://nifi.example.com:8443, user alice, password …”.
+With a [profile](#named-nifi-profiles) called `prod`, ask “Why is my flow slow on prod?” Without profiles, the AI client needs the address and login of NiFi for every call.
 
 When NiFi runs on the same computer, its address is `https://localhost:8443`, as in the browser. Docker Compose takes care that `localhost` is your computer and not the container.
 
@@ -105,11 +105,20 @@ When NiFi runs on the same computer, its address is `https://localhost:8443`, as
 
 | Field | Type | Meaning |
 |---|---|---|
+| `profile` | text | Name from the tool description. With a profile, leave out `nifi`, `user` and `password`, even when empty |
 | `nifi` | URL | Address of NiFi as in the browser, such as `https://nifi.example.com:8443/nifi`. `localhost` leads to `LOCALHOST_ADDRESS` |
 | `user` | text | NiFi username. Empty for a NiFi without login |
 | `password` | text | Password of that user. Empty for a NiFi without login |
 | `request` | text, 1 to 4000 characters | What the user wants, in plain words |
 | `allow_changes` | true or false, default false | True only when the user asked to change NiFi |
+
+With a profile, the client can ask a question in two fields.
+
+```json
+{ "profile": "prod", "request": "Why is the group Deliver slow?" }
+```
+
+Without a profile, give the address and login directly.
 
 ```json
 {
@@ -146,15 +155,66 @@ Even with `allow_changes`, the model changes only what the request names. Before
 
 To make sure nothing is ever changed, set `MCP_READ_ONLY=true`. Then the model never gets the change tools, whatever the call says.
 
-NiFi's own permissions apply as well: the server acts as the user of the call.
+NiFi's own permissions apply as well. The server acts as the NiFi user of the profile or the login sent with the call.
 
 ## Passwords
 
-The NiFi password travels in every call from the AI client, so the client and its conversation see it. Use a NiFi user with only the permissions it needs.
+With a profile, the NiFi password stays on the server side. Give the AI client only the profile name. With an explicit login, the password travels in every call, so the calling model, the conversation and the client's logs can see it.
 
-The password is never sent to the model in vLLM. The server signs in to NiFi itself, and the tools of the model use that signed-in client. The server keeps the login in memory only, for 15 minutes after its last use, so that calls in a row do not sign in every time.
+In both cases the server signs in to NiFi itself. The server never sends the login to the model in vLLM. Its tools use the signed-in client, which the server keeps in memory for 15 minutes after its last use. A profile's password stays in memory until the server stops.
 
-After NiFi refuses a username and password, the server does not try the same pair again for 10 minutes, so that a company directory does not lock the account. A corrected password works at once.
+After NiFi refuses a username and password, the server does not try the same pair again for 10 minutes, so that a company directory does not lock the account. A corrected password works at once for an explicit login. For a profile, restart the server to read the new password.
+
+## Named NiFi profiles
+
+Set `NIFI_PROFILES_FILE` to the path of a JSON file on the server. For example, save this as `profiles.json` to make two logins available.
+
+```json
+{
+  "profiles": {
+    "prod": {
+      "url": "https://nifi.example.com:8443/nifi",
+      "username": "flow-reader",
+      "passwordFile": "/run/secrets/nifi_prod_password",
+      "label": "Production orders"
+    },
+    "test": {
+      "url": "https://test.example.com:8443/nifi",
+      "username": "tester",
+      "passwordEnv": "NIFI_TEST_PASSWORD"
+    }
+  }
+}
+```
+
+Give each profile exactly one of `passwordEnv` (the name of an environment variable) and `passwordFile` (a file containing only the password). A final line break in a password file is ignored. A literal `password` field or a login in the URL is refused. The server reads the profiles and passwords at startup and stops if a file cannot be read or a password is missing or empty. Restart after changing them.
+
+The AI client sees the profile names and optional labels in the tool description. Keep secrets out of both. Progress and answers start with the profile name, such as `Profile prod: Step 1: overview`. Only the words of the request count when checking which components may be changed.
+
+**Anyone who can call this server can use every profile** ([ADR-0005](.adr/0005-named-nifi-profiles.md)). Give each NiFi user only the permissions it needs. Set `MCP_REQUIRE_PROFILES=true` to accept only profiles. This removes the address and login fields from the tool and refuses calls that send them. Otherwise explicit logins still work. With neither setting, the tool has its original five fields.
+
+### Docker Compose with a secret
+
+For the file above, put the production password in a file outside the repository. Set `NIFI_PROD_PASSWORD_FILE` to its path on the host and `NIFI_TEST_PASSWORD` to the test password in the environment of Docker Compose. Save this as `docker-compose.override.yml` next to `docker-compose.yml` and run `docker compose up -d`.
+
+```yaml
+services:
+  nifi-mcp:
+    environment:
+      NIFI_PROFILES_FILE: /config/profiles.json
+      MCP_REQUIRE_PROFILES: "true"
+      NIFI_TEST_PASSWORD: ${NIFI_TEST_PASSWORD}
+    volumes:
+      - ./profiles.json:/config/profiles.json:ro
+    secrets:
+      - nifi_prod_password
+
+secrets:
+  nifi_prod_password:
+    file: ${NIFI_PROD_PASSWORD_FILE}
+```
+
+The container's `node` user must be able to read both files. Compose makes the secret available at `/run/secrets/nifi_prod_password`. For just `prod`, remove the `test` profile and the `NIFI_TEST_PASSWORD` line. For other `passwordEnv` names, pass each one to the container under `environment` too.
 
 ## Settings
 
@@ -169,6 +229,8 @@ All are environment variables. Only `VLLM_URL` is required, and Docker Compose s
 | `AGENT_TIMEOUT_SECONDS` | `600` | The longest time one call may take, up to 86400. Then it stops and says so |
 | `MCP_AUTH_TOKEN` | | A token of at least 16 characters. AI clients then send `Authorization: Bearer <token>` with every request. Only over HTTP |
 | `MCP_READ_ONLY` | `false` | `true`: the model can never change NiFi, whatever the AI client asks |
+| `NIFI_PROFILES_FILE` | | Path of the [profiles file](#named-nifi-profiles) on the server. In Docker, use the path inside the container |
+| `MCP_REQUIRE_PROFILES` | `false` | Require a profile for every call. Needs `NIFI_PROFILES_FILE` |
 | `MCP_CHANGE_SCOPE` | `named` | `named`: a change may touch only what the request names (see [Who decides about changes](#who-decides-about-changes)). `any`: no such check |
 | `NIFI_MCP_PORT` | `3001` | With Docker Compose: the port on this computer |
 | `PORT`, `HOST` | `3001`, `127.0.0.1` | Without Docker: where the server listens. The image listens on `0.0.0.0` inside its container |
@@ -182,7 +244,7 @@ All are environment variables. Only `VLLM_URL` is required, and Docker Compose s
 
 Settings that are on or off take `true`, `false`, `1`, `0`, `yes`, `no`, `on` or `off`. A wrong value stops the server at start, with a message that names it. `MCP_TOKEN` of earlier versions is refused: set `MCP_AUTH_TOKEN` instead.
 
-The server itself speaks plain HTTP. If others reach it over a network, publish the port to them, put it behind a proxy with HTTPS, set `MCP_AUTH_TOKEN` and `TRUST_PROXY=true`, because every call carries a NiFi password. The endpoint refuses requests from browsers. When the server listens on an address other than `localhost`, `127.0.0.1` or `::1` without `MCP_AUTH_TOKEN`, it prints a warning at start. Inside Docker it always listens on `0.0.0.0`, so the warning appears there too; with `docker-compose.yml` as it is, the port is published on `127.0.0.1` only, and nobody else can reach it.
+The server itself speaks plain HTTP. If others reach it over a network, publish the port to them, put it behind a proxy with HTTPS, and set `MCP_AUTH_TOKEN` and `TRUST_PROXY=true`. This applies to profiles too. The endpoint refuses requests from browsers. When the server listens on an address other than `localhost`, `127.0.0.1` or `::1` without `MCP_AUTH_TOKEN`, it prints a warning at start. Inside Docker it always listens on `0.0.0.0`, so the warning appears there too; with `docker-compose.yml` as it is, the port is published on `127.0.0.1` only, and nobody else can reach it.
 
 ## The tools of the model
 
