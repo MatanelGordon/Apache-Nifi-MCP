@@ -137,6 +137,20 @@ describe('a NiFi profile', () => {
 		expect(vllm.calls).toEqual([]);
 	});
 
+	it('masks a clipped sign-in form during token renewal', async () => {
+		const { ai, nifi, vllm } = await setUp();
+		expect((await ai.ask(input)).isError).toBe(false);
+		nifi.expireTokens();
+		nifi.fail({ path: /^\/access\/token$/, status: 403, body: `${'x'.repeat(960)} username=admin&password=${LOGIN.password}` });
+		const find = lookUp({ name: 'find', arguments: { text: 'Orders' } });
+		vllm.script(find, find);
+		const answer = await ai.ask(input);
+		expect(nifi.count('POST', /^\/access\/token$/)).toBe(2);
+		expect(answer.text).toContain('password=***');
+		expect(answer.text).not.toContain('test-only');
+		expect(JSON.stringify(vllm.calls)).not.toContain('test-only');
+	});
+
 	it('masks an error from NiFi before the internal model sees it', async () => {
 		const { ai, nifi, vllm } = await setUp();
 		nifi.fail({ path: /^\/flow\/status$/, status: 403, body: `Repeated ${LOGIN.password}` });

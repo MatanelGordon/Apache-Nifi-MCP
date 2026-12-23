@@ -111,7 +111,9 @@ function stopped(timeoutMs: number, deadline: AbortSignal): string {
 // A proxy may repeat the sign-in form in an error, with spaces as + and other characters escaped.
 function passwordMask(password: string): (message: string) => string {
 	const encoded = new URLSearchParams({ password }).toString().slice('password='.length);
-	return message => message.replaceAll(encoded, '***').replaceAll(password, '***');
+	// Token renewal happens inside a tool too. Hide the field even if the proxy response was cut short.
+	return message => message.replaceAll(encoded, '***').replaceAll(password, '***')
+		.replace(/\b(?:username=[^&\s]*&)?password=[^&\s]*/gi, 'password=***');
 }
 
 /** Without a login that somebody may have put into the address. */
