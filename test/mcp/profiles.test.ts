@@ -109,6 +109,16 @@ describe('a NiFi profile', () => {
 		expect(nifi.requests).toEqual([]);
 	});
 
+	it('keeps even a clipped sign-in form out of a profile error', async () => {
+		const { ai, nifi, vllm } = await setUp();
+		nifi.fail({ path: /^\/access\/token$/, status: 403, body: `${'x'.repeat(960)} username=admin&password=${LOGIN.password}` });
+		const failed = await ai.ask(input);
+		expect(failed.isError).toBe(true);
+		expect(failed.text).not.toContain('test-only');
+		expect(failed.text).toContain('HTTP 403');
+		expect(vllm.calls).toEqual([]);
+	});
+
 	it('masks an error from NiFi before the internal model sees it', async () => {
 		const { ai, nifi, vllm } = await setUp();
 		nifi.fail({ path: /^\/flow\/status$/, status: 403, body: `Repeated ${LOGIN.password}` });

@@ -57,6 +57,13 @@ export async function answerCall(services: Services, input: NifiInput, extra: Ex
 	} catch (error) {
 		if (signal.aborted) return fail(stopped(config.agent.timeoutMs, deadline));
 		const target = input.profile ? 'NiFi' : `NiFi at ${shown(login.url)}`;
+		// A proxy can echo the sign-in form. The analyzer may already have cut the password in half.
+		if (input.profile && error instanceof NiFiError && error.status !== undefined) {
+			const advice = error.kind === 'credentials'
+				? 'Ask the operator to check the profile username and password.'
+				: 'Ask the operator to check the profile address and NiFi permissions.';
+			return fail(`Could not use NiFi (HTTP ${error.status}). ${advice}`);
+		}
 		if (error instanceof NiFiError) return fail(`Could not use ${target}: ${error.message}`);
 		console.error('Signing in to NiFi failed:', detail(error));
 		return fail(`Could not use ${target}. The log of NiFi MCP has the details.`);
