@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { defineChangeTool, defineTool, type PreparedChange, type AgentTool, type ChangeTarget, type ToolContext } from '../agent/tool.js';
 import { count } from '../agent/words.js';
 import { digest } from '../changes/basis.js';
-import { ChangeError, NOT_FOUND, previewValue, quoteName, shownName, shownPath, singleLine } from '../changes/resolve.js';
+import { ChangeError, hideValues, NOT_FOUND, previewValue, quoteName, shownName, shownPath, singleLine } from '../changes/resolve.js';
 import {
 	getParameterContext, isActive, listParameterContexts, updateParameters,
 	type ContextReference, type Parameter, type ParameterChange, type ParameterContext, type ParameterContextSummary,
@@ -18,7 +18,6 @@ const MAX_PARALLEL_READS = 5;
 const MAX_SHOWN_VALUE = 500;
 const MAX_NAMED_CONTEXTS = 30;
 const MAX_NAMED_STOPPED = 10;
-const MASK = '********';
 
 const singleLineText = (max: number) => z.string().trim().min(1).max(max).regex(/^[^\p{Cc}\u2028\u2029]*$/u, 'must be a single line');
 const contextField = singleLineText(300).describe('Name or id of the parameter context. list_parameter_contexts shows them all.');
@@ -197,10 +196,10 @@ async function prepareParameters({ client, changes }: ToolContext, reference: st
 	const details = pending.map(item => {
 		const value = item.sensitive || item.value === null ? '' : ` to ${previewValue(hide(item.value))}`;
 		const description = item.hasNewDescription ? ` with description ${previewValue(hide(item.description ?? ''))}` : '';
-		return `${namesText([item], true)}${value}${description}`;
+		return `${hide(namesText([item], true))}${value}${description}`;
 	});
 	return {
-		summary: hide(`Set ${details.join(', ')} in context ${name}. NiFi stops and restarts the components that use them.`),
+		summary: `Set ${details.join(', ')} in context ${hide(name)}. NiFi stops and restarts the components that use them.`,
 		basis: digest([before.id, before.revision, pending]),
 		references: { context: before.id },
 		touches: [before.id],
@@ -391,6 +390,5 @@ function namesText(items: readonly Planned[], withTags = false): string {
 
 /** Hides the new values of sensitive parameters in anything shown, also in what NiFi says. */
 function hider(items: readonly Planned[]): (text: string) => string {
-	const secrets = items.flatMap(item => (item.sensitive && item.value ? [item.value] : [])).sort((a, b) => b.length - a.length);
-	return text => secrets.reduce((shown, secret) => shown.replaceAll(secret, MASK), text);
+	return hideValues(items.flatMap(item => item.sensitive && item.value ? [item.value] : []));
 }

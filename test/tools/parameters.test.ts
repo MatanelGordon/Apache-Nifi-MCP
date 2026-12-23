@@ -52,6 +52,17 @@ describe('the parameter tools', () => {
 		expect(summary).toContain('description "new\\nline"');
 	});
 
+	it('does not expand a mask again when sensitive values repeat', async () => {
+		const { context } = await setUp();
+		const prepared = await toolNamed('set_parameters').prepare?.({
+			context: 'Prod', parameters: [
+				{ name: 'db.password', value: '*' },
+				{ name: 'token', value: '*', sensitive: true, description: 'copy of *' },
+			],
+		}, context);
+		expect(prepared).toMatchObject({ summary: expect.stringContaining('description "copy of ********"') });
+	});
+
 	it('previews parameter values without sending an update or showing a secret', async () => {
 		const { nifi, context } = await setUp();
 		const prepared = await toolNamed('set_parameters').prepare?.({

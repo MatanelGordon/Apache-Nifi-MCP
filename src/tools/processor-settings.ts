@@ -4,7 +4,7 @@ import type { ChangeLog } from '../agent/change-log.js';
 import { defineChangeTool, defineTool, type PreparedChange, type AgentTool, type ToolContext } from '../agent/tool.js';
 import { count, seconds } from '../agent/words.js';
 import { digest } from '../changes/basis.js';
-import { ChangeError, describe, findComponent, hasInvisible, previewValue, quoteName, shownName, singleLine, type Found } from '../changes/resolve.js';
+import { ChangeError, describe, findComponent, hasInvisible, hideValues, previewValue, quoteName, shownName, singleLine, type Found } from '../changes/resolve.js';
 import { componentReference } from '../changes/steps.js';
 import { componentTarget } from './targets.js';
 import {
@@ -291,10 +291,9 @@ async function refuseConnectedEnds(client: NiFiClient, found: Found, changes: re
 
 // A rejection or validation message can repeat the supplied value. Mask it before building either report.
 function hideSecrets(applied: Applied, changes: readonly Change[]): Applied {
-	const secrets = changes.flatMap(c => c.kind === 'property' && c.property.current.sensitive && c.value ? [c.value] : [])
-		.sort((a, b) => b.length - a.length);
+	const secrets = changes.flatMap(c => c.kind === 'property' && c.property.current.sensitive && c.value ? [c.value] : []);
 	if (secrets.length === 0) return applied;
-	const hide = (text: string): string => secrets.reduce((shown, value) => shown.replaceAll(value, MASK), text);
+	const hide = hideValues(secrets);
 	if (applied.kind === 'not-stopped') return { ...applied, error: hide(applied.error) };
 	const restart = applied.restart.kind === 'invalid' ? { ...applied.restart, problems: applied.restart.problems.map(hide) }
 		: applied.restart.kind === 'not-started' ? { ...applied.restart, reason: hide(applied.restart.reason) } : applied.restart;

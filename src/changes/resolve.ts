@@ -167,6 +167,19 @@ export function singleLine(text: string): string {
 	return text.replace(INVISIBLE, '').replace(/[\s\p{Cc}]+/gu, ' ').trim();
 }
 
+// Insert the masks last. A secret may itself be part of the mask, so replacing it again can
+// multiply the length of an error or preview with every sensitive field.
+export function hideValues(values: readonly string[]): (text: string) => string {
+	const secrets = [...new Set(values)].filter(Boolean).sort((a, b) => b.length - a.length);
+	return text => {
+		let parts = [text];
+		for (const secret of secrets) {
+			if (text.includes(secret)) parts = parts.flatMap(part => part.split(secret));
+		}
+		return parts.join('********');
+	};
+}
+
 // A value can contain significant spaces, line breaks or invisible characters. Keep them visible
 // even after the whole step is put on one line. JSON escapes use two code units for some characters.
 export function previewValue(value: string): string {
