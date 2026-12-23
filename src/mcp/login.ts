@@ -21,7 +21,8 @@ const PROFILE_ONLY = 'Give a profile name and leave out nifi, user and password.
 
 /** Keep the original schema without profiles. With profiles, even an empty password counts as one the caller sent. */
 export function loginInput(config: McpConfig) {
-	if (!config.profiles.size) return z.object({ nifi: address, user: user.default(''), password: password.default('') });
+	// Keep unadvertised fields until loginFor can reject a stale profile after a restart.
+	if (!config.profiles.size) return z.looseObject({ nifi: address, user: user.default(''), password: password.default('') });
 	if (config.mcp.requireProfiles) {
 		// An ordinary object would silently drop a login that the caller sent with the profile.
 		return z.strictObject({ profile }, { error: PROFILE_ONLY });
@@ -39,6 +40,7 @@ export function loginDescription({ profiles, mcp }: McpConfig): string {
 /** Resolve the whole login at once. A caller must never be able to send a profile's password to another address. */
 export function loginFor({ profiles, mcp }: McpConfig, input: LoginInput): NiFiLogin | string {
 	if (input.profile !== undefined) {
+		if (!profiles.size) return 'This server has no NiFi profiles. Leave out profile and give the NiFi address and login.';
 		if (input.nifi !== undefined || input.user !== undefined || input.password !== undefined) return PROFILE_ONLY;
 		return profiles.get(input.profile)?.login ?? `Unknown NiFi profile. Choose one of: ${[...profiles.keys()].join(', ')}.`;
 	}
