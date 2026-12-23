@@ -285,6 +285,17 @@ describe('dry runs and confirmation', () => {
 		expect(result.text).not.toContain('plan_id');
 	});
 
+	it('keeps the plan after failed sign-in and never gives the password to the model', async () => {
+		const { ai, input, vllm } = await setUp({}, [{ calls: [stop] }, { text: 'Ready.' }]);
+		const id = planId((await ai.ask(input(dry))).text);
+		const confirm = input({ ...change, confirm_plan_id: id });
+		const refusal = await ai.ask({ ...confirm, password: 'bad-password' });
+		expect(refusal.isError).toBe(true);
+		expect(refusal.text).not.toContain('bad-password');
+		expect((await ai.ask(confirm)).isError).toBe(false);
+		expect(JSON.stringify(vllm.requests)).not.toContain(confirm.password);
+	});
+
 	it('does not issue an id for a run with no changes in scope', async () => {
 		const { ai, input } = await setUp({}, [lookUp(stop), lookUp(stop)]);
 		const answer = await ai.ask(input({ ...dry, request: 'Stop Billing tick' }));
