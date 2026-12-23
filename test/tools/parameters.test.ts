@@ -228,6 +228,14 @@ describe('set_parameters', () => {
 			expect(log()).toEqual([]);
 		});
 
+		it('logs a submitted update when NiFi gives no request id to follow', async () => {
+			const { nifi, set, log } = await setUp();
+			nifi.fail({ method: 'POST', path: /update-requests$/, status: 200, contentType: 'application/json', body: '{}' });
+			await expect(set({ name: 'db.password', value: SECRET })).rejects.toThrow('gave no request');
+			expect(log()).toEqual([expect.stringMatching(/^Failed: Set parameter .*db.password.*gave no request/)]);
+			expect(log()[0]).not.toContain(SECRET);
+		});
+
 		it('records a change whose answer got lost, because NiFi may have made it', async () => {
 			const { nifi, set, log } = await setUp();
 			nifi.fail({ method: 'POST', path: /update-requests$/, reset: true });

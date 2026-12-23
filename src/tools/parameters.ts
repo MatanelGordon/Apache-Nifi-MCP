@@ -1,4 +1,4 @@
-import { getGroupFlow, mapLimit, mayHaveHappened, type NiFiClient, NiFiError } from 'nifi-analyzer';
+import { getGroupFlow, mapLimit, type NiFiClient, NiFiError } from 'nifi-analyzer';
 import { z } from 'zod';
 import { defineChangeTool, defineTool, type PreparedChange, type AgentTool, type ChangeTarget, type ToolContext } from '../agent/tool.js';
 import { count } from '../agent/words.js';
@@ -9,6 +9,7 @@ import {
 	type ContextReference, type Parameter, type ParameterChange, type ParameterContext, type ParameterContextSummary,
 	type ReferencingComponent, type UpdateOutcome,
 } from '../nifi/parameters.js';
+import { watchWrites } from '../nifi/writes.js';
 import { pathOf } from './format.js';
 
 /** Each path takes a request, so with more groups than this the rest are shown by name. */
@@ -208,14 +209,15 @@ async function prepareParameters({ client, changes }: ToolContext, reference: st
 async function setParameters(client: NiFiClient, changes: ToolContext['changes'], before: ParameterContext, pending: readonly Planned[], unchanged: readonly Planned[]): Promise<string> {
 	const name = nameOf(before);
 	const hide = hider(pending);
+	const watched = watchWrites(client);
 	let outcome: UpdateOutcome;
 	try {
-		outcome = await updateParameters(client, before, pending);
+		outcome = await updateParameters(watched.client, before, pending);
 	} catch (error) {
 		if (!(error instanceof NiFiError)) throw error;
 		const shown = new NiFiError(error.kind, hide(error.message), error.status);
-		// The answer got lost on the way back, so NiFi may be changing them right now.
-		if (mayHaveHappened(error.cause)) changes.record(`Failed: ${setText(pending)} in context ${name}. ${shown.message}`);
+		// NiFi may be changing the parameters even if its answer was lost or lacked a request id.
+		if (watched.mayHaveChanged()) changes.record(`Failed: ${setText(pending)} in context ${name}. ${singleLine(shown.message)}`);
 		throw shown;
 	}
 	const notes = [
