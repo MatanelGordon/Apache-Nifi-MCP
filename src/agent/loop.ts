@@ -57,11 +57,20 @@ export async function runAgent(run: AgentRun): Promise<string> {
 		for (const call of reply.toolCalls) {
 			run.signal.throwIfAborted();
 			run.onProgress?.(`Step ${step}: ${call.function.name}`);
+			const before = run.context.changes.lines().length;
 			const content = await callTool(run.tools, call, run.context, scope);
-			messages = [...messages, toolResult(call, content)];
+			const tool = run.tools.find(candidate => candidate.name === call.function.name);
+			const change = tool?.changesNiFi ? changeNotice(content, run.context.changes.lines().length > before) : undefined;
+			messages = [...messages, toolResult(call, content, change)];
 		}
 	}
 	return finalAnswer(run, messages, 'steps');
+}
+
+// A tool can fail after writing to NiFi. Keep the warning even when the result itself has to go.
+function changeNotice(content: string, recorded: boolean): string {
+	if (!recorded) return 'No change recorded. Check NiFi before trying again.';
+	return content.startsWith('Error:') ? 'Change may be partial. Do not repeat it.' : 'Change recorded. Do not repeat it.';
 }
 
 function finalInstruction(run: AgentRun, limit: 'steps' | 'context'): ChatMessage {

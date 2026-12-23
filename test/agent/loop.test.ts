@@ -161,6 +161,37 @@ describe('the agent', () => {
 		expect(toolResults(vllm.requests[1])[0]).toMatch(/^x+\n\n\[Cut: the result has 20000 characters/);
 	});
 
+	it.each([
+		['done', 'Change recorded. Do not repeat it.'],
+		['partial', 'Change may be partial. Do not repeat it.'],
+		['refused', 'No change recorded.'],
+	])('keeps the outcome of a change when cutting and omitting its result (%s)', async (outcome, advice) => {
+		const change = defineTool({
+			name: 'change', description: 'Changes.', input: {}, changesNiFi: true,
+			targets: async () => [{ label: 'x'.repeat(3000), names: ['Deliver'] }],
+			run: async (_, context) => {
+				context.changes.record('Stopped Deliver.');
+				if (outcome === 'partial') throw new ChangeError('x'.repeat(3000));
+				return 'Done: ' + 'x'.repeat(3000);
+			},
+		});
+		const { vllm, run } = await setUp([
+			{ calls: [{ name: 'change' }] },
+			{ calls: [{ name: 'echo', arguments: { text: 'y', times: 1200 } }] },
+			{ text: 'Finished.' },
+		], { tools: [change, echo], request: outcome === 'refused' ? 'Stop Billing.' : 'Stop Deliver.', contextTokens: 550 });
+		await runAgent(run);
+		const cut = toolResults(vllm.requests[1])[0];
+		const omitted = toolResults(vllm.requests[2])[0];
+		expect(cut).toContain('[Cut:');
+		expect(omitted).toContain('[Omitted');
+		for (const result of [cut, omitted]) {
+			expect(result).toContain(advice);
+			expect(result).not.toMatch(/Ask for less|Call it again/);
+		}
+		expect(run.context.changes.lines()).toEqual(outcome === 'refused' ? [] : ['Stopped Deliver.']);
+	});
+
 	it('keeps each question within budget, including the last one without tools', async () => {
 		const chat = vi.fn<Llm['chat']>(async (messages, tools) => {
 			if (!tools.length) return { content: 'Done.', toolCalls: [] };
