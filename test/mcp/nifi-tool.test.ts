@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
+import { estimateTokens } from '../../src/agent/context.js';
+import { systemPrompt } from '../../src/agent/prompt.js';
 import { MAX_REQUEST_LENGTH } from '../../src/mcp/nifi-tool.js';
 import { toolsOffered, type Turn } from '../support/fake-vllm.js';
 import { lookUp, setUpCall } from '../support/nifi-call.js';
@@ -56,6 +58,19 @@ describe('the nifi tool', () => {
 			expect(answer.isError).toBe(true);
 			expect(answer.text).toContain('Shorten the request or raise AGENT_CONTEXT_TOKENS.');
 			expect(vllm.requests).toEqual([]);
+		});
+
+		it('before a change when the request fits but the final instruction cannot', async () => {
+			const request = 'Create a group Archive';
+			const tokens = estimateTokens([{ role: 'system', content: systemPrompt('allowed') }, { role: 'user', content: request }]);
+			const { nifi, vllm, ai, input } = await setUp({ AGENT_CONTEXT_TOKENS: String(tokens) }, [
+				{ calls: [{ name: 'create_group', arguments: { name: 'Archive' } }] },
+			]);
+			const answer = await ai.ask(input({ request, allow_changes: true }));
+			expect(answer.isError).toBe(true);
+			expect(answer.text).toContain('Shorten the request or raise AGENT_CONTEXT_TOKENS.');
+			expect(nifi.changes).toEqual([]);
+			expect(vllm.calls).toEqual([]);
 		});
 
 		it('when the password is wrong, without asking the model', async () => {

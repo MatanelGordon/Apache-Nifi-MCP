@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { untilAborted } from './abort.js';
-import { compactHistory } from './context.js';
+import { compactHistory, estimateTokens } from './context.js';
 import { LlmError, type ChatMessage, type Llm, type ToolCall, type ToolSpec } from './llm.js';
 import { outOfScope, type ChangeScope, type RequestScope } from './scope.js';
 import { isExpected, type AgentTool, type ToolContext } from './tool.js';
@@ -28,13 +28,19 @@ export interface AgentRun {
 export const MAX_RESULT_CHARS = 16_000;
 
 const EMPTY_ANSWER = 'Your last answer was empty. Call a tool, or answer the request.';
+const TOO_SMALL = 'The instructions and request need more room. Shorten the request or raise AGENT_CONTEXT_TOKENS.';
 const COMPACTED = 'Shortened the history to fit the context of the model.';
 
 /** Lets the model call tools until it answers in words. Returns that answer. */
 export async function runAgent(run: AgentRun): Promise<string> {
+	run.signal.throwIfAborted();
 	const specs = run.tools.map(toSpec);
 	const scope: RequestScope = { request: run.request, mode: run.changeScope ?? 'named' };
 	let messages: readonly ChatMessage[] = [{ role: 'system', content: run.system }, { role: 'user', content: run.request }];
+	// Even after dropping every step, the final instruction needs room. Find out before a tool can change NiFi.
+	if (estimateTokens([...messages, finalInstruction(run, 'steps')]) > run.contextTokens) {
+		throw new LlmError(TOO_SMALL);
+	}
 	for (let step = 1; step <= run.maxSteps; step++) {
 		run.signal.throwIfAborted();
 		const history = compactHistory(messages, run.contextTokens);
@@ -59,14 +65,18 @@ export async function runAgent(run: AgentRun): Promise<string> {
 	return finalAnswer(run, messages, 'steps');
 }
 
-/** One more question, without tools, so the caller gets what was found so far. */
-async function finalAnswer(run: AgentRun, messages: readonly ChatMessage[], limit: 'steps' | 'context'): Promise<string> {
-	run.signal.throwIfAborted();
+function finalInstruction(run: AgentRun, limit: 'steps' | 'context'): ChatMessage {
 	const reason = limit === 'steps' ? `You have used all ${count(run.maxSteps, 'step')}` : 'The context is full';
-	const last: ChatMessage = {
+	return {
 		role: 'user',
 		content: `${reason}, so no more tools can be called. Answer the request now with what you found, and say what is left undone.`,
 	};
+}
+
+/** One more question, without tools, so the caller gets what was found so far. */
+async function finalAnswer(run: AgentRun, messages: readonly ChatMessage[], limit: 'steps' | 'context'): Promise<string> {
+	run.signal.throwIfAborted();
+	const last = finalInstruction(run, limit);
 	// If even the calls take too much room, leave out whole steps, oldest first. Never split a call from its results.
 	for (let start = 2; start <= messages.length; start++) {
 		if (start < messages.length && messages[start]?.role !== 'assistant') continue;
@@ -79,7 +89,7 @@ async function finalAnswer(run: AgentRun, messages: readonly ChatMessage[], limi
 			? `The model did not come to an answer within ${count(run.maxSteps, 'step')}.`
 			: 'The model ran out of context before it could answer. Ask for less at a time.');
 	}
-	throw new LlmError('The instructions and request need more room. Shorten the request or raise AGENT_CONTEXT_TOKENS.');
+	throw new LlmError(TOO_SMALL);
 }
 
 /**
