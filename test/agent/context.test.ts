@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compactHistory, estimateTokens } from '../../src/agent/context.js';
+import { compactHistory, estimateTokens, MAX_RESULT_CHARS, toolResult } from '../../src/agent/context.js';
 import type { ChatMessage } from '../../src/agent/llm.js';
 
 const start: readonly ChatMessage[] = [
@@ -94,6 +94,23 @@ describe('the context budget', () => {
 		expect(second[3]?.content).toMatch(/^x+\n\n\[Cut: the result has 5000 characters/);
 		const third = fit([...second, ...step(['query', 'y'.repeat(1500)])], 700);
 		expect(third[3]?.content).toContain('Omitted 5000 characters from find');
+	});
+
+	it('keeps Unicode characters whole when cutting to the message budget', () => {
+		const cut = (text: string) => fit([...start, ...step(['find', text])], 500)[3]?.content ?? '';
+		const boundary = cut('x'.repeat(5000)).indexOf('\n');
+		const prefix = 'x'.repeat(boundary - 1);
+		const result = cut((prefix + '🚚').padEnd(5000, 'y'));
+		expect(result.isWellFormed()).toBe(true);
+		expect(result).toContain(`only the first ${prefix.length} are shown`);
+	});
+
+	it('keeps Unicode characters whole at the individual limit too', () => {
+		const call = { id: 'a', type: 'function' as const, function: { name: 'find', arguments: '{}' } };
+		const text = 'x'.repeat(MAX_RESULT_CHARS - 1) + '🚚';
+		const { content } = toolResult(call, text);
+		expect(content.isWellFormed()).toBe(true);
+		expect(content).toContain(`only the first ${MAX_RESULT_CHARS - 1} are shown`);
 	});
 
 	it('cuts more than one result if necessary and signals when even the calls do not fit', () => {

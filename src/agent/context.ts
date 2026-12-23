@@ -20,12 +20,18 @@ function shortened(message: Result, total: number, shown: number, notice: string
 	return result;
 }
 
+function cut(message: Result, total: number, limit: number, advice: string): Result {
+	// If the last code point needs two UTF-16 units, leave both halves out.
+	const shown = (message.content.codePointAt(limit - 1) ?? 0) > 0xffff ? limit - 1 : limit;
+	return shortened(message, total, shown, cutNotice(total, shown, advice));
+}
+
 /** Apply the per-result limit before adding a tool answer to the history. */
 export function toolResult(call: ToolCall, content: string): Result {
 	const message: Result = { role: 'tool', tool_call_id: call.id, name: call.function.name, content };
 	if (content.length <= MAX_RESULT_CHARS) return message;
 	const advice = 'Ask for less, such as a smaller group, a narrower search or fewer rows.';
-	return shortened(message, content.length, MAX_RESULT_CHARS, cutNotice(content.length, MAX_RESULT_CHARS, advice));
+	return cut(message, content.length, MAX_RESULT_CHARS, advice);
 }
 
 /** Count the calls and their arguments too. The model reads the result itself, without JSON escaping. */
@@ -74,7 +80,7 @@ export function compactHistory(messages: readonly ChatMessage[], tokens: number)
 		const available = previous?.shown ?? length;
 		const room = length - excess - cutNotice(total, available, 'Ask for less.').length;
 		const shown = Math.min(available, Math.max(1, room));
-		const result = shortened(message, total, shown, cutNotice(total, shown, 'Ask for less.'));
+		const result = cut(message, total, shown, 'Ask for less.');
 		if (result.content.length >= length) continue;
 		history[index] = result;
 		excess -= length - result.content.length;
