@@ -69,12 +69,18 @@ async function confirmed(component: Found, ids: readonly string[], confirmation:
 // --- Processors and ports ------------------------------------------------------
 
 async function planRunnable(client: NiFiClient, component: Found, kind: RunnableKind, action: Action, timing: Timing): Promise<StatePlan> {
-	const { now: { status, problems }, basis } = await onceChecked(() => readRunnable(client, kind, component.id), ({ now }) => now.status === 'Validating');
+	const { now: { status, problems, revision }, basis } = await onceChecked(() => readRunnable(client, kind, component.id), ({ now }) => now.status === 'Validating');
 	const text = describe(component);
+	// A retry and the second half of stop-and-disable use the revision from the last read-back.
+	let checked = revision;
 	const set = async (target: Target, requireComplete?: boolean): Promise<string> => {
-		const send = (): Promise<void> => setComponentState(client, kind, component.id, target === 'ENABLED' ? 'STOPPED' : target);
+		const send = (): Promise<void> => setComponentState(client, kind, component.id, target === 'ENABLED' ? 'STOPPED' : target, requireComplete ? checked : undefined);
 		await send();
-		const read = async (): Promise<readonly Reading[]> => [runnableReading((await readRunnable(client, kind, component.id)).now, target)];
+		const read = async (): Promise<readonly Reading[]> => {
+			const { now } = await readRunnable(client, kind, component.id);
+			checked = now.revision;
+			return [runnableReading(now, target)];
+		};
 		return confirmed(component, [component.id], { read, resend: send }, timing, outcome => oneResult(capitalize(text), target, outcome), requireComplete);
 	};
 
@@ -98,8 +104,8 @@ async function planRunnable(client: NiFiClient, component: Found, kind: Runnable
 				basis,
 				run: async strict => {
 					const disable = (): Promise<string> => set('DISABLED', strict);
-					// NiFi only disables what has fully stopped, and the state may have changed since the plan.
-					const isRunning = (await readRunnable(client, kind, component.id)).now.status === 'Running';
+					// Only a direct call may add a stop that was not in the preview.
+					const isRunning = strict ? status === 'Running' : (await readRunnable(client, kind, component.id)).now.status === 'Running';
 					return isRunning ? finishDisabling(await set('STOPPED', strict), disable) : disable();
 				},
 			};
@@ -188,10 +194,10 @@ async function planService(client: NiFiClient, component: Found, action: Action,
 		warnings: [],
 		basis: entityBasis(component.kind, component.id, entity),
 		async run(requireComplete) {
-			const send = (): Promise<void> => setServiceState(client, component.id, wanted);
-			await send();
+			const send = (version: number): Promise<void> => setServiceState(client, component.id, wanted, requireComplete ? version : undefined);
+			await send(entity.revision?.version ?? 0);
 			const read = async (): Promise<readonly Reading[]> => [serviceReading(component.id, await readService(client, component.id), wanted)];
-			return confirmed(component, [component.id], { read, resend: send }, timing, outcome => oneResult(capitalize(text), wanted, outcome), requireComplete);
+			return confirmed(component, [component.id], { read, resend: one => send(one.revision) }, timing, outcome => oneResult(capitalize(text), wanted, outcome), requireComplete);
 		},
 	};
 }

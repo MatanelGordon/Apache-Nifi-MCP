@@ -34,6 +34,30 @@ describe('a processor', () => {
 		expect(nifi.changes).toEqual([`PUT /processors/${ids.slowId}/run-status`]);
 	});
 
+	it('does not use a newer revision to confirm a stop after another edit', async () => {
+		const { nifi, ids } = await sample();
+		const change = await plan(nifi, 'Slow enrich', 'stop');
+		nifi.flow.updateProcessor(ids.slowId, { name: 'Renamed' });
+		await expect(change.run(true)).rejects.toThrow();
+		expect(nifi.flow.processors.get(ids.slowId)?.state).toBe('RUNNING');
+	});
+
+	it('does not add an unplanned stop when confirming disable', async () => {
+		const { nifi } = await sample();
+		const { id } = nifi.flow.addProcessor({ name: 'Waiting' });
+		const change = await plan(nifi, id, 'disable');
+		nifi.flow.updateProcessor(id, { state: 'RUNNING' });
+		await expect(change.run(true)).rejects.toThrow();
+		expect(nifi.flow.processors.get(id)?.state).toBe('RUNNING');
+	});
+
+	it('confirms both parts of a planned stop and disable', async () => {
+		const { nifi, ids } = await sample();
+		const change = await plan(nifi, 'Slow enrich', 'disable');
+		await change.run(true);
+		expect(nifi.flow.processors.get(ids.slowId)).toMatchObject({ state: 'DISABLED', revision: 2 });
+	});
+
 	it('can be started, disabled and enabled again', async () => {
 		const { nifi } = await sample();
 		const { id } = nifi.flow.addProcessor({ name: 'Extra' });

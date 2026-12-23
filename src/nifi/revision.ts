@@ -30,8 +30,8 @@ export async function change<T>(work: Promise<T>): Promise<T> {
 	}
 }
 
-/** Reads the latest revision of `path` and sends `body` with it, for an edit of one component. */
-export async function putWithRevision<T>(client: NiFiClient, path: string, body: object, target = path): Promise<T> {
-	const revision = await currentRevision(client, path);
+/** A confirmed change must use the checked revision so an intervening edit causes a conflict. */
+export async function putWithRevision<T>(client: NiFiClient, path: string, body: object, target = path, checked?: number): Promise<T> {
+	const revision = checked === undefined ? await currentRevision(client, path) : { version: checked, clientId: CLIENT_ID };
 	return change(client.put<T>(target, { ...body, revision }));
 }

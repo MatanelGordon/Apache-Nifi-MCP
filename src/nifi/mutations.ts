@@ -23,9 +23,9 @@ async function create(client: NiFiClient, path: string, component: object, query
 	return { id };
 }
 
-export async function setComponentState(client: NiFiClient, kind: RunnableKind, id: string, state: RunState): Promise<void> {
+export async function setComponentState(client: NiFiClient, kind: RunnableKind, id: string, state: RunState, checked?: number): Promise<void> {
 	const path = `/${RESOURCE[kind]}/${id}`;
-	await putWithRevision(client, path, { state }, `${path}/run-status`);
+	await putWithRevision(client, path, { state }, `${path}/run-status`, checked);
 }
 
 /**
@@ -41,9 +41,9 @@ export async function setGroupState(
 	await change(client.put(`/flow/process-groups/${groupId}`, { id: groupId, state, components }));
 }
 
-export async function setServiceState(client: NiFiClient, id: string, state: 'ENABLED' | 'DISABLED'): Promise<void> {
+export async function setServiceState(client: NiFiClient, id: string, state: 'ENABLED' | 'DISABLED', checked?: number): Promise<void> {
 	const path = `/controller-services/${id}`;
-	await putWithRevision(client, path, { state }, `${path}/run-status`);
+	await putWithRevision(client, path, { state }, `${path}/run-status`, checked);
 }
 
 export function createProcessGroup(client: NiFiClient, parentId: string, name: string, position: Point): Promise<Created> {
