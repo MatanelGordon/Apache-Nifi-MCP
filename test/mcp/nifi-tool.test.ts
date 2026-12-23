@@ -170,6 +170,15 @@ describe('dry runs and confirmation', () => {
 		return /^plan_id: (.+)$/m.exec(text)![1]!;
 	};
 
+	it.each(['dryRun', 'plan_id'])('rejects %s instead of making a direct change', async field => {
+		const { ai, input, nifi, vllm } = await setUp({}, [{ calls: [stop] }, { text: 'Done.' }]);
+		const result = await ai.ask(input({ ...change, [field]: field === 'dryRun' ? true : 'unknown' }));
+		expect(result.isError).toBe(true);
+		expect(result.text).toContain(field);
+		expect(nifi.requests).toEqual([]);
+		expect(vllm.requests).toEqual([]);
+	});
+
 	it('shows only checked steps and runs them once without asking the model again', async () => {
 		const { ai, input, vllm, nifi, ids } = await setUp({ MCP_REQUIRE_PLAN: 'true' }, [
 			{ calls: [{ name: 'overview' }, stop, create] },

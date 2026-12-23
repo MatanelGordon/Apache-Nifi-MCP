@@ -103,6 +103,8 @@ When NiFi runs on the same computer, its address is `https://localhost:8443`, as
 
 ## The `nifi` tool
 
+Use the field names below exactly. The server rejects unknown fields so that a misspelled `dry_run` cannot trigger an immediate change.
+
 | Field | Type | Meaning |
 |---|---|---|
 | `nifi` | URL | Address of NiFi as in the browser, such as `https://nifi.example.com:8443/nifi`. `localhost` leads to `LOCALHOST_ADDRESS` |

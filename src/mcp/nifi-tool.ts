@@ -17,7 +17,8 @@ import type { Services } from './services.js';
 export const MAX_REQUEST_LENGTH = 4000;
 
 /** What the AI client fills in. The password only signs in to NiFi: the model of this server never sees it. */
-export const nifiInput = {
+// Silently dropping a misspelled dry_run or confirm_plan_id would let the model write at once.
+export const nifiInput = z.strictObject({
 	nifi: z.url({ protocol: /^https?$/, error: 'must be the address of NiFi, starting with https:// or http://' }).max(2000)
 		.describe('Address of NiFi as in the browser, such as https://nifi.example.com:8443/nifi'),
 	user: z.string().max(500).default('').describe('NiFi username. Empty for a NiFi without login.'),
@@ -30,9 +31,9 @@ export const nifiInput = {
 		.describe('With allow_changes, check the changes and return the steps and a plan_id without changing NiFi.'),
 	confirm_plan_id: z.string().trim().min(1).max(100).optional()
 		.describe('After the user approves the steps, send their plan_id with the same address, username, request and allow_changes=true. Leave out dry_run.'),
-};
+});
 
-export type NifiInput = z.output<z.ZodObject<typeof nifiInput>>;
+export type NifiInput = z.output<typeof nifiInput>;
 type Extra = RequestHandlerExtra<ServerRequest, ServerNotification>;
 
 export function nifiDescription(readOnly: boolean, requirePlan = false): string {
