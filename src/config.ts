@@ -28,6 +28,7 @@ const current = z.object({
 	VLLM_TOKEN: z.string().trim().optional(),
 	VLLM_MODEL: z.string().trim().optional(),
 	AGENT_MAX_STEPS: z.coerce.number().int().min(1).max(MAX_STEPS).default(30),
+	AGENT_CONTEXT_TOKENS: z.coerce.number().int().positive().default(16_384),
 	AGENT_TIMEOUT_SECONDS: z.coerce.number().positive().max(MAX_TIMEOUT_SECONDS).default(600),
 	MCP_AUTH_TOKEN: z.string().trim().min(MIN_TOKEN_LENGTH, `must have at least ${MIN_TOKEN_LENGTH} characters`).optional(),
 	MCP_READ_ONLY: flag.default(false),
@@ -57,7 +58,7 @@ export interface McpConfig {
 	/** How to reach every NiFi. Address and login come with each call. */
 	readonly nifi: { readonly verifyTls: boolean; readonly caFile: string | undefined; readonly localhostAddress: string | undefined };
 	readonly vllm: { readonly url: string; readonly token: string | undefined; readonly model: string | undefined };
-	readonly agent: { readonly maxSteps: number; readonly timeoutMs: number };
+	readonly agent: { readonly maxSteps: number; readonly contextTokens: number; readonly timeoutMs: number };
 	/** `changeScope`: whether a change must be named by the request (see `agent/scope.ts`). */
 	readonly mcp: { readonly authToken: string | undefined; readonly readOnly: boolean; readonly changeScope: ChangeScope };
 }
@@ -76,7 +77,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
 		trustProxy: base.trustProxy,
 		nifi: { verifyTls: base.nifi.verifyTls, caFile: base.nifi.caFile, localhostAddress: base.nifi.localhostAddress },
 		vllm: { url: own.VLLM_URL, token: own.VLLM_TOKEN, model: own.VLLM_MODEL },
-		agent: { maxSteps: own.AGENT_MAX_STEPS, timeoutMs: own.AGENT_TIMEOUT_SECONDS * 1000 },
+		agent: { maxSteps: own.AGENT_MAX_STEPS, contextTokens: own.AGENT_CONTEXT_TOKENS, timeoutMs: own.AGENT_TIMEOUT_SECONDS * 1000 },
 		mcp: { authToken: own.MCP_AUTH_TOKEN, readOnly: own.MCP_READ_ONLY, changeScope: own.MCP_CHANGE_SCOPE },
 	};
 }

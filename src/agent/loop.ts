@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { untilAborted } from './abort.js';
-import type { ChatMessage, Llm, ToolCall, ToolSpec } from './llm.js';
+import { compactHistory } from './context.js';
+import { LlmError, type ChatMessage, type Llm, type ToolCall, type ToolSpec } from './llm.js';
 import { outOfScope, type ChangeScope, type RequestScope } from './scope.js';
 import { isExpected, type AgentTool, type ToolContext } from './tool.js';
 import { count } from './words.js';
@@ -17,6 +18,8 @@ export interface AgentRun {
 	readonly context: ToolContext;
 	/** Rounds of tool calls before the model has to answer. */
 	readonly maxSteps: number;
+	/** Estimated tokens for the messages, including the original request. */
+	readonly contextTokens: number;
 	readonly signal: AbortSignal;
 	readonly onProgress?: (message: string) => void;
 }
@@ -25,6 +28,7 @@ export interface AgentRun {
 export const MAX_RESULT_CHARS = 16_000;
 
 const EMPTY_ANSWER = 'Your last answer was empty. Call a tool, or answer the request.';
+const COMPACTED = 'Shortened the history to fit the context of the model.';
 
 /** Lets the model call tools until it answers in words. Returns that answer. */
 export async function runAgent(run: AgentRun): Promise<string> {
@@ -33,6 +37,10 @@ export async function runAgent(run: AgentRun): Promise<string> {
 	let messages: readonly ChatMessage[] = [{ role: 'system', content: run.system }, { role: 'user', content: run.request }];
 	for (let step = 1; step <= run.maxSteps; step++) {
 		run.signal.throwIfAborted();
+		const history = compactHistory(messages, run.contextTokens);
+		if (!history) return finalAnswer(run, messages, 'context');
+		if (history !== messages) run.onProgress?.(COMPACTED);
+		messages = history;
 		const reply = await run.llm.chat(messages, specs, run.signal);
 		const answer = reply.content?.trim();
 		if (reply.toolCalls.length === 0 && answer) return answer;
@@ -48,18 +56,30 @@ export async function runAgent(run: AgentRun): Promise<string> {
 			messages = [...messages, { role: 'tool', tool_call_id: call.id, name: call.function.name, content }];
 		}
 	}
-	return finalAnswer(run, messages);
+	return finalAnswer(run, messages, 'steps');
 }
 
-/** Out of steps: one more question, without tools, so the caller gets what was found so far. */
-async function finalAnswer(run: AgentRun, messages: readonly ChatMessage[]): Promise<string> {
+/** One more question, without tools, so the caller gets what was found so far. */
+async function finalAnswer(run: AgentRun, messages: readonly ChatMessage[], limit: 'steps' | 'context'): Promise<string> {
 	run.signal.throwIfAborted();
+	const reason = limit === 'steps' ? `You have used all ${count(run.maxSteps, 'step')}` : 'The context is full';
 	const last: ChatMessage = {
 		role: 'user',
-		content: `You have used all ${count(run.maxSteps, 'step')}, so no more tools can be called. Answer the request now with what you found, and say what is left undone.`,
+		content: `${reason}, so no more tools can be called. Answer the request now with what you found, and say what is left undone.`,
 	};
-	const reply = await run.llm.chat([...messages, last], [], run.signal);
-	return reply.content?.trim() || `The model did not come to an answer within ${count(run.maxSteps, 'step')}.`;
+	// If even the calls take too much room, leave out whole steps, oldest first. Never split a call from its results.
+	for (let start = 2; start <= messages.length; start++) {
+		if (start < messages.length && messages[start]?.role !== 'assistant') continue;
+		const question = [...messages.slice(0, 2), ...messages.slice(start), last];
+		const history = compactHistory(question, run.contextTokens);
+		if (!history) continue;
+		if (start > 2 || history !== question) run.onProgress?.(COMPACTED);
+		const reply = await run.llm.chat(history, [], run.signal);
+		return reply.content?.trim() || (limit === 'steps'
+			? `The model did not come to an answer within ${count(run.maxSteps, 'step')}.`
+			: 'The model ran out of context before it could answer. Ask for less at a time.');
+	}
+	throw new LlmError('The instructions and request need more room. Shorten the request or raise AGENT_CONTEXT_TOKENS.');
 }
 
 /**

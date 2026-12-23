@@ -60,6 +60,7 @@ export async function answerCall(services: Services, input: NifiInput, extra: Ex
 			changeScope: config.mcp.changeScope,
 			context: { client: connection.client, owner: connection.owner, jobs, schemaDoc, changes, signal, progress },
 			maxSteps: config.agent.maxSteps,
+			contextTokens: config.agent.contextTokens,
 			signal,
 			onProgress: progress,
 		});
