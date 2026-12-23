@@ -151,6 +151,7 @@ async function prepareVersion({ client, changes }: ToolContext, reference: strin
 	return {
 		summary: `Change version of ${summary}. NiFi stops and restarts affected components.`,
 		basis: digest([found.id, revision.version, control.registryId, control.bucketId, control.flowId, control.branch, control.version, target.version]),
+		references: { group: found.id },
 		touches: [found.id],
 		async run(requireComplete) {
 			const result = await updateGroupVersion(client, found.id, { revision, control }, target.version).catch((error: unknown) => {

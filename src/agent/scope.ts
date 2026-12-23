@@ -42,6 +42,7 @@ export async function outOfScope(tool: AgentTool, args: Record<string, unknown>,
 	// Fail closed: what cannot be checked does not run.
 	if (!tool.targets) return `Not changed: ${tool.name} cannot say what it would change, so it cannot be checked against the request.`;
 	const targets = await untilAborted(tool.targets(args, context), context.signal);
+	if (targets.length === 0) return `Not changed: ${tool.name} found no targets to check against the request.`;
 	const unnamed = targets.find(target => !isNamed(scope.request, target));
 	if (!unnamed) return null;
 	return `Not changed: the request does not name ${unnamed.label}, nor a group that contains it. Only what the request names can be changed. If this change is needed, say so in your answer.`;

@@ -24,7 +24,7 @@ function setUp() {
 		waitingFor: ({ processor }) => `stop ${processor}`,
 		async prepare({ processor }, { changes }) {
 			return {
-				summary: `${live.summary} ${processor}`, basis: live.id, touches: [processor],
+				summary: `${live.summary} ${processor}`, basis: live.id, references: { processor }, touches: [processor],
 				async run() {
 					if (live.fail === processor) throw new ChangeError('NiFi refused the change.');
 					changes.record(`Stopped ${processor}`);

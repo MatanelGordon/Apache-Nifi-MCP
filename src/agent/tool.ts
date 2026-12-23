@@ -35,6 +35,8 @@ export interface PreparedChange {
 	readonly summary: string;
 	/** What the summary relies on, including the resolved ids. */
 	readonly basis: string;
+	/** Look up scope by the ids this write will use. A second search by name can find another component. */
+	readonly references: Readonly<Record<string, string>>;
 	/** Changes to the same thing need separate dry runs. */
 	readonly touches: readonly string[];
 	/** A partial result can guide the model in a direct call, but must stop a confirmed sequence. */

@@ -154,6 +154,7 @@ async function prepareUpdate(args: UpdateArgs, { client, changes: log }: ToolCon
 	return {
 		summary: `Change ${text}: ${plan.changes.map(c => phrase(c, before)).join(', ')}.${restart}`,
 		basis: digest([found.id, before.revision, before.state, before.isStarting, plan.config]),
+		references: { processor: before.id },
 		touches: [found.id],
 		async run(requireComplete = false) {
 			const applied = await updateProcessor(client, before, plan.config, timing);

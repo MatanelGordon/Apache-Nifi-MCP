@@ -199,6 +199,7 @@ async function prepareParameters({ client, changes }: ToolContext, reference: st
 	return {
 		summary: hider(pending)(`Set ${details.join(', ')} in context ${name}. NiFi stops and restarts the components that use them.`),
 		basis: digest([before.id, before.revision, pending]),
+		references: { context: before.id },
 		touches: [before.id],
 		run: () => setParameters(client, changes, before, pending, unchanged),
 	};

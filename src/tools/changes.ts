@@ -62,9 +62,20 @@ async function prepare({ client, changes }: ToolContext, step: Step): Promise<Pr
 	return {
 		summary: [planned.summary, ...planned.warnings.map(warning => `Note: ${warning}`)].map(singleLine).join(' '),
 		basis: digest([planned.step, planned.basis, planned.affectedIds]),
+		references: references(planned.step),
 		touches: [...touches(planned), ...planned.affectedIds ?? []],
 		run: requireComplete => execute(watched, changes, planned, requireComplete),
 	};
+}
+
+// Keep the caller's flow name for a top-level import. The parent is the component in NiFi.
+function references(step: Step): Record<string, string> {
+	switch (step.do) {
+		case 'set_state': return { component: step.component };
+		case 'create_group': case 'import_flow': return { parent: step.parent };
+		case 'create_port': return { group: step.group };
+		case 'connect': return { from: step.from, to: step.to };
+	}
 }
 
 /** Two different additions to the same group can be planned together. */

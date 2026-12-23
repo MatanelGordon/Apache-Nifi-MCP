@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { untilAborted } from './abort.js';
 import type { ChatMessage, Llm, ToolCall, ToolSpec } from './llm.js';
-import { preview, type Draft } from './plans.js';
+import { prepareInScope, preview, ScopeError, type Draft } from './plans.js';
 import { outOfScope, type ChangeScope, type RequestScope } from './scope.js';
 import { isExpected, type AgentTool, type ToolContext } from './tool.js';
 import { count } from './words.js';
@@ -92,6 +92,11 @@ export async function callTool(tools: readonly AgentTool[], call: ToolCall, cont
 	}
 	try {
 		if (plan && tool.changesNiFi) return cut(await preview(plan, tool, parsed.data, context, scope));
+		if (tool.changesNiFi && tool.prepare) {
+			const change = await prepareInScope(tool, parsed.data, context, scope);
+			context.signal.throwIfAborted();
+			return cut(typeof change === 'string' ? change : await change.run());
+		}
 		const refusal = await outOfScope(tool, parsed.data, context, scope);
 		if (refusal) return refusal;
 		const work = tool.run(parsed.data, context);
@@ -99,6 +104,7 @@ export async function callTool(tools: readonly AgentTool[], call: ToolCall, cont
 		return cut(await (tool.changesNiFi ? work : untilAborted(work, context.signal)));
 	} catch (error) {
 		if (context.signal.aborted) throw context.signal.reason;
+		if (error instanceof ScopeError) return error.message;
 		if (isExpected(error)) return `Error: ${(error as Error).message}`;
 		console.error(`The tool ${tool.name} failed:`, error);
 		return `Error: the tool ${tool.name} failed unexpectedly. Try another way, or say in your answer that this part could not be done.`;

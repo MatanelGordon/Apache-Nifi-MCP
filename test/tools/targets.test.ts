@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import type { ToolCall } from '../../src/agent/llm.js';
 import { callTool } from '../../src/agent/loop.js';
+import { startPlan } from '../../src/agent/plans.js';
 import { ALL_TOOLS } from '../../src/agent/registry.js';
 import type { RequestScope } from '../../src/agent/scope.js';
 import type { AgentTool, ToolContext } from '../../src/agent/tool.js';
@@ -122,6 +123,36 @@ describe('a change the request names', () => {
 		const { context } = await setUp();
 		expect(await callTool(ALL_TOOLS, call('set_state', args), context, named(request))).toMatch(/^Done: /);
 		expect(context.changes.lines()).toHaveLength(1);
+	});
+
+	it.each([false, true])('checks the actual target when a name changes hands during lookup (dry run %s)', async dry => {
+		const { nifi, ids, context } = await setUp();
+		const tool = toolNamed('set_state');
+		const move = (toBilling: boolean) => {
+			nifi.flow.updateProcessor(ids.slowId, { name: toBilling ? 'Moved' : 'Slow enrich' });
+			nifi.flow.updateProcessor(ids.tickId, { name: toBilling ? 'Slow enrich' : 'Billing tick' });
+		};
+		const moving: AgentTool = {
+			...tool,
+			async targets(args, context) {
+				move(false);
+				return tool.targets!(args, context);
+			},
+			async run(args, context) {
+				move(true);
+				return tool.run(args, context);
+			},
+			async prepare(args, context) {
+				move(true);
+				return tool.prepare!(args, context);
+			},
+		};
+		const draft = dry ? startPlan() : undefined;
+		const stop = call('set_state', { component: 'Slow enrich', action: 'stop' });
+		const result = await callTool([moving], stop, context, named('Stop the processors in Deliver'), draft);
+		expect(result).toContain('request does not name');
+		expect(draft?.calls ?? []).toEqual([]);
+		expect(nifi.changes).toEqual([]);
 	});
 
 	it('goes through for a parameter named by itself', async () => {

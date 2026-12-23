@@ -24,18 +24,23 @@ export function startPlan(): Draft {
 	return { calls: [], touched: new Set() };
 }
 
-async function prepare(tool: AgentTool, args: Record<string, unknown>, context: ToolContext, scope: RequestScope): Promise<PreparedChange | string> {
+export class ScopeError extends ChangeError {}
+
+export async function prepareInScope(tool: AgentTool, args: Record<string, unknown>, context: ToolContext, scope: RequestScope): Promise<PreparedChange | string> {
 	if (!tool.changesNiFi || !tool.prepare) throw new ChangeError(`${tool.name} cannot be planned. Run it directly if allowed.`);
-	const refusal = await outOfScope(tool, args, context, scope);
-	if (refusal) throw new ChangeError(refusal);
-	return untilAborted(tool.prepare(args, context), context.signal);
+	const change = await untilAborted(tool.prepare(args, context), context.signal);
+	context.signal.throwIfAborted();
+	const resolved = typeof change === 'string' ? args : { ...args, ...change.references };
+	const refusal = await outOfScope(tool, resolved, context, scope);
+	if (refusal) throw new ScopeError(refusal);
+	return change;
 }
 
 /** A later call can only see the flow as it is now. Never offer just the first half of a failed sequence for confirmation. */
 export async function preview(draft: Draft, tool: AgentTool, args: Record<string, unknown>, context: ToolContext, scope: RequestScope): Promise<string> {
 	if (draft.problem) return draft.problem;
 	try {
-		const change = await prepare(tool, args, context, scope);
+		const change = await prepareInScope(tool, args, context, scope);
 		if (typeof change === 'string') {
 			if (draft.calls.length === 0) {
 				draft.reason = change;
@@ -69,7 +74,7 @@ export async function replay(calls: readonly PlannedCall[], tools: readonly Agen
 			if (!tool) throw new ChangeError(`${call.name} is no longer available.`);
 			const parsed = z.object(tool.input).safeParse(call.args);
 			if (!parsed.success) throw new ChangeError(`The arguments of ${call.name} are no longer valid.`);
-			const change = await prepare(tool, parsed.data, context, scope);
+			const change = await prepareInScope(tool, parsed.data, context, scope);
 			if (typeof change === 'string' || change.basis !== call.basis || singleLine(change.summary) !== call.summary) {
 				throw new ChangeError('The live flow no longer matches the plan.');
 			}

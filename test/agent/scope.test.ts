@@ -81,6 +81,12 @@ describe('a change the model asks for', () => {
 		expect(context.changes.lines()).toEqual([]);
 	});
 
+	it('refuses an empty list of targets in named mode', async () => {
+		const context = bareContext();
+		expect(await callTool([changing([])], call({ processor: 'x' }), context, scope('Stop x'))).toContain('no targets');
+		expect(context.changes.lines()).toEqual([]);
+	});
+
 	it('runs whatever it changes with MCP_CHANGE_SCOPE=any', async () => {
 		const context = bareContext();
 		expect(await callTool([changing()], call({ processor: 'Billing tick' }), context, scope('Hello', 'any'))).toBe('Done: stopped “Billing tick”.');
