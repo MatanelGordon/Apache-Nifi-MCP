@@ -61,8 +61,8 @@ async function prepare({ client, changes }: ToolContext, step: Step): Promise<Pr
 	if (!planned) throw new ChangeError('NiFi could not plan this step.');
 	return {
 		summary: [planned.summary, ...planned.warnings.map(warning => `Note: ${warning}`)].map(singleLine).join(' '),
-		basis: digest([planned.step, planned.basis]),
-		touches: touches(planned.step),
+		basis: digest([planned.step, planned.basis, planned.affectedIds]),
+		touches: [...touches(planned.step), ...planned.affectedIds ?? []],
 		run: () => execute(watched, changes, planned),
 	};
 }
@@ -71,9 +71,9 @@ async function prepare({ client, changes }: ToolContext, step: Step): Promise<Pr
 function touches(step: Step): readonly string[] {
 	switch (step.do) {
 		case 'set_state': return [step.component];
-		case 'create_group': return [`${step.parent}/group/${step.name}`];
-		case 'import_flow': return [`${step.parent}/group/${step.name ?? step.flow}`];
-		case 'create_port': return [`${step.group}/${step.direction}/${step.name}`];
+		case 'create_group': return [`${step.parent}/group/${step.name.toLowerCase()}`];
+		case 'import_flow': return [`${step.parent}/group/${(step.name ?? step.flow).toLowerCase()}`];
+		case 'create_port': return [`${step.group}/${step.direction}/${step.name.toLowerCase()}`];
 		case 'connect': return [step.from, step.to];
 	}
 }

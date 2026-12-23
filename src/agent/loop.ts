@@ -73,14 +73,19 @@ async function finalAnswer(run: AgentRun, messages: readonly ChatMessage[]): Pro
 export async function callTool(tools: readonly AgentTool[], call: ToolCall, context: ToolContext, scope: RequestScope, plan?: Draft): Promise<string> {
 	const tool = tools.find(candidate => candidate.name === call.function.name);
 	if (!tool) return `Error: there is no tool called “${call.function.name}”. The tools are: ${tools.map(candidate => candidate.name).join(', ')}.`;
+	const wrongArguments = (problem: string): string => {
+		// A malformed later step must not leave the first part ready to confirm.
+		if (plan?.calls.length && tool.changesNiFi) plan.problem ??= `Cannot plan these steps together. ${problem}`;
+		return problem;
+	};
 	const args = parseArguments(call.function.arguments);
-	if (args === undefined) return `Error: the arguments of ${tool.name} are not a JSON object. ${fieldsOf(tool)}`;
+	if (args === undefined) return wrongArguments(`Error: the arguments of ${tool.name} are not a JSON object. ${fieldsOf(tool)}`);
 	const parsed = z.object(tool.input).safeParse(args);
 	if (!parsed.success) {
 		const problems = parsed.error.issues.map(issue => `${issue.path.join('.') || 'arguments'}: ${issue.message}`);
 		const unknown = Object.keys(args).filter(key => !(key in tool.input));
 		const extra = unknown.length > 0 ? ` Unknown fields: ${unknown.join(', ')}.` : '';
-		return `Error: wrong arguments for ${tool.name}. ${problems.join('; ')}.${extra} ${fieldsOf(tool)}`;
+		return wrongArguments(`Error: wrong arguments for ${tool.name}. ${problems.join('; ')}.${extra} ${fieldsOf(tool)}`);
 	}
 	try {
 		if (plan && tool.changesNiFi) return cut(await preview(plan, tool, parsed.data, context, scope));

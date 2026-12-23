@@ -18,6 +18,8 @@ export interface PlannedStep {
 	/** What the step does, in words. The change log names a failed step with it. */
 	readonly summary: string;
 	readonly warnings: readonly string[];
+	/** A change of state on a group can overlap a separate change to one of its members. */
+	readonly affectedIds?: readonly string[];
 	readonly label: string | null;
 	/** The same request with references and defaults fixed to what the summary says. */
 	readonly step: Step;

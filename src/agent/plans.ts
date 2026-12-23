@@ -42,7 +42,7 @@ export async function preview(draft: Draft, tool: AgentTool, args: Record<string
 		for (const id of change.touches) draft.touched.add(id);
 		const summary = singleLine(change.summary);
 		draft.calls.push({ name: tool.name, args, summary, basis: change.basis });
-		return `Would do: ${summary}. Nothing has changed yet.`;
+		return `Would do: ${summary}\nNothing has changed yet.`;
 	} catch (error) {
 		if (draft.calls.length > 0) {
 			const why = isExpected(error) ? ` ${(error as Error).message}` : '';

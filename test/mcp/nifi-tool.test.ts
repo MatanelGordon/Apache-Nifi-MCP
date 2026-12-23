@@ -208,6 +208,27 @@ describe('dry runs and confirmation', () => {
 		expect(nifi.requests.every(r => r.method === 'GET' || r.path === '/access/token')).toBe(true);
 	});
 
+	it('refuses to stop a different processor with the same name and path', async () => {
+		const { ai, input, nifi, ids } = await setUp({}, [{ calls: [stop] }, { text: 'Ready.' }]);
+		const id = planId((await ai.ask(input(dry))).text);
+		nifi.flow.updateProcessor(ids.slowId, { name: 'Moved' });
+		const replacement = nifi.flow.addProcessor({ name: 'Slow enrich', state: 'RUNNING', groupId: ids.deliverId });
+		const result = await ai.ask(input({ ...change, confirm_plan_id: id }));
+		expect(result.isError).toBe(true);
+		expect(result.text).toContain('no longer matches');
+		expect(nifi.flow.processors.get(replacement.id)?.state).toBe('RUNNING');
+	});
+
+	it('notices a change to a processor that a group step would already stop', async () => {
+		const group = { name: 'set_state', arguments: { component: 'Deliver', action: 'stop' } };
+		const { ai, input, nifi } = await setUp({}, [{ calls: [group, stop] }, { text: 'Ready.' }]);
+		const result = await ai.ask(input({ ...dry, request: 'Stop Deliver and Slow enrich' }));
+		expect(result.isError).toBe(true);
+		expect(result.text).toContain('Two steps would change the same thing.');
+		expect(result.text).not.toContain('plan_id');
+		expect(nifi.changes).toEqual([]);
+	});
+
 	it('does not offer a partial plan when a port needs a group that does not exist yet', async () => {
 		const port = { name: 'create_port', arguments: { group: 'Archive', direction: 'input', name: 'in' } };
 		const { ai, input, nifi } = await setUp({}, [{ calls: [create, port] }, { text: 'Ready.' }]);

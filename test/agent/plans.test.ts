@@ -91,6 +91,13 @@ describe('planning and replaying changes', () => {
 		expect(plan.calls).toEqual([]);
 	});
 
+	it('withholds the plan if a later change has invalid arguments', async () => {
+		const { call, plan } = setUp();
+		await call({});
+		await call({ processor: false });
+		expect(plan.problem).toContain('wrong arguments');
+	});
+
 	it('does not offer two changes to the same target together', async () => {
 		const { call, plan } = setUp();
 		await call({});
