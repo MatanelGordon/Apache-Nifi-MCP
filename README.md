@@ -191,7 +191,7 @@ Give each profile exactly one of `passwordEnv` (the name of an environment varia
 
 The AI client sees the profile names and optional labels in the tool description. Keep secrets out of both. Progress and answers start with the profile name, such as `Profile prod: Step 1: overview`. Only the words of the request count when checking which components may be changed.
 
-**Anyone who can call this server can use every profile** ([ADR-0005](.adr/0005-named-nifi-profiles.md)). Give each NiFi user only the permissions it needs. Set `MCP_REQUIRE_PROFILES=true` to accept only profiles. This removes the address and login fields from the tool and refuses calls that send them. Otherwise explicit logins still work. With neither setting, the tool has its original five fields.
+**Anyone who can call this server can use every profile** ([ADR-0007](.adr/0007-named-nifi-profiles.md)). Give each NiFi user only the permissions it needs. Set `MCP_REQUIRE_PROFILES=true` to accept only profiles. This removes the address and login fields from the tool and refuses calls that send them. Otherwise explicit logins still work. With neither setting, the tool has its original five fields.
 
 ### Docker Compose with a secret
 
