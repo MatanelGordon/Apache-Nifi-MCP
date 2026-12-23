@@ -323,13 +323,13 @@ async function planConnect(client: NiFiClient, step: StepOf<'connect'>, { labels
 			...(to.kind === 'PROCESS_GROUP' && toPort.createdByConnection && toPort.name
 				? [{ group: to, kind: 'INPUT_PORT' as const, name: toPort.name }] : []),
 		],
-		async run(created) {
+		async run(created, requireComplete) {
 			// What was planned is done as the summary says, also if the ports of a group changed since.
 			const plan = preview ?? await planConnection(client, from.get(created), to.get(created), { ...resolved, relationships: [...relationships] });
 			const made: CreatedPortInfo[] = [];
 			try {
-				const source = await ensurePort(client, plan.source, made);
-				const destination = await ensurePort(client, plan.destination, made);
+				const source = await ensurePort(client, plan.source, made, requireComplete);
+				const destination = await ensurePort(client, plan.destination, made, requireComplete);
 				const bends = bendsFor(await getGroupFlow(client, plan.source.canvasId), source, destination);
 				const { id } = await createConnection(client, plan.source.canvasId, source, destination, plan.relationships, bends);
 				const chosen = plan.relationships.length > 0 ? ` (${plan.relationships.join(', ')})` : '';
@@ -383,7 +383,8 @@ async function choosePort(
 		if (!wanted) throw new ChangeError(`Group ${quoteName(name)} has several ${word} ports. Set ${option} to one of: ${matching.map(port => quoteName(port.name)).join(', ')}.`);
 		throw new ChangeError(`Group ${quoteName(name)} has several ${word} ports called ${quoteName(wanted)}. Set ${option} to exactly one port.`);
 	}
-	if (wanted && createMissing) return { name: wanted, open: true, createdByConnection: true, warnings: [] };
+	// A new port on a known group already has a canvas. Only a port from an earlier step has to wait.
+	if (wanted && createMissing) return { name: wanted, open: !group.known, createdByConnection: true, warnings: [] };
 	if (wanted && imported) return { name: wanted, open: true, createdByConnection: false, warnings: [] };
 	const names = all.map(port => quoteName(port.name)).join(', ');
 	const name = group.known?.name ?? labels.get(group.label ?? '')?.name ?? 'new group';
