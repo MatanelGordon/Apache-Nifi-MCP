@@ -40,6 +40,16 @@ describe('the parameter tools', () => {
 		expect(parameterTools.map(tool => [tool.name, tool.changesNiFi])).toEqual([['list_parameter_contexts', false], ['show_parameter_context', false], ['set_parameters', true]]);
 	});
 
+	it('previews parameter values without sending an update or showing a secret', async () => {
+		const { nifi, context } = await setUp();
+		const prepared = await toolNamed('set_parameters').prepare?.({
+			context: 'Prod', parameters: [{ name: 'db.password', value: SECRET }, { name: 'model', value: 'blue' }],
+		}, context);
+		expect(prepared).toMatchObject({ summary: expect.stringContaining('“db.password” (sensitive), “model” to "blue" in context “Prod”') });
+		expect(JSON.stringify(prepared)).not.toContain(SECRET);
+		expect(nifi.requests.every(request => request.method === 'GET')).toBe(true);
+	});
+
 	it('list the contexts with what they inherit and where they are used', async () => {
 		const { run, base, prod, parameters } = await setUp();
 		const hidden = parameters.addContext({ name: 'Hidden', readable: false });

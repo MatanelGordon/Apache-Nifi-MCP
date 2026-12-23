@@ -13,6 +13,8 @@ export class StateError extends ChangeError {}
 export interface StatePlan {
 	readonly summary: string;
 	readonly warnings: readonly string[];
+	/** A change of state on a group can overlap a separate change to one of its members. */
+	readonly affectedIds?: readonly string[];
 	/** What the plan relies on, read together with it. */
 	readonly basis: object;
 	/** Says what NiFi did, once every component reports it. Fails when not a single one got there. */
@@ -139,6 +141,7 @@ async function planGroup(client: NiFiClient, component: Found, action: Action, t
 	return {
 		summary: `${capitalize(action)} everything in ${describe(component)}: ${amount(affected.length, 'component')} — ${listNames(affected)}`,
 		warnings,
+		affectedIds: affected.map(item => item.id).sort(),
 		basis,
 		async run() {
 			await setGroupState(client, component.id, target, affected);

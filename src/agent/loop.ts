@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { untilAborted } from './abort.js';
 import type { ChatMessage, Llm, ToolCall, ToolSpec } from './llm.js';
+import { preview, type Draft } from './plans.js';
 import { outOfScope, type ChangeScope, type RequestScope } from './scope.js';
 import { isExpected, type AgentTool, type ToolContext } from './tool.js';
 import { count } from './words.js';
@@ -14,6 +15,8 @@ export interface AgentRun {
 	readonly request: string;
 	/** `named` when left out: see `scope.ts`. */
 	readonly changeScope?: ChangeScope;
+	/** During a dry run, collect changes here without running them. */
+	readonly plan?: Draft | undefined;
 	readonly context: ToolContext;
 	/** Rounds of tool calls before the model has to answer. */
 	readonly maxSteps: number;
@@ -44,7 +47,7 @@ export async function runAgent(run: AgentRun): Promise<string> {
 		for (const call of reply.toolCalls) {
 			run.signal.throwIfAborted();
 			run.onProgress?.(`Step ${step}: ${call.function.name}`);
-			const content = await callTool(run.tools, call, run.context, scope);
+			const content = await callTool(run.tools, call, run.context, scope, run.plan);
 			messages = [...messages, { role: 'tool', tool_call_id: call.id, name: call.function.name, content }];
 		}
 	}
@@ -67,19 +70,25 @@ async function finalAnswer(run: AgentRun, messages: readonly ChatMessage[]): Pro
  * can act on, so the loop goes on: an unknown tool, arguments of the wrong form, an expected error,
  * a change to something the request does not name. Only cancellation ends it.
  */
-export async function callTool(tools: readonly AgentTool[], call: ToolCall, context: ToolContext, scope: RequestScope): Promise<string> {
+export async function callTool(tools: readonly AgentTool[], call: ToolCall, context: ToolContext, scope: RequestScope, plan?: Draft): Promise<string> {
 	const tool = tools.find(candidate => candidate.name === call.function.name);
 	if (!tool) return `Error: there is no tool called “${call.function.name}”. The tools are: ${tools.map(candidate => candidate.name).join(', ')}.`;
+	const wrongArguments = (problem: string): string => {
+		// A malformed later step must not leave the first part ready to confirm.
+		if (plan?.calls.length && tool.changesNiFi) plan.problem ??= `Cannot plan these steps together. ${problem}`;
+		return problem;
+	};
 	const args = parseArguments(call.function.arguments);
-	if (args === undefined) return `Error: the arguments of ${tool.name} are not a JSON object. ${fieldsOf(tool)}`;
+	if (args === undefined) return wrongArguments(`Error: the arguments of ${tool.name} are not a JSON object. ${fieldsOf(tool)}`);
 	const parsed = z.object(tool.input).safeParse(args);
 	if (!parsed.success) {
 		const problems = parsed.error.issues.map(issue => `${issue.path.join('.') || 'arguments'}: ${issue.message}`);
 		const unknown = Object.keys(args).filter(key => !(key in tool.input));
 		const extra = unknown.length > 0 ? ` Unknown fields: ${unknown.join(', ')}.` : '';
-		return `Error: wrong arguments for ${tool.name}. ${problems.join('; ')}.${extra} ${fieldsOf(tool)}`;
+		return wrongArguments(`Error: wrong arguments for ${tool.name}. ${problems.join('; ')}.${extra} ${fieldsOf(tool)}`);
 	}
 	try {
+		if (plan && tool.changesNiFi) return cut(await preview(plan, tool, parsed.data, context, scope));
 		const refusal = await outOfScope(tool, parsed.data, context, scope);
 		if (refusal) return refusal;
 		const work = tool.run(parsed.data, context);

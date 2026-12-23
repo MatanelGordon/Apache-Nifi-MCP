@@ -39,6 +39,14 @@ function tampered(client: NiFiClient, answer: (body: Record<string, unknown>) =>
 }
 
 describe('the processor settings tools', () => {
+	it('previews settings without stopping the processor or showing a secret', async () => {
+		const { nifi, context } = await setUp({ processor: { state: 'RUNNING' } });
+		const prepared = await UPDATE.prepare?.({ processor: 'Enrich', properties: { Password: 'another secret' }, concurrent_tasks: 4 }, context);
+		expect(prepared).toMatchObject({ summary: expect.stringContaining('“Password” set, concurrent tasks 1 → 4. Stop it first') });
+		expect(JSON.stringify(prepared)).not.toContain('another secret');
+		expect(nifi.requests.every(request => request.method === 'GET')).toBe(true);
+	});
+
 	it('are registered: show_processor_settings only reads, update_processor_settings changes NiFi', () => {
 		expect(processorSettingsTools.map(tool => [tool.name, tool.changesNiFi])).toEqual([['show_processor_settings', false], ['update_processor_settings', true]]);
 		expect(toolNamed('update_processor_settings')).toBe(processorSettingsTools[1]);

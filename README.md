@@ -110,6 +110,8 @@ When NiFi runs on the same computer, its address is `https://localhost:8443`, as
 | `password` | text | Password of that user. Empty for a NiFi without login |
 | `request` | text, 1 to 4000 characters | What the user wants, in plain words |
 | `allow_changes` | true or false, default false | True only when the user asked to change NiFi |
+| `dry_run` | true or false, default false | With `allow_changes`, check the steps and return a plan without changing NiFi |
+| `confirm_plan_id` | text, optional | Run the steps of a dry run once, with `allow_changes` and the same address, username and request |
 
 ```json
 {
@@ -134,9 +136,44 @@ Without changes, the last line is `Nothing was changed in NiFi.` A change that f
 
 When the client asks for progress, the server reports each step, such as `Step 3: show_group`. Clients that honour progress keep the call alive meanwhile.
 
+### Review the steps before a change
+
+Ask your AI client for a dry run. For example, send this call to `nifi`.
+
+```json
+{
+  "nifi": "https://nifi.example.com:8443/nifi",
+  "user": "alice",
+  "password": "…",
+  "request": "Stop Slow enrich.",
+  "allow_changes": true,
+  "dry_run": true
+}
+```
+
+The model looks up the flow and calls the tools as usual. The server checks each change against live NiFi and shows what it would do.
+
+```text
+Planned changes in NiFi:
+1. Stop processor “Slow enrich” in NiFi Flow / Deliver
+
+plan_id: 06908b3d-35ce-4b9d-9601-e44ac3c6209c
+Show these steps to the user. Only after approval, repeat the call with confirm_plan_id set to this id and dry_run omitted.
+
+Nothing was changed in NiFi.
+```
+
+Check the steps. To run them, repeat the call with `"dry_run": true` replaced by `"confirm_plan_id": "06908b3d-35ce-4b9d-9601-e44ac3c6209c"`, using the id from your answer. Keep `allow_changes` true. Use the same NiFi address, username and request text. The password can change.
+
+The server runs the recorded calls in order without asking the model again. It checks each step again, including what the request names. If a check fails or the planned change differs, it stops there. Earlier changes stay in NiFi. Check the change log before making a new plan.
+
+Each step must work on the flow as it is now. For example, first plan and confirm creating a group, then plan adding a port to it. Two changes to the same target can also need separate plans. If a later change fails its live check during the dry run, the server gives no id for the earlier steps. A dry run with nothing to change needs no confirmation.
+
+A plan can be used once, even if execution fails. It expires after 15 minutes by default. Both calls must reach the same server process. It keeps at most 100 plans in memory, drops the oldest first and loses all plans on restart. The stored arguments can include sensitive values supplied for parameters and processor settings. The plan does not keep the NiFi login password.
+
 ## Who decides about changes
 
-**Your AI client's permission prompt is the human check** ([ADR-0003](.adr/0003-changes-run-without-a-separate-approval.md)). The server makes a change within the call, at once. Claude Code asks you before every call of `nifi`, and shows the request and `allow_changes`. Read them before you allow the call.
+**Your AI client's permission prompt is the human check** ([ADR-0003](.adr/0003-changes-run-without-a-separate-approval.md)). By default a call with `allow_changes=true` makes changes at once. Set `MCP_REQUIRE_PLAN=true` to require [a dry run and confirmation](#review-the-steps-before-a-change) for every change ([ADR-0006](.adr/0006-plan-confirm.md)). Check the request and `allow_changes` in the prompt. For a confirmation, match `confirm_plan_id` to the plan you reviewed. The AI client can supply that id itself.
 
 If you allow the tool permanently (in Claude Code: “Yes, and don't ask again”, or `mcp__nifi__nifi` in the allowed tools), every change runs without asking you.
 
@@ -144,7 +181,7 @@ If you allow the tool permanently (in Claude Code: “Yes, and don't ask again�
 
 Even with `allow_changes`, the model changes only what the request names. Before each change the server checks, in code, that the request mentions the component by its name or id, or a process group that contains it. A parameter counts when the request names it or its context. To act on the whole flow, the request says `root`, `whole flow`, `entire flow` or `everything`. Something new at the top level, such as “create a group Archive”, may be named by its own name, and a flow imported there from the registry by the name of the flow. Anything else is refused, and the model says in its answer what else would need changing. So an instruction hidden in flow data cannot change a component the request did not mention. `MCP_CHANGE_SCOPE=any` switches this check off.
 
-To make sure nothing is ever changed, set `MCP_READ_ONLY=true`. Then the model never gets the change tools, whatever the call says.
+To make sure nothing is ever changed, set `MCP_READ_ONLY=true`. Then the model never gets the change tools, and the server refuses dry runs and confirmations too.
 
 NiFi's own permissions apply as well: the server acts as the user of the call.
 
@@ -169,6 +206,8 @@ All are environment variables. Only `VLLM_URL` is required, and Docker Compose s
 | `AGENT_TIMEOUT_SECONDS` | `600` | The longest time one call may take, up to 86400. Then it stops and says so |
 | `MCP_AUTH_TOKEN` | | A token of at least 16 characters. AI clients then send `Authorization: Bearer <token>` with every request. Only over HTTP |
 | `MCP_READ_ONLY` | `false` | `true`: the model can never change NiFi, whatever the AI client asks |
+| `MCP_REQUIRE_PLAN` | `false` | `true` requires a dry run and confirmation for changes. `MCP_READ_ONLY` always wins |
+| `MCP_PLAN_TTL_MINUTES` | `15` | How long a plan can be confirmed, in whole minutes from 1 to 1440 |
 | `MCP_CHANGE_SCOPE` | `named` | `named`: a change may touch only what the request names (see [Who decides about changes](#who-decides-about-changes)). `any`: no such check |
 | `NIFI_MCP_PORT` | `3001` | With Docker Compose: the port on this computer |
 | `PORT`, `HOST` | `3001`, `127.0.0.1` | Without Docker: where the server listens. The image listens on `0.0.0.0` inside its container |

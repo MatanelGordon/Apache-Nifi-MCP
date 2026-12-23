@@ -33,6 +33,9 @@ const HOW_TO_ANSWER = `How to answer:
 - Give the numbers that matter, such as queued FlowFiles, load and times, and the names and paths of the components.
 - Do not list the changes you made. The server adds that list to your answer itself.`;
 
-export function systemPrompt(mode: ChangeMode): string {
-	return [INTRODUCTION, HOW_TO_WORK, CHANGES[mode], HOW_TO_ANSWER].join('\n\n');
+const DRY_RUN = `This is a dry run. Call the change tools to plan what the request asks for. They check the live flow and say what they would do, but nothing changes. Do not retry a planned change or assume it has happened. If a later step needs an earlier one to run first, explain that it needs a separate dry run. Never claim that a change was made.`;
+
+export function systemPrompt(mode: ChangeMode, dryRun = false): string {
+	const changes = dryRun ? `${CHANGES[mode]}\n${DRY_RUN}` : CHANGES[mode];
+	return [INTRODUCTION, HOW_TO_WORK, changes, HOW_TO_ANSWER].join('\n\n');
 }

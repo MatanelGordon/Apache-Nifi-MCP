@@ -1,9 +1,9 @@
 import { describeError, getGroupFlow, type NiFiClient } from 'nifi-analyzer';
 import { z } from 'zod';
 import type { ChangeLog } from '../agent/change-log.js';
-import { withHeartbeat } from '../agent/heartbeat.js';
-import { defineTool, type AgentTool, type ToolContext } from '../agent/tool.js';
+import { defineChangeTool, defineTool, type PreparedChange, type AgentTool, type ToolContext } from '../agent/tool.js';
 import { count, seconds } from '../agent/words.js';
+import { digest } from '../changes/basis.js';
 import { ChangeError, describe, findComponent, hasInvisible, quoteName, shownName, singleLine, type Found } from '../changes/resolve.js';
 import { componentReference } from '../changes/steps.js';
 import { componentTarget } from './targets.js';
@@ -72,13 +72,13 @@ export function createProcessorSettingsTools(timing: Timing = TIMING): readonly 
 			changesNiFi: false,
 			run: ({ processor }, { client }) => show(client, processor),
 		}),
-		defineTool({
+		defineChangeTool({
 			name: 'update_processor_settings',
 			description: 'Changes settings of one processor: property values, scheduling, concurrent tasks, durations, bulletin level, comments or auto-terminated relationships. Give only what should change; a property can be named by its name or display name, and null puts it back to its default. A running processor is stopped, changed and started again; a stopped or disabled one stays so.',
 			input: updateFields,
-			changesNiFi: true,
 			targets: async ({ processor }, { client }) => [await componentTarget(client, processor, ['PROCESSOR'])],
-			run: (args, context) => withHeartbeat(context.progress, `Waiting for NiFi to change the settings of ${quoteName(args.processor)}`, update(args, context, timing)),
+			waitingFor: args => `change the settings of ${quoteName(args.processor)}`,
+			prepare: (args, context) => prepareUpdate(args, context, timing),
 		}),
 	];
 }
@@ -141,7 +141,7 @@ const bullets = (lines: readonly string[]): string => lines.map(line => `- ${sin
 
 // --- Planning: everything is checked before anything changes ---------------------------------
 
-async function update(args: UpdateArgs, { client, changes: log }: ToolContext, timing: Timing): Promise<string> {
+async function prepareUpdate(args: UpdateArgs, { client, changes: log }: ToolContext, timing: Timing): Promise<PreparedChange | string> {
 	const isEmpty = Object.keys(args.properties ?? {}).length === 0 && args.auto_terminate === undefined && SETTINGS.every(({ field }) => args[field] === undefined);
 	if (isEmpty) throw new ChangeError(`Give at least one setting to change: properties, ${SETTINGS.map(s => s.field).join(', ')} or auto_terminate.`);
 	const found = await findComponent(client, args.processor, ['PROCESSOR']);
@@ -150,7 +150,13 @@ async function update(args: UpdateArgs, { client, changes: log }: ToolContext, t
 	if (!before.canWrite) throw new ChangeError(`This NiFi user may not change ${text}.`);
 	const plan = await planChange(client, before, args, found);
 	if (plan.changes.length === 0) return `Nothing to change: ${text} already has these settings.`;
-	return report(await updateProcessor(client, before, plan.config, timing), plan.changes, { text, log, timing, before });
+	const restart = before.state === 'RUNNING' ? ' Stop it first and start it again afterwards.' : '';
+	return {
+		summary: `Change ${text}: ${plan.changes.map(c => phrase(c, before)).join(', ')}.${restart}`,
+		basis: digest([found.id, before.state, plan.config]),
+		touches: [found.id],
+		run: async () => report(await updateProcessor(client, before, plan.config, timing), plan.changes, { text, log, timing, before }),
+	};
 }
 
 async function planChange(client: NiFiClient, before: ProcessorSettings, args: UpdateArgs, found: Found): Promise<Plan> {

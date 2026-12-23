@@ -1,0 +1,78 @@
+import { z } from 'zod';
+import { ChangeError, singleLine } from '../changes/resolve.js';
+import { untilAborted } from './abort.js';
+import { outOfScope, type RequestScope } from './scope.js';
+import { isExpected, type AgentTool, type PreparedChange, type ToolContext } from './tool.js';
+
+/** Only data crosses from one call to the next. In particular, never keep a signed-in client or a function that uses it. */
+export interface PlannedCall {
+	readonly name: string;
+	readonly args: Record<string, unknown>;
+	readonly summary: string;
+	readonly basis: string;
+}
+
+export interface Draft {
+	readonly calls: PlannedCall[];
+	readonly touched: Set<string>;
+	problem?: string;
+}
+
+export function startPlan(): Draft {
+	return { calls: [], touched: new Set() };
+}
+
+async function prepare(tool: AgentTool, args: Record<string, unknown>, context: ToolContext, scope: RequestScope): Promise<PreparedChange | string> {
+	if (!tool.changesNiFi || !tool.prepare) throw new ChangeError(`${tool.name} cannot be planned. Run it directly if allowed.`);
+	const refusal = await outOfScope(tool, args, context, scope);
+	if (refusal) throw new ChangeError(refusal);
+	return untilAborted(tool.prepare(args, context), context.signal);
+}
+
+/** A later call can only see the flow as it is now. Never offer just the first half of a failed sequence for confirmation. */
+export async function preview(draft: Draft, tool: AgentTool, args: Record<string, unknown>, context: ToolContext, scope: RequestScope): Promise<string> {
+	if (draft.problem) return draft.problem;
+	try {
+		const change = await prepare(tool, args, context, scope);
+		if (typeof change === 'string') {
+			if (draft.calls.length === 0) return change;
+			throw new ChangeError(change);
+		}
+		if (change.touches.some(id => draft.touched.has(id))) throw new ChangeError('Two steps would change the same thing.');
+		for (const id of change.touches) draft.touched.add(id);
+		const summary = singleLine(change.summary);
+		draft.calls.push({ name: tool.name, args, summary, basis: change.basis });
+		return `Would do: ${summary}\nNothing has changed yet.`;
+	} catch (error) {
+		if (draft.calls.length > 0) {
+			const why = isExpected(error) ? ` ${(error as Error).message}` : '';
+			draft.problem = `These steps cannot be planned together.${why} Each step must work before any of the others run. Ask for separate dry runs, or run the changes directly if allowed.`;
+			if (isExpected(error)) return draft.problem;
+		}
+		throw error;
+	}
+}
+
+/** Rebuild each change just before running it. Even the same name can now mean another component. */
+export async function replay(calls: readonly PlannedCall[], tools: readonly AgentTool[], context: ToolContext, scope: RequestScope): Promise<void> {
+	for (const [index, call] of calls.entries()) {
+		context.signal.throwIfAborted();
+		context.progress(`Step ${index + 1}: ${call.name}`);
+		try {
+			const tool = tools.find(candidate => candidate.name === call.name);
+			if (!tool) throw new ChangeError(`${call.name} is no longer available.`);
+			const parsed = z.object(tool.input).safeParse(call.args);
+			if (!parsed.success) throw new ChangeError(`The arguments of ${call.name} are no longer valid.`);
+			const change = await prepare(tool, parsed.data, context, scope);
+			if (typeof change === 'string' || change.basis !== call.basis || singleLine(change.summary) !== call.summary) {
+				throw new ChangeError('The live flow no longer matches the plan.');
+			}
+			// Once a write starts, wait for the change log even on cancellation.
+			context.signal.throwIfAborted();
+			await change.run();
+		} catch (error) {
+			if (!isExpected(error)) throw error;
+			throw new ChangeError(`Plan stopped at step ${index + 1} (${call.name}): ${(error as Error).message} Check the change log and make a new dry run.`);
+		}
+	}
+}
