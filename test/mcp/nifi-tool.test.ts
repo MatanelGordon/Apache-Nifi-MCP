@@ -232,6 +232,24 @@ describe('dry runs and confirmation', () => {
 		expect(nifi.flow.processors.get(replacement.id)?.state).toBe('RUNNING');
 	});
 
+	it.each([
+		[
+			'Create audit-trail and import audit-trail',
+			{ name: 'create_group', arguments: { name: 'audit-trail' } },
+			{ name: 'import_flow', arguments: { flow: 'audit-trail' } },
+		],
+		[
+			'Connect Ingest to Billing and make an invoices port on Billing',
+			{ name: 'connect', arguments: { from: 'Ingest', to: 'Billing', to_port: 'invoices', create_missing_ports: true } },
+			{ name: 'create_port', arguments: { group: 'Billing', name: 'Invoices', direction: 'input' } },
+		],
+	] as const)('refuses overlapping additions for %s', async (request, first, second) => {
+		const { ai, input } = await setUp({}, [{ calls: [first, second] }, { text: 'Ready.' }]);
+		const result = await ai.ask(input({ ...dry, request }));
+		expect(result.text).toContain('Two steps would change the same thing.');
+		expect(result.text).not.toContain('plan_id');
+	});
+
 	it('notices a change to a processor that a group step would already stop', async () => {
 		const group = { name: 'set_state', arguments: { component: 'Deliver', action: 'stop' } };
 		const { ai, input, nifi } = await setUp({}, [{ calls: [group, stop] }, { text: 'Ready.' }]);

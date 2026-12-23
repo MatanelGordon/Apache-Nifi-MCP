@@ -18,8 +18,10 @@ export interface PlannedStep {
 	/** What the step does, in words. The change log names a failed step with it. */
 	readonly summary: string;
 	readonly warnings: readonly string[];
-	/** A change of state on a group can overlap a separate change to one of its members. */
+	/** A group action or connection can also touch the processors or ports inside a group. */
 	readonly affectedIds?: readonly string[];
+	/** The actual group name of an import may differ from its registry id. */
+	readonly createdName?: string;
 	readonly label: string | null;
 	/** The same request with references and defaults fixed to what the summary says. */
 	readonly step: Step;
@@ -38,7 +40,6 @@ interface Draft extends PlannedStep {
 	/** An import adds unknown content under this label. */
 	readonly importsIntoLabel?: string | null;
 	readonly createdPorts?: ReadonlyArray<{ readonly group: Target; readonly kind: 'INPUT_PORT' | 'OUTPUT_PORT'; readonly name: string }>;
-	readonly createdName?: string;
 }
 
 const ALIAS = /^\$([a-z][a-z0-9_]*)$/i;
@@ -313,6 +314,7 @@ async function planConnect(client: NiFiClient, step: StepOf<'connect'>, { labels
 		summary: `Connect ${source.label} to ${destination.label}${via}${place}`,
 		warnings: [...(preview?.warnings ?? []), ...fromPort.warnings, ...toPort.warnings],
 		label: null,
+		affectedIds: ends.map(end => end.id),
 		step: explicit,
 		basis: digest({ components: await basisOfAll(client, [...known, ...ends]), from: from.label, to: to.label, canvasId, relationships, ports: [fromPort.name, toPort.name] }),
 		within,

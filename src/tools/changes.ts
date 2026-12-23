@@ -62,19 +62,23 @@ async function prepare({ client, changes }: ToolContext, step: Step): Promise<Pr
 	return {
 		summary: [planned.summary, ...planned.warnings.map(warning => `Note: ${warning}`)].map(singleLine).join(' '),
 		basis: digest([planned.step, planned.basis, planned.affectedIds]),
-		touches: [...touches(planned.step), ...planned.affectedIds ?? []],
+		touches: [...touches(planned), ...planned.affectedIds ?? []],
 		run: requireComplete => execute(watched, changes, planned, requireComplete),
 	};
 }
 
 /** Two different additions to the same group can be planned together. */
-function touches(step: Step): readonly string[] {
+function touches({ step, createdName }: PlannedStep): readonly string[] {
 	switch (step.do) {
 		case 'set_state': return [step.component];
 		case 'create_group': return [`${step.parent}/group/${step.name.toLowerCase()}`];
-		case 'import_flow': return [`${step.parent}/group/${(step.name ?? step.flow).toLowerCase()}`];
+		case 'import_flow': return [`${step.parent}/group/${(createdName ?? step.name ?? step.flow).toLowerCase()}`];
 		case 'create_port': return [`${step.group}/${step.direction}/${step.name.toLowerCase()}`];
-		case 'connect': return [step.from, step.to];
+		case 'connect': return [
+			step.from, step.to,
+			...step.create_missing_ports && step.from_port ? [`${step.from}/output/${step.from_port.toLowerCase()}`] : [],
+			...step.create_missing_ports && step.to_port ? [`${step.to}/input/${step.to_port.toLowerCase()}`] : [],
+		];
 	}
 }
 
