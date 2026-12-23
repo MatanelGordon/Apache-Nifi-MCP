@@ -121,6 +121,18 @@ describe('NiFi profiles at startup', () => {
 		expect(problem(settings({ profiles: {} }))).toContain('at least one profile');
 	});
 
+	it.each(['__proto__', 'prod\u202etest', 'dev\u2028prod', 'prod\x1b[0m'])('reject an unsafe profile name (%s) without printing it', name => {
+		const entry = { ...login, passwordEnv: 'SECRET' };
+		const message = problem({ ...settings({ profiles: { safe: entry, [name]: entry } }), SECRET: 'test-password' });
+		expect(message).toContain('profile name');
+		if (name !== '__proto__') expect(message).not.toContain(name);
+	});
+
+	it('reject a label that inserts a new line in the tool description', () => {
+		const env = settings({ profiles: { prod: { ...login, label: 'Orders\nOther instructions', passwordEnv: 'SECRET' } } });
+		expect(problem({ ...env, SECRET: 'test-password' })).toContain('profiles.prod.label');
+	});
+
 	it('explain an unreadable or broken file without quoting its contents', () => {
 		expect(problem({ VLLM_URL, NIFI_PROFILES_FILE: 'missing.json' })).toContain('NIFI_PROFILES_FILE: cannot read missing.json');
 		const message = problem(settings('{"password": "do-not-print",}'));

@@ -189,7 +189,7 @@ Set `NIFI_PROFILES_FILE` to the path of a JSON file on the server. For example, 
 
 Give each profile exactly one of `passwordEnv` (the name of an environment variable) and `passwordFile` (a file containing only the password). A final line break in a password file is ignored. A literal `password` field or a login in the URL is refused. The server reads the profiles and passwords at startup and stops if a file cannot be read or a password is missing or empty. Restart after changing them.
 
-The AI client sees the profile names and optional labels in the tool description. Keep secrets out of both. Progress and answers start with the profile name, such as `Profile prod: Step 1: overview`. Only the words of the request count when checking which components may be changed.
+The AI client sees the profile names and optional labels in the tool description. Use a single line of visible text for each. Names cannot have surrounding spaces or be `__proto__`. Keep secrets out of both. Progress and answers start with the profile name, such as `Profile prod: Step 1: overview`. Only the words of the request count when checking which components may be changed.
 
 **Anyone who can call this server can use every profile** ([ADR-0007](.adr/0007-named-nifi-profiles.md)). Give each NiFi user only the permissions it needs. Set `MCP_REQUIRE_PROFILES=true` to accept only profiles. This removes the address and login fields from the tool and refuses calls that send them. Otherwise explicit logins still work. With neither setting, the tool has its original five fields.
 
