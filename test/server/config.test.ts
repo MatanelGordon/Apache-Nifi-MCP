@@ -87,7 +87,7 @@ describe('the settings', () => {
 		expect(compose).toContain('- "127.0.0.1:${NIFI_MCP_PORT:-3001}:3001"');
 	});
 
-	it('keep the README profile example on HTTPS with certificate checks enabled', () => {
+	it('document verified HTTPS and how to reload secrets in the Compose example', () => {
 		const readme = readFileSync(path.join(PROJECT_ROOT, 'README.md'), 'utf8');
 		const section = readme.split('## Named NiFi profiles')[1]?.split('## Settings')[0] ?? '';
 		const json = section.split('```json')[1]?.split('```')[0] ?? '';
@@ -95,6 +95,7 @@ describe('the settings', () => {
 		expect(Object.keys(profiles).length).toBeGreaterThan(0);
 		for (const { url } of Object.values(profiles)) expect(new URL(url).protocol).toBe('https:');
 		expect(section).toContain('NIFI_VERIFY_TLS: "true"');
+		expect(section).toContain('docker compose up -d --force-recreate');
 	});
 
 	it('know this program, not the analyzer inside it', () => {

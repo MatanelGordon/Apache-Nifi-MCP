@@ -163,7 +163,7 @@ With a profile, the NiFi password stays on the server side. Give the AI client o
 
 In both cases the server signs in to NiFi itself. The server never sends the login to the model in vLLM. Its tools use the signed-in client, which the server keeps in memory for 15 minutes after its last use. A profile's password stays in memory until the server stops.
 
-After NiFi refuses a username and password, the server does not try the same pair again for 10 minutes, so that a company directory does not lock the account. A corrected password works at once for an explicit login. For a profile, restart the server to read the new password.
+After NiFi rejects the credentials when a connection opens, the server caches the refusal for 10 minutes to reduce the risk of an account lockout. This applies to the same address, username and password in one server process. Analysis workers sign in separately. A corrected password works at once for an explicit login. For a profile, restart the server with the new password.
 
 ## Named NiFi profiles
 
@@ -216,6 +216,8 @@ secrets:
   nifi_prod_password:
     file: ${NIFI_PROD_PASSWORD_FILE}
 ```
+
+To pick up a changed profile, password file or environment variable, run `docker compose up -d --force-recreate`. A simple container restart keeps the old environment.
 
 The container's `node` user must be able to read both files. Compose makes the secret available at `/run/secrets/nifi_prod_password`. For just `prod`, remove the `test` profile and the `NIFI_TEST_PASSWORD` line. For other `passwordEnv` names, pass each one to the container under `environment` too.
 
