@@ -2,7 +2,8 @@ import { NiFiError, SqlError, TooManyAnalyses, type JobManager, type NiFiClient 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { createChangeLog } from '../../src/agent/change-log.js';
-import { createLlm } from '../../src/agent/llm.js';
+import { estimateTokens } from '../../src/agent/context.js';
+import { createLlm, type Llm } from '../../src/agent/llm.js';
 import { MAX_RESULT_CHARS, runAgent, type AgentRun } from '../../src/agent/loop.js';
 import { defineTool, type AgentTool, type ToolContext } from '../../src/agent/tool.js';
 import { ChangeError } from '../../src/changes/resolve.js';
@@ -55,6 +56,7 @@ async function setUp(turns: readonly Turn[], options: Partial<AgentRun> = {}) {
 		request: 'Say hello.',
 		context: bareContext(options.signal),
 		maxSteps: 5,
+		contextTokens: 16_384,
 		signal: new AbortController().signal,
 		onProgress: message => { progress = [...progress, message]; },
 		...options,
@@ -148,6 +150,54 @@ describe('the agent', () => {
 		const [long, exact] = toolResults(vllm.requests[1]);
 		expect(long).toBe(`${'x'.repeat(MAX_RESULT_CHARS)}\n\n[Cut: the result has ${MAX_RESULT_CHARS + 1} characters and only the first ${MAX_RESULT_CHARS} are shown. Ask for less, such as a smaller group, a narrower search or fewer rows.]`);
 		expect(exact).toBe('y'.repeat(MAX_RESULT_CHARS));
+	});
+
+	it('keeps each question within budget, including the last one without tools', async () => {
+		const chat = vi.fn<Llm['chat']>(async (messages, tools) => {
+			if (!tools.length) return { content: 'Done.', toolCalls: [] };
+			const id = String(messages.length / 2);
+			const args = JSON.stringify({ text: id, times: 3000 });
+			return { content: null, toolCalls: [{ id, type: 'function', function: { name: 'echo', arguments: args } }] };
+		});
+		const signal = new AbortController().signal;
+		const onProgress = vi.fn();
+		const answer = await runAgent({
+			llm: { address: 'test', chat }, tools: [echo], system: 'Test.', request: 'Count.',
+			context: bareContext(signal), maxSteps: 3, contextTokens: 1100, signal, onProgress,
+		});
+		expect(answer).toBe('Done.');
+		expect(chat).toHaveBeenCalledTimes(4);
+		for (const [messages] of chat.mock.calls) {
+			expect(estimateTokens(messages)).toBeLessThanOrEqual(1100);
+			expect(messages.slice(0, 2)).toEqual([{ role: 'system', content: 'Test.' }, { role: 'user', content: 'Count.' }]);
+		}
+		const [, second, third, last] = chat.mock.calls;
+		expect(second?.[0][3]?.content).toBe('1'.repeat(3000));
+		expect(third?.[0][3]?.content).toContain('3000 characters from echo');
+		expect(third?.[0][5]?.content).toBe('2'.repeat(3000));
+		expect(last?.[0][5]?.content).toContain('3000 characters from echo');
+		expect(last?.[0][7]?.content).toBe('3'.repeat(3000));
+		expect(last?.[0].at(-1)?.content).toContain('Answer the request now');
+		expect(last?.[1]).toEqual([]);
+		expect(onProgress.mock.calls.map(([message]) => message)).toEqual([
+			'Step 1: echo', 'Step 2: echo', expect.stringContaining('Shortened'), 'Step 3: echo', expect.stringContaining('Shortened'),
+		]);
+	});
+
+	it('asks for an answer early when the calls alone fill the context, leaving out whole steps', async () => {
+		const { vllm, run, progress } = await setUp([
+			{ calls: [{ name: 'clock' }, { name: 'clock' }] },
+			{ calls: [{ name: 'clock' }] },
+			{ text: 'Noon.' },
+		], { contextTokens: 145 });
+		expect(await runAgent(run)).toBe('Noon.');
+		const last = vllm.requests[2];
+		expect(toolsOffered(last)).toEqual([]);
+		expect(last?.messages.map(message => message.role)).toEqual(['system', 'user', 'assistant', 'tool', 'user']);
+		expect(last?.messages[2]?.tool_calls?.[0]?.id).toBe('call-2-1');
+		expect(last?.messages[3]?.tool_call_id).toBe('call-2-1');
+		expect(last?.messages[4]?.content).toContain('The context is full');
+		expect(progress().at(-1)).toContain('Shortened');
 	});
 
 	it('asks again after an empty answer', async () => {

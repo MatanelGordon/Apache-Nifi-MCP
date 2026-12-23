@@ -50,6 +50,14 @@ describe('the nifi tool', () => {
 	});
 
 	describe('fails in plain words', () => {
+		it('when even the request does not fit, without sending it to the model', async () => {
+			const { vllm, ai, input } = await setUp({ AGENT_CONTEXT_TOKENS: '10' });
+			const answer = await ai.ask(input());
+			expect(answer.isError).toBe(true);
+			expect(answer.text).toContain('Shorten the request or raise AGENT_CONTEXT_TOKENS.');
+			expect(vllm.requests).toEqual([]);
+		});
+
 		it('when the password is wrong, without asking the model', async () => {
 			const { nifi, vllm, ai, input } = await setUp();
 			const answer = await ai.ask(input({ password: 'wrong' }));

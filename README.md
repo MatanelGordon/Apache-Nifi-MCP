@@ -132,7 +132,13 @@ Changes made in NiFi:
 
 Without changes, the last line is `Nothing was changed in NiFi.` A change that failed halfway is listed too, starting with `Failed:`, because it may have changed something. Problems the user can fix, such as a wrong password, a NiFi that cannot be reached or a vLLM that is down, come back as an error with a plain sentence.
 
-When the client asks for progress, the server reports each step, such as `Step 3: show_group`. Clients that honour progress keep the call alive meanwhile.
+When the client asks for progress, the server reports each step, such as `Step 3: show_group`, and says when it shortens the history. Clients that honour progress keep the call alive meanwhile.
+
+### Long requests
+
+Before each call to the model, the server checks how much room the messages take. It always keeps the instructions and the original request. When the history grows too long, it replaces older results, oldest first, with a line naming the tool and how many characters it left out. The model can repeat a read if it needs the details. The server keeps the latest step in full when it can, cutting the longest result first if it must.
+
+If even that takes too much room, the model has to answer with what it found, without calling more tools. For that last answer the server can leave out whole steps, oldest first. The list of changes still comes from the full log.
 
 ## Who decides about changes
 
@@ -166,6 +172,7 @@ All are environment variables. Only `VLLM_URL` is required, and Docker Compose s
 | `VLLM_TOKEN` | | The `--api-key` of vLLM, sent as `Authorization: Bearer` |
 | `VLLM_MODEL` | The first model vLLM serves | The model to use |
 | `AGENT_MAX_STEPS` | `30` | Rounds of tool calls for one request, 1 to 200. Then the model answers with what it found, and says what is left undone |
+| `AGENT_CONTEXT_TOKENS` | `16384` | Budget for the [messages sent to the model](#long-requests), in tokens. A positive whole number. The server estimates one token per four characters. Leave room below `--max-model-len` for the tool descriptions, the answer and errors in the estimate |
 | `AGENT_TIMEOUT_SECONDS` | `600` | The longest time one call may take, up to 86400. Then it stops and says so |
 | `MCP_AUTH_TOKEN` | | A token of at least 16 characters. AI clients then send `Authorization: Bearer <token>` with every request. Only over HTTP |
 | `MCP_READ_ONLY` | `false` | `true`: the model can never change NiFi, whatever the AI client asks |

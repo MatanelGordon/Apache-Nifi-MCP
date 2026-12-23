@@ -21,6 +21,8 @@ services:
       # Rounds of tool calls for one request (30), and the most time for one request in seconds (600).
       AGENT_MAX_STEPS: ${AGENT_MAX_STEPS:-}
       AGENT_TIMEOUT_SECONDS: ${AGENT_TIMEOUT_SECONDS:-}
+      # Estimated tokens for the messages sent to the model (16384). Leave room for the tool list and the answer.
+      AGENT_CONTEXT_TOKENS: ${AGENT_CONTEXT_TOKENS:-}
       # AI clients send this as "Authorization: Bearer <token>". At least 16 characters.
       MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}
       # true: the model can never change NiFi, whatever the AI client asks.
