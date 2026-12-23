@@ -153,7 +153,7 @@ Ask your AI client for a dry run. For example, send this call to `nifi`.
 }
 ```
 
-The model looks up the flow and calls the tools as usual. The server checks each change against live NiFi and shows what it would do.
+The model looks up the flow and calls the tools as usual. The server checks each change against live NiFi and shows what it would do. The preview shows non-sensitive parameter values, new descriptions, processor properties and comments in full. Keep secrets out of those fields. Values marked sensitive are hidden.
 
 ```text
 Planned changes in NiFi:

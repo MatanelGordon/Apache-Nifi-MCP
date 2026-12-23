@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { defineChangeTool, defineTool, type PreparedChange, type AgentTool, type ChangeTarget, type ToolContext } from '../agent/tool.js';
 import { count } from '../agent/words.js';
 import { digest } from '../changes/basis.js';
-import { ChangeError, NOT_FOUND, quoteName, shownName, shownPath, singleLine } from '../changes/resolve.js';
+import { ChangeError, NOT_FOUND, previewValue, quoteName, shownName, shownPath, singleLine } from '../changes/resolve.js';
 import {
 	getParameterContext, isActive, listParameterContexts, updateParameters,
 	type ContextReference, type Parameter, type ParameterChange, type ParameterContext, type ParameterContextSummary,
@@ -193,12 +193,14 @@ async function prepareParameters({ client, changes }: ToolContext, reference: st
 	const unchanged = planned.filter(item => !pending.includes(item));
 	if (pending.length === 0) return `Nothing to change: ${namesText(unchanged)} in context ${name} already ${unchanged.length === 1 ? 'has this value' : 'have these values'}.`;
 
+	const hide = hider(pending);
 	const details = pending.map(item => {
-		const value = item.sensitive || item.value === null ? '' : ` to ${shownValue(item.value)}`;
-		return `${namesText([item], true)}${value}${item.hasNewDescription ? ' with a new description' : ''}`;
+		const value = item.sensitive || item.value === null ? '' : ` to ${previewValue(hide(item.value))}`;
+		const description = item.hasNewDescription ? ` with description ${previewValue(hide(item.description ?? ''))}` : '';
+		return `${namesText([item], true)}${value}${description}`;
 	});
 	return {
-		summary: hider(pending)(`Set ${details.join(', ')} in context ${name}. NiFi stops and restarts the components that use them.`),
+		summary: hide(`Set ${details.join(', ')} in context ${name}. NiFi stops and restarts the components that use them.`),
 		basis: digest([before.id, before.revision, pending]),
 		references: { context: before.id },
 		touches: [before.id],

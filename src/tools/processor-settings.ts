@@ -4,7 +4,7 @@ import type { ChangeLog } from '../agent/change-log.js';
 import { defineChangeTool, defineTool, type PreparedChange, type AgentTool, type ToolContext } from '../agent/tool.js';
 import { count, seconds } from '../agent/words.js';
 import { digest } from '../changes/basis.js';
-import { ChangeError, describe, findComponent, hasInvisible, quoteName, shownName, singleLine, type Found } from '../changes/resolve.js';
+import { ChangeError, describe, findComponent, hasInvisible, previewValue, quoteName, shownName, singleLine, type Found } from '../changes/resolve.js';
 import { componentReference } from '../changes/steps.js';
 import { componentTarget } from './targets.js';
 import {
@@ -152,7 +152,7 @@ async function prepareUpdate(args: UpdateArgs, { client, changes: log }: ToolCon
 	if (plan.changes.length === 0) return `Nothing to change: ${text} already has these settings.`;
 	const restart = before.state === 'RUNNING' ? ' Stop it first and start it again afterwards.' : '';
 	return {
-		summary: `Change ${text}: ${plan.changes.map(c => phrase(c, before)).join(', ')}.${restart}`,
+		summary: `Change ${text}: ${plan.changes.map(c => phrase(c, before, true)).join(', ')}.${restart}`,
 		basis: digest([found.id, before.revision, before.state, before.isStarting, plan.config]),
 		references: { processor: before.id },
 		touches: [found.id],
@@ -398,18 +398,20 @@ function shows(change: Change, after: ProcessorSettings): string {
 	}
 }
 
-/** How the change log and the result name one change. Sensitive values never appear. */
-function phrase(change: Change, after: ProcessorSettings): string {
+/** A preview must show the exact value. The change log and the result can abbreviate it. */
+function phrase(change: Change, after: ProcessorSettings, preview = false): string {
+	const showValue = preview ? previewValue : quoteName;
 	switch (change.kind) {
 		case 'property': {
 			const label = quoteName(change.property.displayName);
 			const isSecret = change.property.current.sensitive || after.properties.some(p => p.name === change.property.name && p.current.sensitive);
 			if (isSecret) return `${label} ${change.value === null ? 'emptied' : 'set'}`;
 			if (change.value === null) return `${label} ${change.property.dynamic ? 'removed' : 'back to its default'}`;
-			return `${label} to ${quoteName(change.value)}`;
+			return `${label} to ${showValue(change.value)}`;
 		}
 		case 'setting':
-			if (change.key === 'comments') return change.to === '' ? 'comments removed' : `comments to ${quoteName(String(change.to))}`;
+			if (change.key === 'comments') return change.to === '' ? 'comments removed' : `comments to ${showValue(String(change.to))}`;
+			if (preview && typeof change.to === 'string') return `${change.label} ${shownName(String(change.from))} → ${showValue(change.to)}`;
 			return `${change.label} ${shownName(String(change.from))}${change.unit} → ${shownName(String(change.to))}${change.unit}`;
 		case 'ends': return `${quoteName(change.relationship)} ${change.ends ? 'auto-terminated' : 'no longer auto-terminated'}`;
 	}

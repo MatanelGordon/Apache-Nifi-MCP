@@ -167,6 +167,13 @@ export function singleLine(text: string): string {
 	return text.replace(INVISIBLE, '').replace(/[\s\p{Cc}]+/gu, ' ').trim();
 }
 
+// A value can contain significant spaces, line breaks or invisible characters. Keep them visible
+// even after the whole step is put on one line. JSON escapes use two code units for some characters.
+export function previewValue(value: string): string {
+	return JSON.stringify(value).replace(/(?<= ) |[^\S ]|[\p{Cc}\p{Default_Ignorable_Code_Point}]/gu, char =>
+		char.split('').map(unit => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''));
+}
+
 /** Makes untrusted names unable to close or dominate the quotes of a summary, a result or the change log. */
 export function shownName(text: string): string {
 	const safe = singleLine(text).replace(QUOTES, "'");

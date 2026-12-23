@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { singleLine } from '../../src/changes/resolve.js';
 import { parameterTools } from '../../src/tools/parameters.js';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import { LOGIN } from '../../nifi-analyzer/test/support/client.js';
@@ -38,6 +39,17 @@ const parameterOf = (name: string, more: Readonly<Record<string, unknown>> = {})
 describe('the parameter tools', () => {
 	it('are three, and only set_parameters changes NiFi', () => {
 		expect(parameterTools.map(tool => [tool.name, tool.changesNiFi])).toEqual([['list_parameter_contexts', false], ['show_parameter_context', false], ['set_parameters', true]]);
+	});
+
+	it('preserves significant spaces, the end of long values and the actual new description', async () => {
+		const { context } = await setUp();
+		const prepared = await toolNamed('set_parameters').prepare?.({
+			context: 'Prod', parameters: [{ name: 'model', value: 'x'.repeat(510) + '  end', description: 'new\nline' }],
+		}, context);
+		if (!prepared || typeof prepared === 'string') throw new Error('Expected a change.');
+		const summary = singleLine(prepared.summary);
+		expect(summary).toContain('x'.repeat(510) + ' \\u0020end"');
+		expect(summary).toContain('description "new\\nline"');
 	});
 
 	it('previews parameter values without sending an update or showing a secret', async () => {

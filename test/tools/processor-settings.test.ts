@@ -2,7 +2,7 @@ import { NiFiError, type NiFiClient, type RequestOptions } from 'nifi-analyzer';
 import { describe, expect, it } from 'vitest';
 import { preview, replay, startPlan } from '../../src/agent/plans.js';
 import type { AgentTool } from '../../src/agent/tool.js';
-import { ChangeError } from '../../src/changes/resolve.js';
+import { ChangeError, singleLine } from '../../src/changes/resolve.js';
 import type { Timing } from '../../src/nifi/processor-config.js';
 import { createProcessorSettingsTools, processorSettingsTools } from '../../src/tools/processor-settings.js';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
@@ -78,6 +78,16 @@ describe('the processor settings tools', () => {
 		await preview(draft, UPDATE, { processor: 'Enrich', properties: { 'Batch Size': '5' }, concurrent_tasks: 4 }, context, scope);
 		await expect(replay(draft.calls, [UPDATE], context, scope)).rejects.toThrow('Not confirmed');
 		expect(lines()).toEqual([`Changed ${WHERE}: “Batch Size” to “5”.`]);
+	});
+
+	it('shows the full proposed property and literal whitespace on one line', async () => {
+		const { context } = await setUp();
+		const value = 'x'.repeat(220) + '\nend';
+		const change = await UPDATE.prepare?.({ processor: 'Enrich', properties: { 'Remote URL': value }, comments: 'a  b\u202e' }, context);
+		if (!change || typeof change === 'string') throw new Error('Expected a change.');
+		const summary = singleLine(change.summary);
+		expect(summary).toContain(JSON.stringify(value));
+		expect(summary).toContain('comments to "a \\u0020b\\u202e"');
 	});
 
 	it('previews settings without stopping the processor or showing a secret', async () => {
