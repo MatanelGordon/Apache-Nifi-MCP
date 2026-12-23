@@ -240,6 +240,32 @@ describe('the agent', () => {
 		expect(progress().at(-1)).toContain('Shortened');
 	});
 
+	it('drops empty retries before sacrificing the last useful result for the final answer', async () => {
+		const { vllm, run } = await setUp([
+			{ calls: [{ name: 'clock' }] }, { text: '' }, { text: 'Noon.' },
+		], { contextTokens: 130, maxSteps: 2 });
+		expect(await runAgent(run)).toBe('Noon.');
+		const last = vllm.requests[2];
+		expect(toolsOffered(last)).toEqual([]);
+		expect(toolResults(last)).toEqual(['Noon']);
+		expect(last?.messages.map(message => message.role)).toEqual(['system', 'user', 'assistant', 'tool', 'user']);
+		expect(last?.messages.at(-1)?.content).toContain('no more tools');
+	});
+
+	it('tells the model when no results fit and keeps user and assistant turns separate', async () => {
+		const { vllm, run } = await setUp([
+			{ calls: [{ name: 'clock', id: 'a'.repeat(1000) }] },
+			{ text: null },
+		], { contextTokens: 80 });
+		expect(await runAgent(run)).toContain('ran out of context');
+		const last = vllm.requests[1];
+		expect(toolsOffered(last)).toEqual([]);
+		expect(last?.messages.map(message => message.role)).toEqual(['system', 'user', 'assistant', 'user']);
+		expect(last?.messages.slice(0, 2)).toEqual(vllm.requests[0]?.messages);
+		expect(last?.messages[2]?.content).toContain('No tool results');
+		expect(last?.messages[3]?.content).toContain('The context is full');
+	});
+
 	it('asks again after an empty answer', async () => {
 		const { vllm, run } = await setUp([{ text: '   ' }, { text: null }, { text: 'Hello.' }]);
 		expect(await runAgent(run)).toBe('Hello.');

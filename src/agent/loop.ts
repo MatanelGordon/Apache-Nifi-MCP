@@ -37,7 +37,7 @@ export async function runAgent(run: AgentRun): Promise<string> {
 	const scope: RequestScope = { request: run.request, mode: run.changeScope ?? 'named' };
 	let messages: readonly ChatMessage[] = [{ role: 'system', content: run.system }, { role: 'user', content: run.request }];
 	// Even after dropping every step, the final instruction needs room. Find out before a tool can change NiFi.
-	if (estimateTokens([...messages, finalInstruction(run, 'steps')]) > run.contextTokens) {
+	if (estimateTokens([...messages, ...finalPrompt(run, 'steps', false)]) > run.contextTokens) {
 		throw new LlmError(TOO_SMALL);
 	}
 	for (let step = 1; step <= run.maxSteps; step++) {
@@ -73,25 +73,31 @@ function changeNotice(content: string, recorded: boolean): string {
 	return content.startsWith('Error:') ? 'Change may be partial. Do not repeat it.' : 'Change recorded. Do not repeat it.';
 }
 
-function finalInstruction(run: AgentRun, limit: 'steps' | 'context'): ChatMessage {
+function finalPrompt(run: AgentRun, limit: 'steps' | 'context', hasResults: boolean): readonly ChatMessage[] {
 	const reason = limit === 'steps' ? `You have used all ${count(run.maxSteps, 'step')}` : 'The context is full';
-	return {
+	// With no tool round, separate the two user messages and make the lack of evidence clear.
+	if (!hasResults) return [
+		{ role: 'assistant', content: 'No tool results are available.' },
+		{ role: 'user', content: `${reason}. Answer without tools. Say what is unknown or undone.` },
+	];
+	return [{
 		role: 'user',
 		content: `${reason}, so no more tools can be called. Answer the request now with what you found, and say what is left undone.`,
-	};
+	}];
 }
 
 /** One more question, without tools, so the caller gets what was found so far. */
 async function finalAnswer(run: AgentRun, messages: readonly ChatMessage[], limit: 'steps' | 'context'): Promise<string> {
 	run.signal.throwIfAborted();
-	const last = finalInstruction(run, limit);
+	// Empty replies and their reminders to call tools are useless once tools are disabled.
+	const rounds = messages.filter(message => message.role === 'tool' || (message.role === 'assistant' && message.tool_calls?.length));
 	// If even the calls take too much room, leave out whole steps, oldest first. Never split a call from its results.
-	for (let start = 2; start <= messages.length; start++) {
-		if (start < messages.length && messages[start]?.role !== 'assistant') continue;
-		const question = [...messages.slice(0, 2), ...messages.slice(start), last];
+	for (let start = 0; start <= rounds.length; start++) {
+		if (start < rounds.length && rounds[start]?.role !== 'assistant') continue;
+		const question = [...messages.slice(0, 2), ...rounds.slice(start), ...finalPrompt(run, limit, start < rounds.length)];
 		const history = compactHistory(question, run.contextTokens);
 		if (!history) continue;
-		if (start > 2 || history !== question) run.onProgress?.(COMPACTED);
+		if (start > 0 || rounds.length < messages.length - 2 || history !== question) run.onProgress?.(COMPACTED);
 		const reply = await run.llm.chat(history, [], run.signal);
 		return reply.content?.trim() || (limit === 'steps'
 			? `The model did not come to an answer within ${count(run.maxSteps, 'step')}.`
