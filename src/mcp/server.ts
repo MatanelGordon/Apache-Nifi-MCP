@@ -14,8 +14,8 @@ export function createMcpServer(services: Services, { aroundCall = call => call(
 	const server = new McpServer({ name: 'nifi-mcp', title: 'NiFi MCP', version: APP_VERSION });
 	server.registerTool('nifi', {
 		title: 'NiFi',
-		description: nifiDescription(services.config.mcp.readOnly),
-		inputSchema: nifiInput,
+		description: nifiDescription(services.config),
+		inputSchema: nifiInput(services.config),
 		// It can change NiFi, and the client's own prompt to allow it is the human check (ADR-0003).
 		annotations: { title: 'NiFi', readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
 	}, (input, extra) => aroundCall(() => answerCall(services, input, extra)));

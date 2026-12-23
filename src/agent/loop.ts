@@ -45,7 +45,7 @@ export async function runAgent(run: AgentRun): Promise<string> {
 			run.signal.throwIfAborted();
 			run.onProgress?.(`Step ${step}: ${call.function.name}`);
 			const content = await callTool(run.tools, call, run.context, scope);
-			messages = [...messages, { role: 'tool', tool_call_id: call.id, name: call.function.name, content }];
+			messages = [...messages, { role: 'tool', tool_call_id: call.id, name: call.function.name, content: run.context.mask?.(content) ?? content }];
 		}
 	}
 	return finalAnswer(run, messages);
@@ -88,7 +88,7 @@ export async function callTool(tools: readonly AgentTool[], call: ToolCall, cont
 	} catch (error) {
 		if (context.signal.aborted) throw context.signal.reason;
 		if (isExpected(error)) return `Error: ${(error as Error).message}`;
-		console.error(`The tool ${tool.name} failed:`, error);
+		console.error(`The tool ${tool.name} failed:`, context.mask ? context.mask(String(error)) : error);
 		return `Error: the tool ${tool.name} failed unexpectedly. Try another way, or say in your answer that this part could not be done.`;
 	}
 }

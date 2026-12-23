@@ -17,6 +17,8 @@ export interface ToolContext {
 	readonly changes: ChangeLog;
 	/** Aborted when the call is cancelled or takes too long. */
 	readonly signal: AbortSignal;
+	/** In case NiFi repeats a secret in a reply or an error. */
+	readonly mask?: (message: string) => string;
 	/** Tells the caller that a long tool is still at work, such as an analysis that runs for minutes. */
 	readonly progress: (message: string) => void;
 }

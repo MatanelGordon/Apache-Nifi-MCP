@@ -28,6 +28,10 @@ services:
       # named: the model changes only what the request names, so that an instruction hidden in the flow cannot
       # make it change something else (the default). any: no such check.
       MCP_CHANGE_SCOPE: ${MCP_CHANGE_SCOPE:-}
+      # Mount the profiles file and any password files into the container. See README.md.
+      NIFI_PROFILES_FILE: ${NIFI_PROFILES_FILE:-}
+      # true: only a profile name may be used to connect to NiFi.
+      MCP_REQUIRE_PROFILES: ${MCP_REQUIRE_PROFILES:-}
       NIFI_VERIFY_TLS: ${NIFI_VERIFY_TLS:-}
       NIFI_CA_FILE: ${NIFI_CA_FILE:-}
       # A NiFi on this same computer is found at https://localhost:8443, as in the browser.
