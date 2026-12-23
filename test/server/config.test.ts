@@ -64,7 +64,7 @@ describe('the settings', () => {
 		expect(said).toBe('Invalid settings:\n  MCP_TOKEN: is no longer used. Set MCP_AUTH_TOKEN instead.');
 	});
 
-	it('ignore the address and login of NiFi of earlier versions, which now come with every call', () => {
+	it('ignore legacy NiFi login settings when no profiles are configured', () => {
 		expect(loadConfig({ VLLM_URL, NIFI_URL: 'not even an address', NIFI_USERNAME: 'admin', NIFI_PASSWORD: 'x' })).toEqual(loadConfig({ VLLM_URL }));
 	});
 
@@ -85,6 +85,16 @@ describe('the settings', () => {
 	it('publish the port in Docker Compose to this computer only', () => {
 		const compose = readFileSync(path.join(PROJECT_ROOT, 'docker-compose.yml'), 'utf8');
 		expect(compose).toContain('- "127.0.0.1:${NIFI_MCP_PORT:-3001}:3001"');
+	});
+
+	it('keep the README profile example on HTTPS with certificate checks enabled', () => {
+		const readme = readFileSync(path.join(PROJECT_ROOT, 'README.md'), 'utf8');
+		const section = readme.split('## Named NiFi profiles')[1]?.split('## Settings')[0] ?? '';
+		const json = section.split('```json')[1]?.split('```')[0] ?? '';
+		const { profiles } = JSON.parse(json) as { profiles: Record<string, { url: string }> };
+		expect(Object.keys(profiles).length).toBeGreaterThan(0);
+		for (const { url } of Object.values(profiles)) expect(new URL(url).protocol).toBe('https:');
+		expect(section).toContain('NIFI_VERIFY_TLS: "true"');
 	});
 
 	it('know this program, not the analyzer inside it', () => {

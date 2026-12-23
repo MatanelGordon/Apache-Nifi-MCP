@@ -187,6 +187,8 @@ Set `NIFI_PROFILES_FILE` to the path of a JSON file on the server. For example, 
 }
 ```
 
+Use HTTPS and set `NIFI_VERIFY_TLS=true` to check the identity of the NiFi server. HTTP sends passwords in clear text. By default, HTTPS skips certificate checks unless you set `NIFI_CA_FILE`. For a private certificate authority, mount its certificate and set `NIFI_CA_FILE` as described in [Settings](#settings).
+
 Give each profile exactly one of `passwordEnv` (the name of an environment variable) and `passwordFile` (a file containing only the password). A final line break in a password file is ignored. A literal `password` field or a login in the URL is refused. The server reads the profiles and passwords at startup and stops if a file cannot be read or a password is missing or empty. Restart after changing them.
 
 The AI client sees the profile names and optional labels in the tool description. Use a single line of visible text for each. Names cannot have surrounding spaces or be `__proto__`. Keep secrets out of both. Progress and answers start with the profile name, such as `Profile prod: Step 1: overview`. Only the words of the request count when checking which components may be changed.
@@ -203,6 +205,7 @@ services:
     environment:
       NIFI_PROFILES_FILE: /config/profiles.json
       MCP_REQUIRE_PROFILES: "true"
+      NIFI_VERIFY_TLS: "true"
       NIFI_TEST_PASSWORD: ${NIFI_TEST_PASSWORD}
     volumes:
       - ./profiles.json:/config/profiles.json:ro
