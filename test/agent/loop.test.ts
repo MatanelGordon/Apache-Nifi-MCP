@@ -171,12 +171,14 @@ describe('the agent', () => {
 	it.each([
 		['done', 'Change recorded. Do not repeat it.'],
 		['partial', 'Change may be partial. Do not repeat it.'],
-		['refused', 'No change recorded.'],
+		['failed', 'No change recorded. Check NiFi before trying again.'],
+		['refused', 'Change refused. Explain the scope limit. Do not retry.'],
 	])('keeps the outcome of a change when cutting and omitting its result (%s)', async (outcome, advice) => {
 		const change = defineTool({
 			name: 'change', description: 'Changes.', input: {}, changesNiFi: true,
 			targets: async () => [{ label: 'x'.repeat(3000), names: ['Deliver'] }],
 			run: async (_, context) => {
+				if (outcome === 'failed') throw new ChangeError('x'.repeat(3000));
 				context.changes.record('Stopped Deliver.');
 				if (outcome === 'partial') throw new ChangeError('x'.repeat(3000));
 				return 'Done: ' + 'x'.repeat(3000);
@@ -196,7 +198,7 @@ describe('the agent', () => {
 			expect(result).toContain(advice);
 			expect(result).not.toMatch(/Ask for less|Call it again/);
 		}
-		expect(run.context.changes.lines()).toEqual(outcome === 'refused' ? [] : ['Stopped Deliver.']);
+		expect(run.context.changes.lines()).toEqual(outcome === 'refused' || outcome === 'failed' ? [] : ['Stopped Deliver.']);
 	});
 
 	it('keeps each question within budget, including the last one without tools', async () => {

@@ -131,7 +131,7 @@ async function runTool(tools: readonly AgentTool[], call: ToolCall, context: Too
 	}
 	try {
 		const refusal = await outOfScope(tool, parsed.data, context, scope);
-		if (refusal) return answer(refusal);
+		if (refusal) return toolResult(call, refusal, 'Change refused. Explain the scope limit. Do not retry.');
 		const work = tool.run(parsed.data, context);
 		// A change runs to its end, so that the log says what it did. Anything else can be left behind.
 		return answer(await (tool.changesNiFi ? work : untilAborted(work, context.signal)));
