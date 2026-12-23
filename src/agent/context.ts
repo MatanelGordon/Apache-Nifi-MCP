@@ -3,6 +3,9 @@ import type { ChatMessage } from './llm.js';
 const CHARS_PER_TOKEN = 4;
 const RECALL = 'Call it again if needed for a read. Do not repeat a change.';
 
+// A NiFi result can itself contain the text of a notice. Only trust notices we made.
+const omitted = new WeakSet<ChatMessage>();
+
 /** Count the calls and their arguments too. The model reads the result itself, without JSON escaping. */
 function characters(messages: readonly ChatMessage[]): number {
 	return messages.reduce((total, message) => total + (message.content?.length ?? 0) + JSON.stringify({ ...message, content: '' }).length, 0);
@@ -33,8 +36,10 @@ export function compactHistory(messages: readonly ChatMessage[], tokens: number)
 		}
 		const { name, content } = message;
 		const stub = `[Omitted ${content.length} characters from ${name.replace(/\s+/g, ' ')}. ${RECALL}]`;
-		if (content.length <= stub.length || content.endsWith(`${RECALL}]`)) continue;
-		history[index] = { ...message, content: stub };
+		if (content.length <= stub.length || omitted.has(message)) continue;
+		const notice = { ...message, content: stub };
+		omitted.add(notice);
+		history[index] = notice;
 		excess -= content.length - stub.length;
 		if (excess <= 0) return history;
 	}
