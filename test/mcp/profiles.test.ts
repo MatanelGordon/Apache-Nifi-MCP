@@ -4,6 +4,7 @@ import { NiFiError } from 'nifi-analyzer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import { LOGIN } from '../../nifi-analyzer/test/support/client.js';
+import { answerCall } from '../../src/mcp/nifi-tool.js';
 import { startFakeVllm } from '../support/fake-vllm.js';
 import { connectDirectly } from '../support/mcp.js';
 import { lookUp } from '../support/nifi-call.js';
@@ -107,6 +108,20 @@ describe('a NiFi profile', () => {
 		expect(answer.text).toContain('profile');
 		expect(answer.text).not.toContain(LOGIN.password);
 		expect(nifi.requests).toEqual([]);
+	});
+
+	it('does not start signing in for a cancelled call', async () => {
+		const { ai, vllm } = await setUp();
+		const open = vi.spyOn(ai.services.connections, 'open').mockImplementation(() => new Promise(() => undefined));
+		const answer = await answerCall(ai.services, { ...input, allow_changes: true }, {
+			signal: AbortSignal.abort(), requestId: 1,
+			sendNotification: async () => undefined,
+			sendRequest: async () => { throw new Error('Unexpected request'); },
+		});
+		expect(answer.isError).toBe(true);
+		expect(answer.content[0]).toMatchObject({ text: expect.stringContaining('Profile prod: The request was cancelled.') });
+		expect(open).not.toHaveBeenCalled();
+		expect(vllm.calls).toEqual([]);
 	});
 
 	it('protects a failed analysis when the same user reads it with a new password', async () => {

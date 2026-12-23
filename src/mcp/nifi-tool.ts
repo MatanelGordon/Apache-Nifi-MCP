@@ -53,6 +53,7 @@ export async function answerCall(services: Services, input: NifiInput, extra: Ex
 
 	let connection: NiFiConnection;
 	try {
+		signal.throwIfAborted();
 		connection = await untilAborted(connections.open(login), signal);
 	} catch (error) {
 		if (signal.aborted) return fail(stopped(config.agent.timeoutMs, deadline));
