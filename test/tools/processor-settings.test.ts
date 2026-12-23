@@ -1,5 +1,6 @@
 import { NiFiError, type NiFiClient, type RequestOptions } from 'nifi-analyzer';
 import { describe, expect, it } from 'vitest';
+import { preview, replay, startPlan } from '../../src/agent/plans.js';
 import type { AgentTool } from '../../src/agent/tool.js';
 import { ChangeError } from '../../src/changes/resolve.js';
 import type { Timing } from '../../src/nifi/processor-config.js';
@@ -39,6 +40,25 @@ function tampered(client: NiFiClient, answer: (body: Record<string, unknown>) =>
 }
 
 describe('the processor settings tools', () => {
+	it('refuses to overwrite a property edited after the dry run', async () => {
+		const { nifi, id, context } = await setUp();
+		const draft = startPlan();
+		const scope = { mode: 'named', request: 'Set Batch Size on Enrich to 20' } as const;
+		await preview(draft, UPDATE, { processor: 'Enrich', properties: { 'Batch Size': '20' } }, context, scope);
+		nifi.flow.updateProcessor(id, { config: { ...ENRICH.config, properties: { 'Batch Size': '30' } } });
+		await expect(replay(draft.calls, [UPDATE], context, scope)).rejects.toThrow('no longer matches');
+		expect(nifi.changes).toEqual([]);
+	});
+
+	it('uses the checked revision even if another edit slips in just before the write', async () => {
+		const { nifi, id, context, now } = await setUp();
+		const change = await UPDATE.prepare?.({ processor: 'Enrich', comments: 'planned' }, context);
+		if (!change || typeof change === 'string') throw new Error('Expected a change.');
+		nifi.flow.updateProcessor(id, { config: { comments: 'another edit' } });
+		await expect(change.run()).rejects.toThrow();
+		expect(now().config.comments).toBe('another edit');
+	});
+
 	it('previews settings without stopping the processor or showing a secret', async () => {
 		const { nifi, context } = await setUp({ processor: { state: 'RUNNING' } });
 		const prepared = await UPDATE.prepare?.({ processor: 'Enrich', properties: { Password: 'another secret' }, concurrent_tasks: 4 }, context);

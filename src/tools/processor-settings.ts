@@ -153,7 +153,7 @@ async function prepareUpdate(args: UpdateArgs, { client, changes: log }: ToolCon
 	const restart = before.state === 'RUNNING' ? ' Stop it first and start it again afterwards.' : '';
 	return {
 		summary: `Change ${text}: ${plan.changes.map(c => phrase(c, before)).join(', ')}.${restart}`,
-		basis: digest([found.id, before.state, plan.config]),
+		basis: digest([found.id, before.revision, before.state, before.isStarting, plan.config]),
 		touches: [found.id],
 		run: async () => report(await updateProcessor(client, before, plan.config, timing), plan.changes, { text, log, timing, before }),
 	};
