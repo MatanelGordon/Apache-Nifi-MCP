@@ -10,8 +10,8 @@
       CHECK: pnpm test test/mcp/nifi-tool.test.ts test/mcp/server.test.ts test/server/config.test.ts
       EVIDENCE: 2026-12-23, 1e1118a, 66 tests passed
 - [x] The inputs, settings and limits are documented.
-      CHECK: grep -q confirm_plan_id README.md && grep -q MCP_REQUIRE_PLAN README.md && grep -q MCP_PLAN_TTL_MINUTES README.md && grep -q dry_run .adr/0005-plan-confirm.md
-      EVIDENCE: 2026-12-23, 1e1118a, README and ADR-0005 checks passed
+      CHECK: grep -q confirm_plan_id README.md && grep -q MCP_REQUIRE_PLAN README.md && grep -q MCP_PLAN_TTL_MINUTES README.md && grep -q dry_run .adr/0006-plan-confirm.md
+      EVIDENCE: 2026-12-23, 1e1118a, README and ADR-0006 checks passed
 - [x] Type checking and the complete simulated suite pass.
       CHECK: pnpm typecheck && pnpm test
       EVIDENCE: 2026-12-23, 1e1118a, typecheck passed, 728 tests in 43 files passed

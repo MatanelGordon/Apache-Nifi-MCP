@@ -173,7 +173,7 @@ A plan can be used once, even if execution fails. It expires after 15 minutes by
 
 ## Who decides about changes
 
-**Your AI client's permission prompt is the human check** ([ADR-0003](.adr/0003-changes-run-without-a-separate-approval.md)). By default a call with `allow_changes=true` makes changes at once. Set `MCP_REQUIRE_PLAN=true` to require [a dry run and confirmation](#review-the-steps-before-a-change) for every change ([ADR-0005](.adr/0005-plan-confirm.md)). Check the request and `allow_changes` in the prompt. For a confirmation, match `confirm_plan_id` to the plan you reviewed. The AI client can supply that id itself.
+**Your AI client's permission prompt is the human check** ([ADR-0003](.adr/0003-changes-run-without-a-separate-approval.md)). By default a call with `allow_changes=true` makes changes at once. Set `MCP_REQUIRE_PLAN=true` to require [a dry run and confirmation](#review-the-steps-before-a-change) for every change ([ADR-0006](.adr/0006-plan-confirm.md)). Check the request and `allow_changes` in the prompt. For a confirmation, match `confirm_plan_id` to the plan you reviewed. The AI client can supply that id itself.
 
 If you allow the tool permanently (in Claude Code: “Yes, and don't ask again”, or `mcp__nifi__nifi` in the allowed tools), every change runs without asking you.
 
