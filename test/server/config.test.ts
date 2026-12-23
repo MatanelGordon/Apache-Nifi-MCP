@@ -1,6 +1,7 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import { APP_VERSION, loadConfig, PROJECT_ROOT, SETTING_NAMES } from '../../src/config.js';
 
 const VLLM_URL = 'http://vllm:8000/v1';
@@ -21,7 +22,7 @@ describe('the settings', () => {
 			nifi: { verifyTls: false, caFile: undefined },
 			vllm: { url: VLLM_URL, token: undefined, model: undefined },
 			agent: { maxSteps: 30, timeoutMs: 600_000 },
-			mcp: { authToken: undefined, readOnly: false, changeScope: 'named' },
+			mcp: { authToken: undefined, readOnly: false, requireProfiles: false, changeScope: 'named' },
 		});
 	});
 
@@ -50,6 +51,7 @@ describe('the settings', () => {
 		['AGENT_TIMEOUT_SECONDS', '-1', ''],
 		['MCP_AUTH_TOKEN', 'short', 'must have at least 16 characters'],
 		['MCP_READ_ONLY', 'ture', ''],
+		['MCP_REQUIRE_PROFILES', 'sometimes', ''],
 		['MCP_CHANGE_SCOPE', 'everything', 'must be named \\(the model changes only what the request names\\) or any'],
 		['PORT', '70000', ''],
 		['NIFI_VERIFY_TLS', 'maybe', ''],
@@ -67,7 +69,7 @@ describe('the settings', () => {
 	});
 
 	// Docker Compose passes a variable that is not set as empty text.
-	it.each(['PORT', 'VLLM_TOKEN', 'VLLM_MODEL', 'AGENT_MAX_STEPS', 'MCP_AUTH_TOKEN', 'MCP_READ_ONLY', 'MCP_CHANGE_SCOPE', 'MCP_TOKEN'])('take an empty %s as not set', name => {
+	it.each(['PORT', 'VLLM_TOKEN', 'VLLM_MODEL', 'AGENT_MAX_STEPS', 'MCP_AUTH_TOKEN', 'MCP_READ_ONLY', 'MCP_CHANGE_SCOPE', 'MCP_REQUIRE_PROFILES', 'NIFI_PROFILES_FILE', 'MCP_TOKEN'])('take an empty %s as not set', name => {
 		expect(loadConfig({ VLLM_URL, [name]: ' ' })).toEqual(loadConfig({ VLLM_URL }));
 	});
 
@@ -88,5 +90,57 @@ describe('the settings', () => {
 	it('know this program, not the analyzer inside it', () => {
 		expect(existsSync(path.join(PROJECT_ROOT, 'nifi-analyzer'))).toBe(true);
 		expect(APP_VERSION).toBe(JSON.parse(readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8')).version);
+	});
+});
+
+describe('NiFi profiles at startup', () => {
+	const resources = useResources();
+	const login = { url: 'https://nifi:8443', username: 'operator' };
+	function settings(contents: unknown) {
+		const NIFI_PROFILES_FILE = path.join(resources.tempDir(), 'profiles.json');
+		writeFileSync(NIFI_PROFILES_FILE, typeof contents === 'string' ? contents : JSON.stringify(contents));
+		return { VLLM_URL, NIFI_PROFILES_FILE };
+	}
+
+	it('read the named variable and the secret file once, keeping spaces in passwords', () => {
+		const passwordFile = path.join(resources.tempDir(), 'password');
+		writeFileSync(passwordFile, ' a secret \r\n');
+		const env = settings({ profiles: {
+			prod: { ...login, passwordEnv: 'PROD_PASSWORD', label: 'Production' },
+			test: { ...login, passwordFile },
+		} });
+		const config = loadConfig({ ...env, PROD_PASSWORD: 'another secret', MCP_REQUIRE_PROFILES: 'yes' });
+		writeFileSync(passwordFile, 'changed');
+		expect(config.mcp.requireProfiles).toBe(true);
+		expect(config.profiles.get('prod')).toEqual({ label: 'Production', login: { ...login, password: 'another secret' } });
+		expect(config.profiles.get('test')?.login.password).toBe(' a secret ');
+	});
+
+	it('refuse to start without any profiles when they are required', () => {
+		expect(problem({ VLLM_URL, MCP_REQUIRE_PROFILES: 'true' })).toMatch(/MCP_REQUIRE_PROFILES.*NIFI_PROFILES_FILE/);
+		expect(problem(settings({ profiles: {} }))).toContain('at least one profile');
+	});
+
+	it('explain an unreadable or broken file without quoting its contents', () => {
+		expect(problem({ VLLM_URL, NIFI_PROFILES_FILE: 'missing.json' })).toContain('NIFI_PROFILES_FILE: cannot read missing.json');
+		const message = problem(settings('{"password": "do-not-print",}'));
+		expect(message).toContain('NIFI_PROFILES_FILE: expected a JSON file');
+		expect(message).not.toContain('do-not-print');
+	});
+
+	it.each([
+		[{ passwordEnv: 'UNSET' }, 'UNSET is missing or empty'],
+		[{ passwordFile: 'missing.secret' }, 'cannot read missing.secret'],
+		[{ password: 'do-not-print' }, 'Never put a password here'],
+		[{ passwordEnv: 'SECRET', password: 'do-not-print' }, 'Never put a password here'],
+		[{ passwordEnv: 'SECRET', passwordFile: 'file' }, 'exactly one'],
+		[{}, 'exactly one'],
+		[{ url: 'do-not-print', passwordEnv: 'SECRET' }, 'http:// or https://'],
+		[{ url: 'https://name:do-not-print@nifi', passwordEnv: 'SECRET' }, 'must not contain a login'],
+	])('refuse a bad profile (%s) without printing its password', (fields, reason) => {
+		const message = problem(settings({ profiles: { prod: { ...login, ...fields } } }));
+		expect(message).toContain('NIFI_PROFILES_FILE profiles.prod');
+		expect(message).toContain(reason);
+		expect(message).not.toContain('do-not-print');
 	});
 });

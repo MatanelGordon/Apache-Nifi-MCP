@@ -1,0 +1,66 @@
+import { readFileSync } from 'node:fs';
+import { z } from 'zod';
+import type { NiFiLogin } from './mcp/connections.js';
+
+export interface Profile {
+	readonly label: string | undefined;
+	readonly login: NiFiLogin;
+}
+
+const profile = z.strictObject({
+	url: z.url({ protocol: /^https?$/, error: 'must be an http:// or https:// address' }).max(2000)
+		.pipe(z.string().refine(value => {
+			const url = new URL(value);
+			return !url.username && !url.password;
+		}, 'must not contain a login')),
+	username: z.string().trim().min(1).max(500),
+	passwordEnv: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'must name an environment variable').optional(),
+	passwordFile: z.string().trim().min(1).optional(),
+	label: z.string().trim().min(1).optional(),
+}).refine(value => (value.passwordEnv === undefined) !== (value.passwordFile === undefined),
+	'give exactly one of passwordEnv and passwordFile');
+
+const file = z.strictObject({
+	profiles: z.record(z.string().refine(name => name.length > 0 && name === name.trim() && !/[\r\n]/.test(name)), profile),
+});
+
+function read(path: string, setting: string): string {
+	try {
+		return readFileSync(path, 'utf8');
+	} catch {
+		throw new Error(`Invalid settings:\n  ${setting}: cannot read ${path}`);
+	}
+}
+
+/** Read once at start. Neither a JSON syntax error nor a validation error may quote the file. */
+export function loadProfiles(path: string, env: NodeJS.ProcessEnv): ReadonlyMap<string, Profile> {
+	const contents = read(path, 'NIFI_PROFILES_FILE');
+	let json: unknown;
+	try {
+		json = JSON.parse(contents);
+	} catch {
+		throw new Error('Invalid settings:\n  NIFI_PROFILES_FILE: expected a JSON file');
+	}
+	const parsed = file.safeParse(json);
+	if (!parsed.success) {
+		const problems = parsed.error.issues.map(issue => {
+			const message = issue.code === 'unrecognized_keys'
+				? 'unknown field. Never put a password here. Use passwordEnv or passwordFile.'
+				: issue.message;
+			return `  NIFI_PROFILES_FILE ${issue.path.join('.')}: ${message}`;
+		});
+		throw new Error(`Invalid settings:\n${problems.join('\n')}`);
+	}
+	const profiles = new Map<string, Profile>();
+	for (const [name, { url, username, passwordEnv, passwordFile, label }] of Object.entries(parsed.data.profiles)) {
+		const setting = `NIFI_PROFILES_FILE profiles.${name}`;
+		// A Docker secret often ends in a newline. Spaces can be part of the password.
+		const password = passwordFile !== undefined
+			? read(passwordFile, `${setting}.passwordFile`).replace(/\r?\n$/, '')
+			: passwordEnv && Object.hasOwn(env, passwordEnv) ? env[passwordEnv] : undefined;
+		if (!password) throw new Error(`Invalid settings:\n  ${setting}: ${passwordEnv ?? passwordFile} is missing or empty`);
+		profiles.set(name, { label, login: { url, username, password } });
+	}
+	if (!profiles.size) throw new Error('Invalid settings:\n  NIFI_PROFILES_FILE: give at least one profile');
+	return profiles;
+}

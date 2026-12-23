@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { CHANGE_SCOPES, type ChangeScope } from './agent/scope.js';
+import { loadProfiles, type Profile } from './profiles.js';
 
 export const PROJECT_ROOT = findProjectRoot(import.meta.dirname);
 export const APP_VERSION: string = JSON.parse(readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8')).version;
@@ -31,6 +32,8 @@ const current = z.object({
 	AGENT_TIMEOUT_SECONDS: z.coerce.number().positive().max(MAX_TIMEOUT_SECONDS).default(600),
 	MCP_AUTH_TOKEN: z.string().trim().min(MIN_TOKEN_LENGTH, `must have at least ${MIN_TOKEN_LENGTH} characters`).optional(),
 	MCP_READ_ONLY: flag.default(false),
+	MCP_REQUIRE_PROFILES: flag.default(false),
+	NIFI_PROFILES_FILE: z.string().trim().optional(),
 	MCP_CHANGE_SCOPE: z.enum(CHANGE_SCOPES, { error: 'must be named (the model changes only what the request names) or any' }).default('named'),
 });
 
@@ -54,16 +57,20 @@ export interface McpConfig {
 	readonly maxParallelAnalyses: number;
 	/** Whether a proxy sits in front, whose X-Forwarded headers can be believed. */
 	readonly trustProxy: boolean;
-	/** How to reach every NiFi. Address and login come with each call. */
+	readonly profiles: ReadonlyMap<string, Profile>;
+	/** How to reach every NiFi, for profiles and for addresses given by the caller. */
 	readonly nifi: { readonly verifyTls: boolean; readonly caFile: string | undefined; readonly localhostAddress: string | undefined };
 	readonly vllm: { readonly url: string; readonly token: string | undefined; readonly model: string | undefined };
 	readonly agent: { readonly maxSteps: number; readonly timeoutMs: number };
 	/** `changeScope`: whether a change must be named by the request (see `agent/scope.ts`). */
-	readonly mcp: { readonly authToken: string | undefined; readonly readOnly: boolean; readonly changeScope: ChangeScope };
+	readonly mcp: { readonly authToken: string | undefined; readonly readOnly: boolean; readonly requireProfiles: boolean; readonly changeScope: ChangeScope };
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
 	const own = readSettings(environment, env);
+	if (own.MCP_REQUIRE_PROFILES && !own.NIFI_PROFILES_FILE) {
+		throw new Error('Invalid settings:\n  MCP_REQUIRE_PROFILES: set NIFI_PROFILES_FILE to say which profiles to use');
+	}
 	// Only the settings it shares with this server. The analyzer has others, such as NIFI_URL, that mean nothing here.
 	const shared = Object.fromEntries(ANALYZER_SETTINGS.map(name => [name, env[name]]));
 	const base = loadAnalyzerConfig({ ...shared, PORT: env.PORT?.trim() || DEFAULT_PORT, HOST: env.HOST?.trim() || DEFAULT_HOST });
@@ -74,9 +81,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
 		analysisTtlMs: base.analysisTtlMs,
 		maxParallelAnalyses: base.maxParallelAnalyses,
 		trustProxy: base.trustProxy,
+		profiles: own.NIFI_PROFILES_FILE ? loadProfiles(own.NIFI_PROFILES_FILE, env) : new Map(),
 		nifi: { verifyTls: base.nifi.verifyTls, caFile: base.nifi.caFile, localhostAddress: base.nifi.localhostAddress },
 		vllm: { url: own.VLLM_URL, token: own.VLLM_TOKEN, model: own.VLLM_MODEL },
 		agent: { maxSteps: own.AGENT_MAX_STEPS, timeoutMs: own.AGENT_TIMEOUT_SECONDS * 1000 },
-		mcp: { authToken: own.MCP_AUTH_TOKEN, readOnly: own.MCP_READ_ONLY, changeScope: own.MCP_CHANGE_SCOPE },
+		mcp: { authToken: own.MCP_AUTH_TOKEN, readOnly: own.MCP_READ_ONLY, requireProfiles: own.MCP_REQUIRE_PROFILES, changeScope: own.MCP_CHANGE_SCOPE },
 	};
 }
