@@ -59,6 +59,18 @@ describe('the processor settings tools', () => {
 		expect(now().config.comments).toBe('another edit');
 	});
 
+	it.each([400, 502])('hides a sensitive property echoed by NiFi on HTTP %i during confirmation', async status => {
+		const { nifi, context, lines } = await setUp();
+		const draft = startPlan();
+		const scope = { mode: 'named', request: 'Set the password on Enrich' } as const;
+		const value = 'private-test-value';
+		await preview(draft, UPDATE, { processor: 'Enrich', properties: { Password: value } }, context, scope);
+		nifi.fail({ method: 'PUT', path: /^\/processors\//, status, body: `Rejected password ${value}` });
+		const error = await failureOf(replay(draft.calls, [UPDATE], context, scope));
+		expect(error.message).toContain('Plan stopped at step 1');
+		expect([error.message, ...lines()].join(' ')).not.toContain(value);
+	});
+
 	it('previews settings without stopping the processor or showing a secret', async () => {
 		const { nifi, context } = await setUp({ processor: { state: 'RUNNING' } });
 		const prepared = await UPDATE.prepare?.({ processor: 'Enrich', properties: { Password: 'another secret' }, concurrent_tasks: 4 }, context);

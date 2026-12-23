@@ -155,7 +155,10 @@ async function prepareUpdate(args: UpdateArgs, { client, changes: log }: ToolCon
 		summary: `Change ${text}: ${plan.changes.map(c => phrase(c, before)).join(', ')}.${restart}`,
 		basis: digest([found.id, before.revision, before.state, before.isStarting, plan.config]),
 		touches: [found.id],
-		run: async () => report(await updateProcessor(client, before, plan.config, timing), plan.changes, { text, log, timing, before }),
+		async run() {
+			const applied = await updateProcessor(client, before, plan.config, timing);
+			return report(hideSecrets(applied, plan.changes), plan.changes, { text, log, timing, before });
+		},
 	};
 }
 
@@ -284,6 +287,21 @@ async function refuseConnectedEnds(client: NiFiClient, found: Found, changes: re
 }
 
 // --- Reporting: only what NiFi shows afterwards is recorded ---------------------------------
+
+// A rejection or validation message can repeat the supplied value. Mask it before building either report.
+function hideSecrets(applied: Applied, changes: readonly Change[]): Applied {
+	const secrets = changes.flatMap(c => c.kind === 'property' && c.property.current.sensitive && c.value ? [c.value] : [])
+		.sort((a, b) => b.length - a.length);
+	if (secrets.length === 0) return applied;
+	const hide = (text: string): string => secrets.reduce((shown, value) => shown.replaceAll(value, MASK), text);
+	if (applied.kind === 'not-stopped') return { ...applied, error: hide(applied.error) };
+	const restart = applied.restart.kind === 'invalid' ? { ...applied.restart, problems: applied.restart.problems.map(hide) }
+		: applied.restart.kind === 'not-started' ? { ...applied.restart, reason: hide(applied.restart.reason) } : applied.restart;
+	if (applied.kind === 'busy') return { ...applied, restart };
+	if (applied.kind !== 'sent') return { ...applied, error: hide(applied.error), restart };
+	const after = { ...applied.after, validationErrors: applied.after.validationErrors.map(hide) };
+	return { ...applied, after, failure: applied.failure && hide(applied.failure), restart };
+}
 
 interface Reporting { readonly text: string; readonly log: ChangeLog; readonly timing: Timing; readonly before: ProcessorSettings }
 
