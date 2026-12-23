@@ -72,12 +72,15 @@ async function finalAnswer(run: AgentRun, messages: readonly ChatMessage[]): Pro
  */
 export async function callTool(tools: readonly AgentTool[], call: ToolCall, context: ToolContext, scope: RequestScope, plan?: Draft): Promise<string> {
 	const tool = tools.find(candidate => candidate.name === call.function.name);
-	if (!tool) return `Error: there is no tool called “${call.function.name}”. The tools are: ${tools.map(candidate => candidate.name).join(', ')}.`;
 	const wrongArguments = (problem: string): string => {
-		// A malformed later step must not leave the first part ready to confirm.
-		if (plan?.calls.length && tool.changesNiFi) plan.problem ??= `Cannot plan these steps together. ${problem}`;
+		// An unknown tool might have been another change. Never offer just the steps before it.
+		if (plan && (!tool || tool.changesNiFi)) {
+			plan.reason = problem;
+			if (plan.calls.length) plan.problem ??= `Cannot plan these steps together. ${problem}`;
+		}
 		return problem;
 	};
+	if (!tool) return wrongArguments(`Error: there is no tool called “${call.function.name}”. The tools are: ${tools.map(candidate => candidate.name).join(', ')}.`);
 	const args = parseArguments(call.function.arguments);
 	if (args === undefined) return wrongArguments(`Error: the arguments of ${tool.name} are not a JSON object. ${fieldsOf(tool)}`);
 	const parsed = z.object(tool.input).safeParse(args);

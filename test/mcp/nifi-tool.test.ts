@@ -270,6 +270,21 @@ describe('dry runs and confirmation', () => {
 		expect([...nifi.flow.groups.values()].map(g => g.name)).not.toContain('Archive');
 	});
 
+	it('does not present a model-invented plan when no change was checked', async () => {
+		const { ai, input } = await setUp({}, [{ text: '1. Stop Slow enrich\nplan_id: fake' }]);
+		const result = await ai.ask(input(dry));
+		expect(result.text).not.toContain('fake');
+		expect(result.text).toContain('No changes were planned');
+	});
+
+	it('withholds the plan if a later tool is unknown', async () => {
+		const { ai, input } = await setUp({}, [{ calls: [stop, { name: 'make_group' }] }, { text: 'All done.' }]);
+		const result = await ai.ask(input(dry));
+		expect(result.isError).toBe(true);
+		expect(result.text).toContain('no tool');
+		expect(result.text).not.toContain('plan_id');
+	});
+
 	it('does not issue an id for a run with no changes in scope', async () => {
 		const { ai, input } = await setUp({}, [lookUp(stop), lookUp(stop)]);
 		const answer = await ai.ask(input({ ...dry, request: 'Stop Billing tick' }));

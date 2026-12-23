@@ -15,6 +15,8 @@ export interface PlannedCall {
 export interface Draft {
 	readonly calls: PlannedCall[];
 	readonly touched: Set<string>;
+	/** Last refusal or no-op, so the server can explain an empty plan itself. */
+	reason?: string;
 	problem?: string;
 }
 
@@ -35,7 +37,10 @@ export async function preview(draft: Draft, tool: AgentTool, args: Record<string
 	try {
 		const change = await prepare(tool, args, context, scope);
 		if (typeof change === 'string') {
-			if (draft.calls.length === 0) return change;
+			if (draft.calls.length === 0) {
+				draft.reason = change;
+				return change;
+			}
 			throw new ChangeError(change);
 		}
 		if (change.touches.some(id => draft.touched.has(id))) throw new ChangeError('Two steps would change the same thing.');
@@ -44,6 +49,7 @@ export async function preview(draft: Draft, tool: AgentTool, args: Record<string
 		draft.calls.push({ name: tool.name, args, summary, basis: change.basis });
 		return `Would do: ${summary}\nNothing has changed yet.`;
 	} catch (error) {
+		draft.reason = isExpected(error) ? (error as Error).message : 'The change could not be checked.';
 		if (draft.calls.length > 0) {
 			const why = isExpected(error) ? ` ${(error as Error).message}` : '';
 			draft.problem = `These steps cannot be planned together.${why} Each step must work before any of the others run. Ask for separate dry runs, or run the changes directly if allowed.`;

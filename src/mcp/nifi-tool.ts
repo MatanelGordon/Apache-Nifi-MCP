@@ -78,7 +78,7 @@ export async function answerCall(services: Services, input: NifiInput, extra: Ex
 			signal,
 			onProgress: progress,
 		});
-		if (plan?.calls.length) return text(withChanges(planAnswer(services.plans, input, plan), changes.lines()));
+		if (plan) return text(withChanges(planAnswer(services.plans, input, plan), changes.lines()));
 		return text(withChanges(answer, changes.lines()));
 	} catch (error) {
 		if (signal.aborted) return fail(stopped(config.agent.timeoutMs, deadline));

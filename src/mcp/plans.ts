@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Draft, PlannedCall } from '../agent/plans.js';
 import { digest } from '../changes/basis.js';
-import { ChangeError } from '../changes/resolve.js';
+import { ChangeError, singleLine } from '../changes/resolve.js';
 import type { McpConfig } from '../config.js';
 import type { NifiInput } from './nifi-tool.js';
 
@@ -84,7 +84,8 @@ export function planProblem(input: NifiInput, { readOnly, requirePlan }: McpConf
 }
 
 export function planAnswer(plans: Plans, input: NifiInput, draft: Draft): string {
-	if (draft.problem) throw new ChangeError(draft.problem);
+	if (draft.problem) throw new ChangeError(singleLine(draft.problem));
+	if (draft.calls.length === 0) return `No changes were planned. ${draft.reason ? singleLine(draft.reason) : 'Specify the change and its target in a new dry run.'}`;
 	const steps = draft.calls.map((call, index) => `${index + 1}. ${call.summary}`).join('\n');
 	const id = plans.save(input, draft.calls);
 	return `Planned changes in NiFi:\n${steps}\n\nplan_id: ${id}\nShow these steps to the user. Only after approval, repeat the call with confirm_plan_id set to this id and dry_run omitted.`;
