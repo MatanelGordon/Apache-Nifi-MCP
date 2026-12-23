@@ -26,6 +26,16 @@ async function setUp(version = '1.28.0', behaviour: UpdateBehaviour = {}) {
 
 const REGISTRY = 'in bucket “shared-flows” of registry “Shared registry”';
 
+describe('planning a change of version', () => {
+	it('chooses a version and checks local changes without starting an update', async () => {
+		const { nifi, context } = await setUp();
+		const tool = toolNamed('change_group_version');
+		expect(await tool.prepare?.({ group: 'Sales' }, context)).toMatchObject({ summary: expect.stringContaining('group “Sales” from 3 to 5') });
+		await expect(tool.prepare?.({ group: 'Archive', version: 1 }, context)).rejects.toThrow('local change');
+		expect(nifi.requests.every(request => request.method === 'GET')).toBe(true);
+	});
+});
+
 describe('list_versioned_groups', () => {
 	it('lists the versioned groups at every level, with their state and the newest version of those behind', async () => {
 		const { run, ids } = await setUp();

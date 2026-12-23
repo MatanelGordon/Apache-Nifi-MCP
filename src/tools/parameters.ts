@@ -1,8 +1,8 @@
 import { getGroupFlow, mapLimit, mayHaveHappened, type NiFiClient, NiFiError } from 'nifi-analyzer';
 import { z } from 'zod';
-import { withHeartbeat } from '../agent/heartbeat.js';
-import { defineTool, type AgentTool, type ChangeTarget, type ToolContext } from '../agent/tool.js';
+import { defineChangeTool, defineTool, type PreparedChange, type AgentTool, type ChangeTarget, type ToolContext } from '../agent/tool.js';
 import { count } from '../agent/words.js';
+import { digest } from '../changes/basis.js';
 import { ChangeError, NOT_FOUND, quoteName, shownName, shownPath, singleLine } from '../changes/resolve.js';
 import {
 	getParameterContext, isActive, listParameterContexts, updateParameters,
@@ -55,17 +55,16 @@ export const parameterTools: readonly AgentTool[] = [
 		changesNiFi: false,
 		run: async ({ context }, { client }) => showText(client, await getParameterContext(client, (await findContext(client, context)).id)),
 	}),
-	defineTool({
+	defineChangeTool({
 		name: 'set_parameters',
 		description: 'Sets parameters of one parameter context: an existing one gets the new value, a missing one is added. NiFi stops and restarts the components that use them by itself. Parameters cannot be deleted here, and NiFi cannot change whether an existing parameter is sensitive.',
 		input: {
 			context: contextField,
 			parameters: z.array(parameterFields).min(1).max(50).describe('The parameters to set, 1 to 50.'),
 		},
-		changesNiFi: true,
 		targets: ({ context, parameters }, { client }) => parameterTargets(client, context, parameters),
-		run: ({ context, parameters }, toolContext) =>
-			withHeartbeat(toolContext.progress, `Waiting for NiFi to set parameters in context ${quoteName(context)}`, setParameters(toolContext, context, parameters)),
+		waitingFor: ({ context }) => `set parameters in context ${quoteName(context)}`,
+		prepare: ({ context, parameters }, toolContext) => prepareParameters(toolContext, context, parameters),
 	}),
 ];
 
@@ -179,7 +178,7 @@ function groupsText(groups: readonly ContextReference[], paths: ReadonlyMap<stri
 const nameOf = (context: { readonly id: string; readonly name: string | null }): string => quoteName(context.name ?? context.id);
 const referenceName = (reference: ContextReference): string => (reference.name === null ? `the context with id ${reference.id}` : quoteName(reference.name));
 
-async function setParameters({ client, changes }: ToolContext, reference: string, wanted: readonly Wanted[]): Promise<string> {
+async function prepareParameters({ client, changes }: ToolContext, reference: string, wanted: readonly Wanted[]): Promise<PreparedChange | string> {
 	const before = await getParameterContext(client, (await findContext(client, reference)).id);
 	const name = nameOf(before);
 	if (before.provider !== null) {
@@ -193,6 +192,20 @@ async function setParameters({ client, changes }: ToolContext, reference: string
 	const unchanged = planned.filter(item => !pending.includes(item));
 	if (pending.length === 0) return `Nothing to change: ${namesText(unchanged)} in context ${name} already ${unchanged.length === 1 ? 'has this value' : 'have these values'}.`;
 
+	const details = pending.map(item => {
+		const value = item.sensitive || item.value === null ? '' : ` to ${shownValue(item.value)}`;
+		return `${namesText([item], true)}${value}${item.hasNewDescription ? ' with a new description' : ''}`;
+	});
+	return {
+		summary: hider(pending)(`Set ${details.join(', ')} in context ${name}. NiFi stops and restarts the components that use them.`),
+		basis: digest([before.id, before.revision, pending]),
+		touches: [before.id],
+		run: () => setParameters(client, changes, before, pending, unchanged),
+	};
+}
+
+async function setParameters(client: NiFiClient, changes: ToolContext['changes'], before: ParameterContext, pending: readonly Planned[], unchanged: readonly Planned[]): Promise<string> {
+	const name = nameOf(before);
 	const hide = hider(pending);
 	let outcome: UpdateOutcome;
 	try {
