@@ -2,10 +2,11 @@ import { describeError, mapLimit, mayHaveHappened, type NiFiClient, NiFiError } 
 import { z } from 'zod';
 import { defineChangeTool, defineTool, type PreparedChange, type AgentTool, type ToolContext } from '../agent/tool.js';
 import { count } from '../agent/words.js';
-import { digest } from '../changes/basis.js';
+import { digest, readContents } from '../changes/basis.js';
 import { ChangeError, findComponent, type Found, quoteName, shownName, shownPath, singleLine } from '../changes/resolve.js';
 import { componentReference } from '../changes/steps.js';
 import { componentTarget } from './targets.js';
+import { getControllerServices } from '../nifi/services.js';
 import type { FlowVersion, FlowVersionInfo } from '../nifi/registry.js';
 import {
 	type ComponentChanges, countRunning, findVersionedGroups, listLocalChanges, listVersionsOf, readVersioning,
@@ -136,7 +137,7 @@ function versionsText(versions: readonly FlowVersionInfo[] | string, control: Ve
 	return ['## Versions in the registry, newest first', ...shownVersions.map(line), ...(hidden > 0 ? [`- and ${count(hidden, 'older version')}`] : [])].join('\n');
 }
 
-async function prepareVersion({ client, changes }: ToolContext, reference: string, wanted: FlowVersion | undefined): Promise<PreparedChange> {
+async function prepareVersion({ client, changes, forPlan }: ToolContext, reference: string, wanted: FlowVersion | undefined): Promise<PreparedChange> {
 	const found = await findComponent(client, reference, ['PROCESS_GROUP']);
 	const name = `group ${quoteName(found.name)}${found.showId ? ` (id ${found.id})` : ''}`;
 	const { revision, control } = await readVersioning(client, found.id);
@@ -146,13 +147,14 @@ async function prepareVersion({ client, changes }: ToolContext, reference: strin
 	if (sameVersion(target.version, control.version)) throw new ChangeError(`${capitalized(name)} already has version ${shown(control.version)}, the newest.`);
 	await refuseLocalChanges(client, found.id, name, control);
 	const runningBefore = await countRunning(client, found.id);
+	const affected = forPlan ? await versionedMembers(client, found.id) : [];
 
 	const summary = `${name} from ${shown(control.version)} to ${shown(target.version)}`;
 	return {
 		summary: `Change version of ${summary}. NiFi stops and restarts affected components.`,
-		basis: digest([found.id, revision.version, control.registryId, control.bucketId, control.flowId, control.branch, control.version, target.version]),
+		basis: digest([found.id, revision.version, control.registryId, control.bucketId, control.flowId, control.branch, control.version, target.version, affected]),
 		references: { group: found.id },
-		touches: [found.id],
+		touches: [found.id, ...affected],
 		async run(requireComplete) {
 			const result = await updateGroupVersion(client, found.id, { revision, control }, target.version).catch((error: unknown) => {
 				if (mayHaveHappened(error)) changes.record(`Failed: Change version of ${summary}. ${text(describeError(error))}`);
@@ -163,6 +165,15 @@ async function prepareVersion({ client, changes }: ToolContext, reference: strin
 			return answer;
 		},
 	};
+}
+
+// NiFi may replace or restart members at any level when the version changes.
+async function versionedMembers(client: NiFiClient, id: string): Promise<string[]> {
+	const [{ groupIds, items }, services] = await Promise.all([
+		readContents(client, id),
+		getControllerServices(client, id, { includeAncestors: false, includeDescendants: true }),
+	]);
+	return [...groupIds, ...items.map(item => item.id), ...services.map(service => service.id)].sort();
 }
 
 function pickVersion(versions: readonly FlowVersionInfo[], wanted: FlowVersion | undefined, name: string): FlowVersionInfo {
