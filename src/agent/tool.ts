@@ -39,6 +39,8 @@ export interface PreparedChange {
 	readonly references: Readonly<Record<string, string>>;
 	/** Changes to the same thing need separate dry runs. */
 	readonly touches: readonly string[];
+	/** Several additions can share a parent, but a change to the whole group needs a separate plan. */
+	readonly reads?: readonly string[];
 	/** A partial result can guide the model in a direct call, but must stop a confirmed sequence. */
 	run(requireComplete?: boolean): Promise<string>;
 }

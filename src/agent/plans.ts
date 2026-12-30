@@ -15,13 +15,14 @@ export interface PlannedCall {
 export interface Draft {
 	readonly calls: PlannedCall[];
 	readonly touched: Set<string>;
+	readonly read: Set<string>;
 	/** Last refusal or no-op, so the server can explain an empty plan itself. */
 	reason?: string;
 	problem?: string;
 }
 
 export function startPlan(): Draft {
-	return { calls: [], touched: new Set() };
+	return { calls: [], touched: new Set(), read: new Set() };
 }
 
 export class ScopeError extends ChangeError {}
@@ -48,7 +49,10 @@ export async function preview(draft: Draft, tool: AgentTool, args: Record<string
 			}
 			throw new ChangeError(change);
 		}
-		if (change.touches.some(id => draft.touched.has(id))) throw new ChangeError('Two steps would change the same thing.');
+		if (change.touches.some(id => draft.touched.has(id) || draft.read.has(id)) || change.reads?.some(id => draft.touched.has(id))) {
+			throw new ChangeError('Two steps would change the same thing.');
+		}
+		for (const id of change.reads ?? []) draft.read.add(id);
 		for (const id of change.touches) draft.touched.add(id);
 		const summary = singleLine(change.summary);
 		draft.calls.push({ name: tool.name, args, summary, basis: change.basis });

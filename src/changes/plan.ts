@@ -20,6 +20,9 @@ export interface PlannedStep {
 	readonly warnings: readonly string[];
 	/** A group action or connection can also touch the processors or ports inside a group. */
 	readonly affectedIds?: readonly string[];
+	readonly coveredIds?: readonly string[];
+	/** Ids of the existing groups this step puts something in, directly or through a group that is new itself. */
+	readonly within: readonly string[];
 	/** The actual group name of an import may differ from its registry id. */
 	readonly createdName?: string;
 	readonly label: string | null;
@@ -32,8 +35,6 @@ export interface PlannedStep {
 }
 
 interface Draft extends PlannedStep {
-	/** Ids of the existing groups this step puts something in, directly or through a group that is new itself. */
-	readonly within: readonly string[];
 	readonly effect?: Partial<Effect>;
 	/** A new group or imported flow is placed directly inside this earlier label. */
 	readonly parentLabel?: string | null;
@@ -162,6 +163,7 @@ async function planSetState(client: NiFiClient, step: StepOf<'set_state'>, { lab
 		const plan = await planStateAfter(client, known, step.action, await stateDependency(readPath, known, affects, earlier));
 		return {
 			...plan,
+			coveredIds: plan.coveredIds ?? affects.map(item => item.id),
 			label: null,
 			step: { ...step, component: known.id },
 			basis: digest(plan.basis),
@@ -317,7 +319,7 @@ async function planConnect(client: NiFiClient, step: StepOf<'connect'>, { labels
 		affectedIds: ends.map(end => end.id),
 		step: explicit,
 		basis: digest({ components: await basisOfAll(client, [...known, ...ends]), from: from.label, to: to.label, canvasId, relationships, ports: [fromPort.name, toPort.name] }),
-		within,
+		within: canvasId ? [...within, canvasId] : within,
 		effect: { affects: known, addsTo: step.create_missing_ports ? within : [] },
 		createdPorts: [
 			...(from.kind === 'PROCESS_GROUP' && fromPort.createdByConnection && fromPort.name

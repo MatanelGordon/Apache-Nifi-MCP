@@ -50,7 +50,7 @@ export async function componentBasis(client: NiFiClient, { kind, id, groupId }: 
 // --- Everything in a group -------------------------------------------------------
 
 export interface GroupItem { readonly id: string; readonly name: string; readonly status: RunStatus; readonly revision: number; readonly mayOperate: boolean }
-export interface GroupContents { readonly items: readonly GroupItem[]; readonly basis: object }
+export interface GroupContents { readonly groupIds: readonly string[]; readonly items: readonly GroupItem[]; readonly basis: object }
 
 interface FlowAnswer {
 	readonly processGroupFlow?: {
@@ -71,6 +71,7 @@ interface FlowAnswer {
 export async function readContents(client: NiFiClient, rootId: string): Promise<GroupContents> {
 	const groups = await readLevels(client, [rootId]);
 	return {
+		groupIds: groups.map(group => group.basis.id),
 		items: groups.flatMap(group => group.items),
 		basis: { rootId, groups: groups.map(group => group.basis).sort((one, other) => one.id.localeCompare(other.id)) },
 	};

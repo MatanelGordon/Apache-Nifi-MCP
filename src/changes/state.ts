@@ -15,6 +15,8 @@ export interface StatePlan {
 	readonly warnings: readonly string[];
 	/** A change of state on a group can overlap a separate change to one of its members. */
 	readonly affectedIds?: readonly string[];
+	/** Even the members left alone and empty subgroups are part of the check at confirmation. */
+	readonly coveredIds?: readonly string[];
 	/** What the plan relies on, read together with it. */
 	readonly basis: object;
 	/** A confirmed plan needs every component to reach the target before the next step. */
@@ -132,7 +134,7 @@ const ACTS_ON: Readonly<Record<Action, readonly RunStatus[]>> = {
 const MAX_NAMED = 5;
 
 async function planGroup(client: NiFiClient, component: Found, action: Action, timing: Timing): Promise<StatePlan> {
-	const { items, basis } = await onceChecked(() => readContents(client, component.id), now => now.items.some(item => item.status === 'Validating'));
+	const { items, groupIds, basis } = await onceChecked(() => readContents(client, component.id), now => now.items.some(item => item.status === 'Validating'));
 	const candidates = items.filter(item => ACTS_ON[action].includes(item.status));
 	const affected = candidates.filter(item => item.mayOperate);
 	const forbidden = candidates.filter(item => !item.mayOperate);
@@ -152,6 +154,7 @@ async function planGroup(client: NiFiClient, component: Found, action: Action, t
 		summary: `${capitalize(action)} everything in ${describe(component)}: ${amount(affected.length, 'component')} — ${listNames(affected)}`,
 		warnings,
 		affectedIds: affected.map(item => item.id).sort(),
+		coveredIds: [...groupIds, ...items.map(item => item.id)],
 		basis,
 		async run(requireComplete) {
 			await setGroupState(client, component.id, target, affected);

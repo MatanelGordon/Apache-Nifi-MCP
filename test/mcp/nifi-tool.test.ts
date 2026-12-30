@@ -243,6 +243,11 @@ describe('dry runs and confirmation', () => {
 
 	it.each([
 		[
+			'Create sent in Deliver and connect Deliver to Billing',
+			{ name: 'create_port', arguments: { group: 'Deliver', direction: 'output', name: 'sent' } },
+			{ name: 'connect', arguments: { from: 'Deliver', to: 'Billing', from_port: 'sent', to_port: 'in', create_missing_ports: true } },
+		],
+		[
 			'Create audit-trail and import audit-trail',
 			{ name: 'create_group', arguments: { name: 'audit-trail' } },
 			{ name: 'import_flow', arguments: { flow: 'audit-trail' } },
@@ -257,6 +262,24 @@ describe('dry runs and confirmation', () => {
 		const result = await ai.ask(input({ ...dry, request }));
 		expect(result.text).toContain('Two steps would change the same thing.');
 		expect(result.text).not.toContain('plan_id');
+	});
+
+	it.each([
+		{ name: 'create_port', arguments: { group: 'Deliver', direction: 'output', name: 'out2' } },
+		{ name: 'set_state', arguments: { component: 'Audit log', action: 'start' } },
+		{ name: 'create_group', arguments: { parent: 'Nested', name: 'Child' } },
+		{ name: 'import_flow', arguments: { parent: 'Nested', flow: 'audit-trail' } },
+		{ name: 'connect', arguments: { from: 'Left', to: 'Right' } },
+	])('refuses $name when it changes what a group step checks', async first => {
+		const group = { name: 'set_state', arguments: { component: 'Deliver', action: 'stop' } };
+		const { ai, input, nifi, ids } = await setUp({}, [{ calls: [first, group] }, { text: 'Ready.' }]);
+		nifi.flow.updateProcessor(ids.auditId, { state: 'STOPPED' });
+		const nested = nifi.flow.addGroup({ name: 'Nested', groupId: ids.deliverId });
+		for (const name of ['Left', 'Right']) nifi.flow.addFunnel({ name, groupId: nested.id });
+		const result = await ai.ask(input({ ...dry, request: 'Change Deliver including Nested and stop Deliver' }));
+		expect(result.text).toContain('Two steps would change the same thing.');
+		expect(result.text).not.toContain('plan_id');
+		expect(nifi.changes).toEqual([]);
 	});
 
 	it('notices a change to a processor that a group step would already stop', async () => {

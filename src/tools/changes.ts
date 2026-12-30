@@ -63,7 +63,8 @@ async function prepare({ client, changes }: ToolContext, step: Step): Promise<Pr
 		summary: [planned.summary, ...planned.warnings.map(warning => `Note: ${warning}`)].map(singleLine).join(' '),
 		basis: digest([planned.step, planned.basis, planned.affectedIds]),
 		references: references(planned.step),
-		touches: [...touches(planned), ...planned.affectedIds ?? []],
+		touches: [...touches(planned), ...planned.coveredIds ?? planned.affectedIds ?? []],
+		reads: planned.within,
 		run: requireComplete => execute(watched, changes, planned, requireComplete),
 	};
 }
