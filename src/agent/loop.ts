@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { untilAborted } from './abort.js';
 import { compactHistory, estimateTokens, toolResult } from './context.js';
-import { LlmError, type ChatMessage, type Llm, type ToolCall, type ToolSpec } from './llm.js';
+import { ContextLengthError, LlmError, type ChatMessage, type Llm, type ToolCall, type ToolSpec } from './llm.js';
 import { outOfScope, type ChangeScope, type RequestScope } from './scope.js';
 import { isExpected, type AgentTool, type ToolContext } from './tool.js';
 import { count } from './words.js';
@@ -46,7 +46,13 @@ export async function runAgent(run: AgentRun): Promise<string> {
 		if (!history) return finalAnswer(run, messages, 'context');
 		if (history !== messages) run.onProgress?.(COMPACTED);
 		messages = history;
-		const reply = await run.llm.chat(messages, specs, run.signal);
+		let reply;
+		try {
+			reply = await run.llm.chat(messages, specs, run.signal);
+		} catch (error) {
+			if (!(error instanceof ContextLengthError)) throw error;
+			return finalAnswer(run, messages, 'context', estimateTokens(messages));
+		}
 		const answer = reply.content?.trim();
 		if (reply.toolCalls.length === 0 && answer) return answer;
 		if (reply.toolCalls.length === 0) {
@@ -84,18 +90,27 @@ function finalPrompt(run: AgentRun, limit: 'steps' | 'context', hasResults: bool
 }
 
 /** One more question, without tools, so the caller gets what was found so far. */
-async function finalAnswer(run: AgentRun, messages: readonly ChatMessage[], limit: 'steps' | 'context'): Promise<string> {
+async function finalAnswer(run: AgentRun, messages: readonly ChatMessage[], limit: 'steps' | 'context', refusedTokens?: number): Promise<string> {
 	run.signal.throwIfAborted();
+	// A real token count can exceed the estimate. Try once with half the refused history and no tools.
+	const minimum = estimateTokens([...messages.slice(0, 2), ...finalPrompt(run, limit, false)]);
+	const budget = refusedTokens === undefined ? run.contextTokens : Math.max(minimum, Math.floor(refusedTokens / 2));
 	// Empty replies and their reminders to call tools are useless once tools are disabled.
 	const rounds = messages.filter(message => message.role === 'tool' || (message.role === 'assistant' && message.tool_calls?.length));
 	// If even the calls take too much room, leave out whole steps, oldest first. Never split a call from its results.
 	for (let start = 0; start <= rounds.length; start++) {
 		if (start < rounds.length && rounds[start]?.role !== 'assistant') continue;
 		const question = [...messages.slice(0, 2), ...rounds.slice(start), ...finalPrompt(run, limit, start < rounds.length)];
-		const history = compactHistory(question, run.contextTokens);
+		const history = compactHistory(question, budget);
 		if (!history) continue;
 		if (start > 0 || rounds.length < messages.length - 2 || history !== question) run.onProgress?.(COMPACTED);
-		const reply = await run.llm.chat(history, [], run.signal);
+		let reply;
+		try {
+			reply = await run.llm.chat(history, [], run.signal);
+		} catch (error) {
+			if (!(error instanceof ContextLengthError) || refusedTokens !== undefined || start === rounds.length) throw error;
+			return finalAnswer(run, messages, limit, estimateTokens(history));
+		}
 		return reply.content?.trim() || (limit === 'steps'
 			? `The model did not come to an answer within ${count(run.maxSteps, 'step')}.`
 			: 'The model ran out of context before it could answer. Ask for less at a time.');

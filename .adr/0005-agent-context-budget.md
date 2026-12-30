@@ -1,6 +1,6 @@
 # Keep the request and recent tool results within a budget
 
-Thirty steps can leave the model with about 120,000 tokens of tool results even
+Thirty steps can leave the model with 480,000 characters of tool results even
 when each result is cut at 16,000 characters. Before each call, including the last
 one without tools, the server fits the messages into `AGENT_CONTEXT_TOKENS`.
 The default of 16,384 leaves half of the 32k context in the example for the tool
@@ -11,8 +11,9 @@ descriptions, the answer and errors in the estimate.
 ## Considered options
 
 - Count tokens with the tokenizer of the model. The server would need one for
-  every model it can use. Four characters per token gives a rough estimate
-  without another dependency.
+  every model it can use. We estimate one token per two UTF-8 bytes.
+  Lists of NiFi ids take more tokens than English prose, and names can use several
+  bytes per character.
 - Ask the model to summarize older results. That costs another call, needs
   room itself and can lose names or numbers.
 
@@ -28,3 +29,6 @@ descriptions, the answer and errors in the estimate.
   every call still has a result. The change log is separate and stays complete.
 - If the instructions and request cannot fit even then, tell the caller to
   shorten the request or raise the budget.
+- On a context length refusal, try a smaller final question once without tools.
+  Aim for half the refused estimate, keeping at least the instructions, request
+  and final prompt. No tools run again.

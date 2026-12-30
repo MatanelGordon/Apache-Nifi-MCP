@@ -38,6 +38,9 @@ export class LlmError extends Error {
 	override readonly name = 'LlmError';
 }
 
+// Sending the same messages again will fail. The agent can try a smaller question without tools.
+export class ContextLengthError extends LlmError {}
+
 export interface LlmOptions {
 	/** Such as `http://vllm:8000/v1`. */
 	readonly url: string;
@@ -125,7 +128,11 @@ export function createLlm(options: LlmOptions): Llm {
 		if (response.status === 404) {
 			return { kind: 'fail', error: failure(`The model server at ${address} has no ${path} (HTTP 404)${said}. VLLM_URL usually ends in /v1, such as http://vllm:8000/v1.`) };
 		}
-		return { kind: 'fail', error: failure(`The model server at ${address} refused the request (HTTP ${response.status})${said}.`) };
+		const refusal = safe(`The model server at ${address} refused the request (HTTP ${response.status})${said}.`);
+		if (path === '/chat/completions' && response.status === 400 && /maximum context length|context[_ ]length[_ ]exceeded|max_model_len/i.test(text)) {
+			return { kind: 'fail', error: new ContextLengthError(`${refusal} Ask for less at a time or increase the model's context length.`) };
+		}
+		return { kind: 'fail', error: new LlmError(refusal) };
 	}
 
 	/** Tries again after network errors, 429 and 5xx. Other answers will not change by asking again. */

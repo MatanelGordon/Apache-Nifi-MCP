@@ -1,13 +1,14 @@
 import type { ChatMessage, ToolCall } from './llm.js';
 
-const CHARS_PER_TOKEN = 4;
+// Lists of NiFi ids take about twice as many tokens as English prose of the same length.
+const BYTES_PER_TOKEN = 2;
 const RECALL = 'Call it again if needed for a read. Do not repeat a change.';
 
 // A NiFi result can itself contain the text of a notice. Only trust notices we made.
 const details = new WeakMap<ChatMessage, { total: number; shown: number; change: string | undefined }>();
 type Result = Extract<ChatMessage, { role: 'tool' }>;
 
-/** About 4000 tokens. Small models lose track of the request behind longer results. */
+/** Small models lose track of the request behind longer results. */
 export const MAX_RESULT_CHARS = 16_000;
 
 function cutNotice(total: number, shown: number, advice: string): string {
@@ -36,13 +37,24 @@ export function toolResult(call: ToolCall, content: string, change?: string): Re
 }
 
 /** Count the calls and their arguments too. The model reads the result itself, without JSON escaping. */
-function characters(messages: readonly ChatMessage[]): number {
-	return messages.reduce((total, message) => total + (message.content?.length ?? 0) + JSON.stringify({ ...message, content: '' }).length, 0);
+function bytes(messages: readonly ChatMessage[]): number {
+	return messages.reduce((total, message) => total + Buffer.byteLength(message.content ?? '') + Buffer.byteLength(JSON.stringify({ ...message, content: '' })), 0);
+}
+
+// A name can take several bytes per character. Only show whole characters that fit.
+function prefixLength(text: string, room: number): number {
+	let length = 0;
+	for (const character of text) {
+		room -= Buffer.byteLength(character);
+		if (room < 0) break;
+		length += character.length;
+	}
+	return length;
 }
 
 /** An estimate for the messages only. The tool descriptions and the answer also need room in vLLM. */
 export function estimateTokens(messages: readonly ChatMessage[]): number {
-	return Math.ceil(characters(messages) / CHARS_PER_TOKEN);
+	return Math.ceil(bytes(messages) / BYTES_PER_TOKEN);
 }
 
 /**
@@ -50,7 +62,7 @@ export function estimateTokens(messages: readonly ChatMessage[]): number {
  * Returns the same history when it fits, or undefined when it is time to answer without tools.
  */
 export function compactHistory(messages: readonly ChatMessage[], tokens: number): readonly ChatMessage[] | undefined {
-	let excess = characters(messages) - tokens * CHARS_PER_TOKEN;
+	let excess = bytes(messages) - tokens * BYTES_PER_TOKEN;
 	if (excess <= 0) return messages;
 
 	const history = [...messages];
@@ -67,26 +79,27 @@ export function compactHistory(messages: readonly ChatMessage[], tokens: number)
 		const previous = details.get(message);
 		const total = previous?.total ?? content.length;
 		const stub = `[Omitted ${total} characters from ${name.replace(/\s+/g, ' ')}. ${previous?.change ?? RECALL}]`;
-		if (content.length <= stub.length) continue;
+		if (Buffer.byteLength(content) <= Buffer.byteLength(stub)) continue;
 		history[index] = shortened(message, total, 0, stub);
-		excess -= content.length - stub.length;
+		excess -= Buffer.byteLength(content) - Buffer.byteLength(stub);
 		if (excess <= 0) return history;
 	}
 
 	// Shorten the largest result first so the others can often stay whole.
-	for (const { index, message } of recent.sort((a, b) => b.message.content.length - a.message.content.length)) {
+	for (const { index, message } of recent.sort((a, b) => Buffer.byteLength(b.message.content) - Buffer.byteLength(a.message.content))) {
 		const length = message.content.length;
 		// A previous cut may already have added a notice. Never count that as part of the result.
 		const previous = details.get(message);
 		const total = previous?.total ?? length;
 		const available = previous?.shown ?? length;
 		const advice = previous?.change ?? 'Ask for less.';
-		const room = length - excess - cutNotice(total, available, advice).length;
-		const shown = Math.min(available, Math.max(1, room));
+		const size = Buffer.byteLength(message.content);
+		const room = size - excess - Buffer.byteLength(cutNotice(total, available, advice));
+		const shown = Math.min(available, Math.max(1, prefixLength(message.content, room)));
 		const result = cut(message, total, shown, advice);
-		if (result.content.length >= length) continue;
+		if (Buffer.byteLength(result.content) >= size) continue;
 		history[index] = result;
-		excess -= length - result.content.length;
+		excess -= size - Buffer.byteLength(result.content);
 		if (excess <= 0) return history;
 	}
 	return undefined;

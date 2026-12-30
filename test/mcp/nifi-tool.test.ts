@@ -39,7 +39,7 @@ describe('the nifi tool', () => {
 
 	it('keeps the change log when the final answer has no room for the tool round', async () => {
 		const request = 'Create a group Archive';
-		const tokens = estimateTokens([{ role: 'system', content: systemPrompt('allowed') }, { role: 'user', content: request }]) + 50;
+		const tokens = estimateTokens([{ role: 'system', content: systemPrompt('allowed') }, { role: 'user', content: request }]) + 100;
 		const { nifi, vllm, ai, input } = await setUp({ AGENT_CONTEXT_TOKENS: String(tokens) }, [
 			{ calls: [{ name: 'create_group', arguments: { name: 'Archive' } }] },
 			{ text: 'Finished.', calls: [{ name: 'create_group', arguments: { name: 'Archive' } }] },
@@ -53,6 +53,23 @@ describe('the nifi tool', () => {
 		expect(toolsOffered(vllm.requests[1])).toEqual([]);
 		expect(vllm.requests[1]?.messages.some(message => message.role === 'tool')).toBe(false);
 		expect(progress).toEqual(['Step 1: create_group', expect.stringContaining('Shortened')]);
+	});
+
+	it('does not repeat a change after the model refuses the context length', async () => {
+		const create = { name: 'create_group', arguments: { name: 'Archive' } };
+		const { nifi, vllm, ai, input } = await setUp({}, [
+			() => {
+				vllm.fail({ status: 400, body: { error: { code: 'context_length_exceeded' } }, times: 1 });
+				return { calls: [create] };
+			},
+			{ text: 'Finished.', calls: [create] },
+		]);
+		const answer = await ai.ask(input({ request: 'Create a group Archive', allow_changes: true }));
+		expect(answer.isError).toBe(false);
+		expect(answer.text).toContain('Changes made in NiFi:\n- Created process group “Archive”');
+		expect(nifi.changes).toHaveLength(1);
+		expect(vllm.requests).toHaveLength(3);
+		expect(toolsOffered(vllm.requests[2])).toEqual([]);
 	});
 
 	it('tells about progress when the client asks for it', async () => {

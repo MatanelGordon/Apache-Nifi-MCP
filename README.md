@@ -142,6 +142,8 @@ When the history grows too long, it replaces older results, oldest first, with a
 
 If even that takes too much room, the model has to answer with what it found, without calling more tools. For that last answer the server removes empty replies and retry prompts. It can then leave out whole tool steps, oldest first. If none fit, it tells the model that no results are available. The list of changes still comes from the full log.
 
+Lists of ids and names in different scripts can take more tokens than the estimate. If the model server refuses a question because the context is too long, the agent tries once more without tools, aiming for half the estimated size of the refused messages. It keeps the instructions and request. If even the smallest final question fails, ask for less at a time or increase the model's context length.
+
 ## Who decides about changes
 
 **Your AI client's permission prompt is the human check** ([ADR-0003](.adr/0003-changes-run-without-a-separate-approval.md)). The server makes a change within the call, at once. Claude Code asks you before every call of `nifi`, and shows the request and `allow_changes`. Read them before you allow the call.
@@ -174,7 +176,7 @@ All are environment variables. Only `VLLM_URL` is required, and Docker Compose s
 | `VLLM_TOKEN` | | The `--api-key` of vLLM, sent as `Authorization: Bearer` |
 | `VLLM_MODEL` | The first model vLLM serves | The model to use |
 | `AGENT_MAX_STEPS` | `30` | Rounds of tool calls for one request, 1 to 200. Then the model answers with what it found, and says what is left undone |
-| `AGENT_CONTEXT_TOKENS` | `16384` | Budget for the [messages sent to the model](#long-requests), in tokens. A positive whole number. The server estimates one token per four characters. Leave room below `--max-model-len` for the tool descriptions, the answer and errors in the estimate |
+| `AGENT_CONTEXT_TOKENS` | `16384` | Budget for the [messages sent to the model](#long-requests), in tokens. A positive whole number. The server estimates one token per two UTF-8 bytes. Leave room below `--max-model-len` for the tool descriptions, the answer and errors in the estimate |
 | `AGENT_TIMEOUT_SECONDS` | `600` | The longest time one call may take, up to 86400. Then it stops and says so |
 | `MCP_AUTH_TOKEN` | | A token of at least 16 characters. AI clients then send `Authorization: Bearer <token>` with every request. Only over HTTP |
 | `MCP_READ_ONLY` | `false` | `true`: the model can never change NiFi, whatever the AI client asks |

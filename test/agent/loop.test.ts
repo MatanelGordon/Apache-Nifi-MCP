@@ -188,7 +188,7 @@ describe('the agent', () => {
 			{ calls: [{ name: 'change' }] },
 			{ calls: [{ name: 'echo', arguments: { text: 'y', times: 1200 } }] },
 			{ text: 'Finished.' },
-		], { tools: [change, echo], request: outcome === 'refused' ? 'Stop Billing.' : 'Stop Deliver.', contextTokens: 550 });
+		], { tools: [change, echo], request: outcome === 'refused' ? 'Stop Billing.' : 'Stop Deliver.', contextTokens: 1100 });
 		await runAgent(run);
 		const cut = toolResults(vllm.requests[1])[0];
 		const omitted = toolResults(vllm.requests[2])[0];
@@ -199,6 +199,31 @@ describe('the agent', () => {
 			expect(result).not.toMatch(/Ask for less|Call it again/);
 		}
 		expect(run.context.changes.lines()).toEqual(outcome === 'refused' || outcome === 'failed' ? [] : ['Stopped Deliver.']);
+	});
+
+	it.each([1, 5])('recovers once from a context length refusal without running tools again (step limit %i)', async maxSteps => {
+		const { run, vllm } = await setUp([
+			() => {
+				vllm.fail({ status: 400, body: { error: { message: "This model's maximum context length is 32768 tokens." } }, times: 1 });
+				return { calls: [{ name: 'echo', arguments: { text: 'a', times: 12_000 } }] };
+			},
+			{ text: 'Enough.', calls: [{ name: 'clock' }] },
+		], { maxSteps });
+		expect(await runAgent(run)).toBe('Enough.');
+		expect(vllm.requests).toHaveLength(3);
+		const [, refused, retry] = vllm.requests;
+		expect(toolsOffered(retry)).toEqual([]);
+		expect(toolResults(retry)[0]).toContain('[Cut:');
+		expect(JSON.stringify(retry?.messages).length).toBeLessThan(JSON.stringify(refused?.messages).length);
+	});
+
+	it('stops after one more context refusal and never retries other bad requests', async () => {
+		const { run, vllm } = await setUp([]);
+		vllm.fail({ status: 400, body: 'Invalid tool choice.', times: 1 }, { status: 400, body: 'Maximum context length exceeded.' });
+		await expect(runAgent(run)).rejects.toThrow('Invalid tool choice');
+		expect(vllm.requests).toHaveLength(1);
+		await expect(runAgent(run)).rejects.toThrow('HTTP 400');
+		expect(vllm.requests).toHaveLength(3);
 	});
 
 	it('keeps each question within budget, including the last one without tools', async () => {
@@ -212,12 +237,12 @@ describe('the agent', () => {
 		const onProgress = vi.fn();
 		const answer = await runAgent({
 			llm: { address: 'test', chat }, tools: [echo], system: 'Test.', request: 'Count.',
-			context: bareContext(signal), maxSteps: 3, contextTokens: 1100, signal, onProgress,
+			context: bareContext(signal), maxSteps: 3, contextTokens: 2200, signal, onProgress,
 		});
 		expect(answer).toBe('Done.');
 		expect(chat).toHaveBeenCalledTimes(4);
 		for (const [messages] of chat.mock.calls) {
-			expect(estimateTokens(messages)).toBeLessThanOrEqual(1100);
+			expect(estimateTokens(messages)).toBeLessThanOrEqual(2200);
 			expect(messages.slice(0, 2)).toEqual([{ role: 'system', content: 'Test.' }, { role: 'user', content: 'Count.' }]);
 		}
 		const [, second, third, last] = chat.mock.calls;
@@ -238,7 +263,7 @@ describe('the agent', () => {
 			{ calls: [{ name: 'clock' }, { name: 'clock' }] },
 			{ calls: [{ name: 'clock' }] },
 			{ text: 'Noon.' },
-		], { contextTokens: 145 });
+		], { contextTokens: 290 });
 		expect(await runAgent(run)).toBe('Noon.');
 		const last = vllm.requests[2];
 		expect(toolsOffered(last)).toEqual([]);
@@ -252,7 +277,7 @@ describe('the agent', () => {
 	it('drops empty retries before sacrificing the last useful result for the final answer', async () => {
 		const { vllm, run } = await setUp([
 			{ calls: [{ name: 'clock' }] }, { text: '' }, { text: 'Noon.' },
-		], { contextTokens: 130, maxSteps: 2 });
+		], { contextTokens: 260, maxSteps: 2 });
 		expect(await runAgent(run)).toBe('Noon.');
 		const last = vllm.requests[2];
 		expect(toolsOffered(last)).toEqual([]);
@@ -265,7 +290,7 @@ describe('the agent', () => {
 		const { vllm, run } = await setUp([
 			{ calls: [{ name: 'clock', id: 'a'.repeat(1000) }] },
 			{ text: null },
-		], { contextTokens: 80 });
+		], { contextTokens: 160 });
 		expect(await runAgent(run)).toContain('ran out of context');
 		const last = vllm.requests[1];
 		expect(toolsOffered(last)).toEqual([]);
