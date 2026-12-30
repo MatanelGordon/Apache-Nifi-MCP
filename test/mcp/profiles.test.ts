@@ -119,6 +119,14 @@ describe('a NiFi profile', () => {
 		expect(vllm.calls).toEqual([]);
 	});
 
+	it('refuses unknown fields even for an explicit login when profiles are configured', async () => {
+		const { ai, nifi } = await setUp();
+		const answer = await ai.ask({ nifi: nifi.url, user: LOGIN.username, password: LOGIN.password, request, junk: true });
+		expect(answer.isError).toBe(true);
+		expect(answer.text).toContain('junk');
+		expect(nifi.requests).toEqual([]);
+	});
+
 	it('names the choices when a required profile is missing or blank', async () => {
 		const { ai, nifi, vllm } = await setUp(true);
 		for (const args of [{ request }, { request, profile: '  ' }]) {

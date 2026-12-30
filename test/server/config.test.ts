@@ -87,6 +87,11 @@ describe('the settings', () => {
 		expect(compose).toContain('- "127.0.0.1:${NIFI_MCP_PORT:-3001}:3001"');
 	});
 
+	it('document the stricter tool input when profiles are configured', () => {
+		const readme = readFileSync(path.join(PROJECT_ROOT, 'README.md'), 'utf8');
+		expect(readme).toMatch(/With profiles configured, .*unknown fields.*explicit login/);
+	});
+
 	it('document verified HTTPS and how to reload secrets in the Compose example', () => {
 		const readme = readFileSync(path.join(PROJECT_ROOT, 'README.md'), 'utf8');
 		const section = readme.split('## Named NiFi profiles')[1]?.split('## Settings')[0] ?? '';

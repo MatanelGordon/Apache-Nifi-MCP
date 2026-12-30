@@ -197,7 +197,7 @@ The tool description lists profile names and optional labels. Use 1 to 64 charac
 
 **Anyone who can call this server can use every profile** ([ADR-0007](.adr/0007-named-nifi-profiles.md)). Give each NiFi user only the permissions it needs. For HTTP, set `MCP_AUTH_TOKEN` even on localhost. Without it, any local user or process that can reach the port can use the saved logins. The HTTP server lists the profiles at startup and warns if the token is missing.
 
-Set `MCP_REQUIRE_PROFILES=true` to accept only profiles. This removes the address and login fields from the tool and refuses calls that send them. Otherwise explicit logins still work. With neither setting, the tool has its original five fields.
+Set `MCP_REQUIRE_PROFILES=true` to accept only profiles. This removes the address and login fields from the tool and refuses calls that send them. Otherwise explicit logins still work. With profiles configured, the tool refuses unknown fields even for an explicit login. With neither setting, the tool has its original five fields.
 
 ### Docker Compose with a secret
 
