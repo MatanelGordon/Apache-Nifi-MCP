@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import type { NiFiLogin } from './mcp/connections.js';
 
+export const MAX_PASSWORD_LENGTH = 5000;
+
 export interface Profile {
 	readonly label: string | undefined;
 	readonly login: NiFiLogin;
@@ -90,6 +92,9 @@ export function loadProfiles(path: string, env: NodeJS.ProcessEnv): ReadonlyMap<
 			? read(passwordFile, `${setting}.passwordFile`).replace(/\r?\n$/, '')
 			: passwordEnv && Object.hasOwn(env, passwordEnv) ? env[passwordEnv] : undefined;
 		if (!password) throw new Error(`Invalid settings:\n  ${setting}: ${passwordEnv ?? passwordFile} is missing or empty`);
+		if (!password.trim() || /[\r\n]/.test(password) || password.length > MAX_PASSWORD_LENGTH) {
+			throw new Error(`Invalid settings:\n  ${setting}: ${passwordEnv ?? passwordFile} must contain a password on one line, up to ${MAX_PASSWORD_LENGTH} characters, with at least one non-space character`);
+		}
 		profiles.set(name, { label, login: { url, username, password } });
 	}
 	if (!profiles.size) throw new Error('Invalid settings:\n  NIFI_PROFILES_FILE: give at least one profile');

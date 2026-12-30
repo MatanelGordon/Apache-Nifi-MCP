@@ -1,11 +1,12 @@
 import { z } from 'zod';
 import type { McpConfig } from '../config.js';
+import { MAX_PASSWORD_LENGTH } from '../profiles.js';
 import type { NiFiLogin } from './connections.js';
 
 const address = z.url({ protocol: /^https?$/, error: 'must be the address of NiFi, starting with https:// or http://' }).max(2000)
 	.describe('Address of NiFi as in the browser, such as https://nifi.example.com:8443/nifi');
 const user = z.string().max(500).describe('NiFi username. Empty for a NiFi without login.');
-const password = z.string().max(5000).describe('Password of that user. Empty for a NiFi without login.');
+const password = z.string().max(MAX_PASSWORD_LENGTH).describe('Password of that user. Empty for a NiFi without login.');
 const profile = (error = 'Give a profile name.') => z.string({ error }).trim().min(1, error).describe('Name of a NiFi profile on this server.');
 
 const mixed = z.strictObject({

@@ -128,6 +128,34 @@ describe('NiFi profiles at startup', () => {
 		expect(config.profiles.get('test')?.login.password).toBe(' a secret ');
 	});
 
+	it.each([
+		['two lines', 'do-not-print\nsecond'],
+		['a carriage return', 'do-not-print\r'],
+		['two final line breaks', 'do-not-print\r\n\r\n'],
+		['only spaces', '   '],
+		['more than 5000 characters', 'do-not-print'.padEnd(5001, 'x')],
+	])('reject a password with %s from either source without printing it', (_, password) => {
+		const passwordFile = path.join(resources.tempDir(), 'password');
+		writeFileSync(passwordFile, password);
+		for (const source of [{ passwordFile }, { passwordEnv: 'SECRET' }]) {
+			const env = settings({ profiles: { prod: { ...login, ...source } } });
+			const message = problem({ ...env, SECRET: password });
+			expect(message).toContain('NIFI_PROFILES_FILE profiles.prod');
+			expect(message).toContain(source.passwordFile ?? 'SECRET');
+			expect(message).toContain('5000');
+			expect(message).not.toContain('do-not-print');
+		}
+	});
+
+	it('accept a 5000-character password with one final newline only in a file', () => {
+		const passwordFile = path.join(resources.tempDir(), 'password');
+		const password = 'x'.repeat(5000);
+		writeFileSync(passwordFile, password + '\n');
+		expect(loadConfig(settings({ profiles: { prod: { ...login, passwordFile } } })).profiles.get('prod')?.login.password).toBe(password);
+		const env = settings({ profiles: { prod: { ...login, passwordEnv: 'SECRET' } } });
+		expect(problem({ ...env, SECRET: password + '\n' })).toContain('profiles.prod');
+	});
+
 	it('refuse to start without any profiles when they are required', () => {
 		expect(problem({ VLLM_URL, MCP_REQUIRE_PROFILES: 'true' })).toMatch(/MCP_REQUIRE_PROFILES.*NIFI_PROFILES_FILE/);
 		expect(problem(settings({ profiles: {} }))).toContain('at least one profile');
