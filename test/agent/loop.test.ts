@@ -323,19 +323,30 @@ describe('the agent', () => {
 		expect(last?.messages.at(-1)?.content).toContain('The server lists changes');
 	});
 
-	it('asks for an answer early when the calls alone fill the context, leaving out whole steps', async () => {
+	it.each([
+		[5, 'The context is full'],
+		[2, 'You have used all 2 steps'],
+	] as const)('leaves out a whole step when the calls fill the context with a limit of %i steps', async (maxSteps, reason) => {
+		const ids = ['a'.repeat(300), 'b'];
 		const { vllm, run, progress } = await setUp([
-			{ calls: [{ name: 'clock' }, { name: 'clock' }] },
-			{ calls: [{ name: 'clock' }] },
+			{ calls: ids.map(id => ({ name: 'clock', id })) },
+			{ calls: [{ name: 'clock', id: 'latest' }] },
 			{ text: 'Noon.' },
-		], { contextTokens: 290 });
-		expect(await runAgent(run)).toBe('Noon.');
+		], { maxSteps });
+		// The first round fits exactly. The second runs out of context and may also use up the steps.
+		const contextTokens = estimateTokens([
+			{ role: 'system', content: run.system }, { role: 'user', content: run.request },
+			{ role: 'assistant', content: null, tool_calls: ids.map(id => ({ id, type: 'function', function: { name: 'clock', arguments: '{}' } })) },
+			...ids.map(id => ({ role: 'tool' as const, tool_call_id: id, name: 'clock', content: 'Noon' })),
+		]);
+		expect(await runAgent({ ...run, contextTokens })).toBe('Noon.');
 		const last = vllm.requests[2];
 		expect(toolsOffered(last)).toEqual([]);
 		expect(last?.messages.map(message => message.role)).toEqual(['system', 'user', 'assistant', 'tool', 'user']);
-		expect(last?.messages[2]?.tool_calls?.[0]?.id).toBe('call-2-1');
-		expect(last?.messages[3]?.tool_call_id).toBe('call-2-1');
-		expect(last?.messages[4]?.content).toContain('The context is full');
+		expect(last?.messages[2]?.tool_calls?.[0]?.id).toBe('latest');
+		expect(last?.messages[3]?.tool_call_id).toBe('latest');
+		expect(last?.messages[4]?.content).toContain(reason);
+		expect(last?.messages[4]?.content).toContain('1 earlier step');
 		expect(progress().at(-1)).toContain('Shortened');
 	});
 
