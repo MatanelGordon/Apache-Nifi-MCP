@@ -59,3 +59,17 @@ export function defineTool<Shape extends z.ZodRawShape>(tool: AgentTool<Shape>):
 export function isExpected(error: unknown): boolean {
 	return error instanceof ChangeError || error instanceof NiFiError || error instanceof SqlError || error instanceof TooManyAnalyses;
 }
+
+/** Keep the stacks of a profile failure and its causes. Other error properties may hold request headers. */
+export function errorDetail(error: unknown, mask: ToolContext['mask']): unknown {
+	if (!mask) return error;
+	const seen = new Set<Error>();
+	const details: string[] = [];
+	while (error instanceof Error && !seen.has(error)) {
+		seen.add(error);
+		details.push(error.stack ?? String(error));
+		error = error.cause;
+	}
+	if (!details.length || (error !== undefined && !(error instanceof Error))) details.push(String(error));
+	return mask(details.join('\nCaused by: '));
+}

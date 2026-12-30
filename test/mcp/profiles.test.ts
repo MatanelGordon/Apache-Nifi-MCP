@@ -206,6 +206,24 @@ describe('a NiFi profile', () => {
 		expect((await ai.ask(input)).text).toContain(masked);
 	});
 
+	it('logs the masked stack and cause of sign-in and model failures', async () => {
+		const { ai } = await setUp();
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const cause = new Error(`inner ${LOGIN.password}`);
+		const error = Object.assign(new TypeError(`outer ${LOGIN.password}`, { cause }), { headers: 'private headers' });
+		vi.spyOn(ai.services.connections, 'open').mockRejectedValueOnce(error);
+		vi.spyOn(ai.services.llm, 'chat').mockRejectedValueOnce(error);
+		for (const message of ['Signing in to NiFi failed:', 'The nifi tool failed:']) {
+			const answer = await ai.ask(input);
+			expect(answer.isError).toBe(true);
+			expect(answer.text).not.toContain('outer');
+			expect(logged).toHaveBeenLastCalledWith(message, expect.stringMatching(/TypeError: outer \*{3}.*at .*Error: inner \*{3}/s));
+			const details = logged.mock.calls.at(-1)?.[1];
+			expect(details).not.toContain(LOGIN.password);
+			expect(details).not.toContain('private headers');
+		}
+	});
+
 	it('masks a password even if a reply, a sign-in error or a bug repeats it', async () => {
 		const { ai, vllm } = await setUp();
 		const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -221,6 +239,6 @@ describe('a NiFi profile', () => {
 		expect((await ai.ask(input)).text).not.toContain(LOGIN.password);
 		open.mockRejectedValueOnce(new NiFiError('server', 'password=another%2Bpassword'));
 		expect((await ai.ask({ profile: 'other', request })).text).toContain('password=***');
-		expect(logged).toHaveBeenCalledWith('Signing in to NiFi failed:', 'Error: Repeated ***');
+		expect(logged).toHaveBeenCalledWith('Signing in to NiFi failed:', expect.stringContaining('Error: Repeated ***'));
 	});
 });

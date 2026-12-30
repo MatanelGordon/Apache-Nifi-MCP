@@ -142,6 +142,16 @@ describe('the agent', () => {
 		expect(logged).toHaveBeenCalledWith('The tool fail failed:', expect.any(TypeError));
 	});
 
+	it('keeps the stack and cause of a tool failure while masking both', async () => {
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const context = { ...bareContext(), mask: (text: string) => text.replaceAll('test-secret', '***') };
+		const error = new TypeError('outer test-secret', { cause: new Error('inner test-secret') });
+		const { run } = await setUp([{ calls: [{ name: 'fail' }] }, { text: 'It failed.' }], { context, tools: [failing(error)] });
+		await runAgent(run);
+		expect(logged).toHaveBeenCalledWith('The tool fail failed:', expect.stringMatching(/TypeError: outer \*{3}.*at .*Error: inner \*{3}/s));
+		expect(logged.mock.calls[0]?.[1]).not.toContain('test-secret');
+	});
+
 	it('masks a secret that straddles the cut in a long tool result', async () => {
 		const secret = 'only-for-NiFi';
 		const context = { ...bareContext(), mask: (text: string) => text.replaceAll(secret, '***') };

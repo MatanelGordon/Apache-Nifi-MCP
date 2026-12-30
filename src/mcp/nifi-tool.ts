@@ -8,6 +8,7 @@ import { LlmError } from '../agent/llm.js';
 import { runAgent } from '../agent/loop.js';
 import { systemPrompt, type ChangeMode } from '../agent/prompt.js';
 import { toolsFor } from '../agent/registry.js';
+import { errorDetail } from '../agent/tool.js';
 import { seconds } from '../agent/words.js';
 import type { McpConfig } from '../config.js';
 import { loginDescription, loginFor, loginInput, type LoginInput } from './login.js';
@@ -45,7 +46,7 @@ export async function answerCall(services: Services, input: NifiInput, extra: Ex
 	if (typeof login === 'string') return { ...text(login), isError: true };
 	const mask = input.profile ? passwordMask(login.password) : undefined;
 	const show = (message: string): string => mask ? mask(`Profile ${input.profile}: ${message}`) : message;
-	const detail = (error: unknown): unknown => mask ? mask(String(error)) : error;
+	const detail = (error: unknown): unknown => errorDetail(error, mask);
 	const progress = progressOf(extra, show, detail);
 	const changes = createChangeLog();
 	const mode: ChangeMode = config.mcp.readOnly ? 'read-only' : input.allow_changes ? 'allowed' : 'not-asked';

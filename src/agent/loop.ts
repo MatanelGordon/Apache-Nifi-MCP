@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { untilAborted } from './abort.js';
 import type { ChatMessage, Llm, ToolCall, ToolSpec } from './llm.js';
 import { outOfScope, type ChangeScope, type RequestScope } from './scope.js';
-import { isExpected, type AgentTool, type ToolContext } from './tool.js';
+import { errorDetail, isExpected, type AgentTool, type ToolContext } from './tool.js';
 import { count } from './words.js';
 
 export interface AgentRun {
@@ -88,7 +88,7 @@ export async function callTool(tools: readonly AgentTool[], call: ToolCall, cont
 	} catch (error) {
 		if (context.signal.aborted) throw context.signal.reason;
 		if (isExpected(error)) return `Error: ${(error as Error).message}`;
-		console.error(`The tool ${tool.name} failed:`, context.mask ? context.mask(String(error)) : error);
+		console.error(`The tool ${tool.name} failed:`, errorDetail(error, context.mask));
 		return `Error: the tool ${tool.name} failed unexpectedly. Try another way, or say in your answer that this part could not be done.`;
 	}
 }
