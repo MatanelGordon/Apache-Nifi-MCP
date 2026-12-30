@@ -26,7 +26,10 @@ The model gets no second turn. Before each write the server validates the
 arguments again, checks the request's scope and prepares the change anew.
 A name can now lead to another id and the latest registry version can have
 changed. The summary and the digest of what the change relies on must still
-match. The server runs that freshly checked change and keeps the usual log.
+match. Creating a child uses its own new revision. For that write the server
+checks the parent’s identity, location, parameter context and execution engine.
+A change to the parent’s revision alone does not invalidate a sibling addition.
+The server runs the freshly checked change and keeps the usual log.
 At the first error it stops. Earlier writes stay in NiFi.
 
 ## Considered options

@@ -1,6 +1,6 @@
 import { describeError, getGroupFlow, type NiFiClient } from 'nifi-analyzer';
 import { createConnection, createPort, createProcessGroup } from '../nifi/mutations.js';
-import { componentBasis, digest, readContents, type Located } from './basis.js';
+import { componentBasis, digest, parentBasis, readContents, type Located } from './basis.js';
 import { ensurePort, findEnd, looseEnds, planConnection, relationshipsOf, type CreatedPortInfo, type End, type Side } from './connect.js';
 import { bendsFor, freePosition } from './layout.js';
 import { planImport } from './import.js';
@@ -354,7 +354,7 @@ function basisOfAll(client: NiFiClient, components: readonly Located[]): Promise
 	return Promise.all(unique.map(component => componentBasis(client, component)));
 }
 
-const targetBasis = async (client: NiFiClient, { known, label }: Target): Promise<string> => digest(known ? await componentBasis(client, known) : { label });
+const targetBasis = async (client: NiFiClient, { known, label }: Target): Promise<string> => digest(known ? await parentBasis(client, known) : { label });
 
 interface PortChoice {
 	readonly name: string | undefined;

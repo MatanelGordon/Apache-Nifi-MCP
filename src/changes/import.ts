@@ -1,7 +1,7 @@
 import { describeError, getGroupFlow, type NiFiClient } from 'nifi-analyzer';
 import { importVersionedFlow, renameProcessGroup } from '../nifi/mutations.js';
 import { listBuckets, listFlows, listFlowVersions, listRegistryClients, type FlowVersion } from '../nifi/registry.js';
-import { componentBasis, digest } from './basis.js';
+import { digest, parentBasis } from './basis.js';
 import { freePosition } from './layout.js';
 import { shownName, ChangeError, describe, quoteName, type Found } from './resolve.js';
 import type { Effect } from './state-dependency.js';
@@ -45,7 +45,7 @@ export async function planImport(client: NiFiClient, step: StepOf<'import_flow'>
 			...step, flow: source.flowId, bucket: source.bucketId, registry: source.registryId, version,
 			parent: parent.label ? step.parent : parent.get(new Map()).id,
 		},
-		basis: digest(parent.label ? { label: parent.label } : await componentBasis(client, parent.get(new Map()))),
+		basis: digest(parent.label ? { label: parent.label } : await parentBasis(client, parent.get(new Map()))),
 		within: parent.within, effect: { addsTo: parent.within }, parentLabel: parent.label, importsIntoLabel: parent.label,
 		async run(created, requireComplete) {
 			const flow = await getGroupFlow(client, parent.get(created).id);

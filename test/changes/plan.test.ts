@@ -29,6 +29,22 @@ describe('creating a process group', () => {
 		expect(steps[0]?.result).toBe(`Created process group “Archive” in NiFi Flow / Deliver, id ${created?.id}`);
 	});
 
+	it.each([
+		{ do: 'create_group', name: 'Archive' },
+		{ do: 'create_port', name: 'sent', direction: 'output' },
+		{ do: 'import_flow', flow: 'audit-trail' },
+	])('binds $do to the parent even if an earlier addition raised its revision', async step => {
+		const { nifi, client, ids } = await sample();
+		const check = async () => (await planSteps(client, parsed({ ...step, parent: ids.deliverId, group: ids.deliverId })))[0]!.basis;
+		const before = await check();
+		await carryOut(client, { do: 'create_group', name: 'Sibling', parent: ids.deliverId });
+		// The fake only bumps a group revision on a rename.
+		nifi.flow.renameGroup(ids.deliverId, 'Deliver');
+		expect(await check()).toBe(before);
+		nifi.flow.renameGroup(ids.deliverId, 'Moved');
+		expect(await check()).not.toBe(before);
+	});
+
 	it('goes to the top level unless told otherwise, and warns about a taken name', async () => {
 		const { nifi, client } = await sample();
 		expect(await preview(client, { do: 'create_group', name: 'deliver' })).toEqual({
