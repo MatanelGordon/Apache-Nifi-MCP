@@ -34,3 +34,14 @@ file at startup. The AI client sees the names and labels and sends a name.
   can include it in an answer. Connection errors can name the host.
 - The profile name goes into progress and answers. It stays out of the request
   used to check which changes are allowed (ADR-0003).
+
+## Owner decisions
+
+- Keep masking every match. Require at least 12 characters per profile password
+  to reduce matches in ordinary NiFi data.
+- Require `MCP_AUTH_TOKEN` for HTTP with profiles, even on loopback. Keep the
+  warning when the operator opts out. Stdio stays exempt.
+- Keep the NiFi address visible at runtime, including in `overview` and answers.
+- Keep ADR-0007 for now. Renumber this ADR and its links at merge time once the
+  merge order is known.
+- Keep the read-only profile case for NiFi 1 and 2 in the permanent e2e suite.
