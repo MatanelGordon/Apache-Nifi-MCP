@@ -165,7 +165,10 @@ describe('the agent', () => {
 			{ text: 'Long.' },
 		], { contextTokens: 4100 });
 		await runAgent(run);
-		expect(toolResults(vllm.requests[1])[0]).toMatch(/^x+\n\n\[Cut: the result has 20000 characters/);
+		const result = toolResults(vllm.requests[1])[0];
+		expect(result).toMatch(/^x+\n\n\[Cut: the result has 20000 characters/);
+		expect(result?.match(/\[Cut:/g)).toHaveLength(1);
+		expect(result).toContain('a smaller group, a narrower search or fewer rows');
 	});
 
 	it.each([

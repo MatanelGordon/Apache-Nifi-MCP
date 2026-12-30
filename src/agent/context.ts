@@ -3,6 +3,7 @@ import type { ChatMessage, ToolCall } from './llm.js';
 // Lists of NiFi ids take about twice as many tokens as English prose of the same length.
 const BYTES_PER_TOKEN = 2;
 const MIN_RECENT_CHARS = 2000;
+const ASK_FOR_LESS = 'Ask for less, such as a smaller group, a narrower search or fewer rows.';
 const RECALL = 'Call it again if needed for a read.';
 
 // A NiFi result can itself contain the text of a notice. Only trust notices we made.
@@ -33,8 +34,7 @@ export function toolResult(call: ToolCall, content: string, outcome?: string): R
 	const message: Result = { role: 'tool', tool_call_id: call.id, name: call.function.name, content };
 	if (outcome) details.set(message, { total: content.length, shown: content.length, outcome });
 	if (content.length <= MAX_RESULT_CHARS) return message;
-	const advice = outcome ?? 'Ask for less, such as a smaller group, a narrower search or fewer rows.';
-	return cut(message, content.length, MAX_RESULT_CHARS, advice);
+	return cut(message, content.length, MAX_RESULT_CHARS, outcome ?? ASK_FOR_LESS);
 }
 
 /** Count the calls and their arguments too. The model reads the result itself, without JSON escaping. */
@@ -104,7 +104,7 @@ export function compactHistory(messages: readonly ChatMessage[], tokens: number,
 		// Stop asking for more calls if the model could only read a fragment of the last answer.
 		const minimum = mode === 'tools' ? MIN_RECENT_CHARS : 1;
 		if (available <= minimum) continue;
-		const advice = previous?.outcome ?? 'Ask for less.';
+		const advice = previous?.outcome ?? ASK_FOR_LESS;
 		const size = Buffer.byteLength(message.content);
 		const room = size - excess - Buffer.byteLength(cutNotice(total, available, advice));
 		// Round the minimum up if it falls in the middle of a character.
