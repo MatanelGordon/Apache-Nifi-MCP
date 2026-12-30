@@ -41,7 +41,7 @@ export async function prepareInScope(tool: AgentTool, args: Record<string, unkno
 export async function preview(draft: Draft, tool: AgentTool, args: Record<string, unknown>, context: ToolContext, scope: RequestScope): Promise<string> {
 	if (draft.problem) return draft.problem;
 	try {
-		const change = await prepareInScope(tool, args, context, scope);
+		const change = await prepareInScope(tool, args, { ...context, forPlan: true }, scope);
 		if (typeof change === 'string') {
 			if (draft.calls.length === 0) {
 				draft.reason = change;
@@ -77,7 +77,7 @@ export async function replay(calls: readonly PlannedCall[], tools: readonly Agen
 			if (!tool) throw new ChangeError(`${call.name} is no longer available.`);
 			const parsed = z.object(tool.input).safeParse(call.args);
 			if (!parsed.success) throw new ChangeError(`The arguments of ${call.name} are no longer valid.`);
-			const change = await prepareInScope(tool, parsed.data, context, scope);
+			const change = await prepareInScope(tool, parsed.data, { ...context, forPlan: true }, scope);
 			if (typeof change === 'string' || change.basis !== call.basis || singleLine(change.summary) !== call.summary) {
 				throw new ChangeError('The live flow no longer matches the plan.');
 			}

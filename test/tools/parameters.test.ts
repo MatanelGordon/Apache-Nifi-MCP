@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { preview, replay, startPlan } from '../../src/agent/plans.js';
 import { singleLine } from '../../src/changes/resolve.js';
 import { parameterTools } from '../../src/tools/parameters.js';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
@@ -35,6 +36,35 @@ function answerNextRead(nifi: FakeNiFi, contextId: string, body: unknown): void 
 }
 
 const parameterOf = (name: string, more: Readonly<Record<string, unknown>> = {}) => ({ parameter: { name, sensitive: false, ...more } });
+
+describe('planning parameter changes', () => {
+	const scope = { mode: 'named', request: 'Set db.url and region and stop Ingest and Deliver' } as const;
+
+	it.each([
+		['Prod', 'db.url', 'Tag order'],
+		['Prod', 'db.url', 'Ingest'],
+		['Base', 'region', 'Slow enrich'],
+	])('keeps %s / %s separate from a stop of %s', async (name, parameter, component) => {
+		const { context, nifi } = await setUp();
+		const draft = startPlan();
+		await preview(draft, toolNamed('set_parameters'), { context: name, parameters: [{ name: parameter, value: 'new' }] }, context, scope);
+		await preview(draft, toolNamed('set_state'), { component, action: 'stop' }, context, scope);
+		expect(draft.problem).toContain('separate dry runs');
+		expect(nifi.requests.every(request => request.method === 'GET')).toBe(true);
+	});
+
+	it('checks again which components NiFi may restart before sending the parameter update', async () => {
+		const { context, nifi, parameters, ids } = await setUp();
+		const draft = startPlan();
+		const tool = toolNamed('set_parameters');
+		await preview(draft, tool, { context: 'Prod', parameters: [{ name: 'db.url', value: 'new' }] }, context, scope);
+		await preview(draft, toolNamed('set_state'), { component: 'Slow enrich', action: 'stop' }, context, scope);
+		expect(draft.problem).toBeUndefined();
+		parameters.use(ids.slowId, 'db.url');
+		await expect(replay(draft.calls, [tool, toolNamed('set_state')], context, scope)).rejects.toThrow('no longer matches');
+		expect(nifi.requests.every(request => request.method === 'GET')).toBe(true);
+	});
+});
 
 describe('the parameter tools', () => {
 	it('are three, and only set_parameters changes NiFi', () => {

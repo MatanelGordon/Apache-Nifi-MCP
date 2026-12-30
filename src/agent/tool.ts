@@ -7,6 +7,8 @@ import type { ChangeLog } from './change-log.js';
 
 /** What a tool works with during one call of the `nifi` tool. It never holds the password. */
 export interface ToolContext {
+	/** During preview and replay, also check what NiFi might restart before the next step. */
+	readonly forPlan?: boolean;
 	/** Signed in to the NiFi of this call. */
 	readonly client: NiFiClient;
 	/** Same NiFi and same user. Analyses belong to this. */

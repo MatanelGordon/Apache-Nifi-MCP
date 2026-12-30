@@ -53,7 +53,7 @@ export const parameterTools: readonly AgentTool[] = [
 		description: 'Shows one parameter context: each parameter with its value, description, whether it is sensitive, inherited or from a parameter provider, and the components that use the parameters with their state. Values of sensitive parameters are never shown.',
 		input: { context: contextField },
 		changesNiFi: false,
-		run: async ({ context }, { client }) => showText(client, await getParameterContext(client, (await findContext(client, context)).id)),
+		run: async ({ context }, { client }) => showText(client, await getParameterContext(client, findContext(await listParameterContexts(client), context).id)),
 	}),
 	defineChangeTool({
 		name: 'set_parameters',
@@ -70,14 +70,13 @@ export const parameterTools: readonly AgentTool[] = [
 
 /** Each parameter is named by itself, or by its context. */
 async function parameterTargets(client: NiFiClient, reference: string, wanted: readonly Wanted[]): Promise<readonly ChangeTarget[]> {
-	const context = await findContext(client, reference);
+	const context = findContext(await listParameterContexts(client), reference);
 	const names = [context.name ?? '', context.id];
 	return wanted.map(item => ({ label: `parameter ${quoteName(item.name)} in context ${nameOf(context)}`, names: [item.name, ...names] }));
 }
 
 /** Finds one context by id or name. Names are unique in NiFi, but only with the same upper and lower case. */
-async function findContext(client: NiFiClient, reference: string): Promise<ParameterContextSummary> {
-	const contexts = await listParameterContexts(client);
+function findContext(contexts: readonly ParameterContextSummary[], reference: string): ParameterContextSummary {
 	const text = reference.trim();
 	const byId = contexts.find(context => context.id.toLowerCase() === text.toLowerCase());
 	if (byId) return byId;
@@ -178,8 +177,9 @@ function groupsText(groups: readonly ContextReference[], paths: ReadonlyMap<stri
 const nameOf = (context: { readonly id: string; readonly name: string | null }): string => quoteName(context.name ?? context.id);
 const referenceName = (reference: ContextReference): string => (reference.name === null ? `the context with id ${reference.id}` : quoteName(reference.name));
 
-async function prepareParameters({ client, changes }: ToolContext, reference: string, wanted: readonly Wanted[]): Promise<PreparedChange | string> {
-	const before = await getParameterContext(client, (await findContext(client, reference)).id);
+async function prepareParameters({ client, changes, forPlan }: ToolContext, reference: string, wanted: readonly Wanted[]): Promise<PreparedChange | string> {
+	const contexts = await listParameterContexts(client);
+	const before = await getParameterContext(client, findContext(contexts, reference).id);
 	const name = nameOf(before);
 	if (before.provider !== null) {
 		throw new ChangeError(`The parameters of context ${name} come from the parameter provider ${quoteName(before.provider)}, and NiFi does not let them be set by hand. They can be changed where the provider takes them from, and then fetched again in NiFi.`);
@@ -192,6 +192,7 @@ async function prepareParameters({ client, changes }: ToolContext, reference: st
 	const unchanged = planned.filter(item => !pending.includes(item));
 	if (pending.length === 0) return `Nothing to change: ${namesText(unchanged)} in context ${name} already ${unchanged.length === 1 ? 'has this value' : 'have these values'}.`;
 
+	const affected = forPlan ? await usersOfParameters(client, contexts, before, pending) : [];
 	const hide = hider(pending);
 	const details = pending.map(item => {
 		const value = item.sensitive || item.value === null ? '' : ` to ${previewValue(hide(item.value))}`;
@@ -200,11 +201,32 @@ async function prepareParameters({ client, changes }: ToolContext, reference: st
 	});
 	return {
 		summary: `Set ${details.join(', ')} in context ${hide(name)}. NiFi stops and restarts the components that use them.`,
-		basis: digest([before.id, before.revision, pending]),
+		basis: digest([before.id, before.revision, pending, affected]),
 		references: { context: before.id },
-		touches: [before.id],
+		touches: [before.id, ...affected],
 		run: () => setParameters(client, changes, before, pending, unchanged),
 	};
+}
+
+// NiFi can restart a processor even when it uses the parameter through another context.
+// Its revision can then change even if it ends up running just as before.
+async function usersOfParameters(
+	client: NiFiClient, contexts: readonly ParameterContextSummary[], before: ParameterContext, pending: readonly Planned[]
+): Promise<string[]> {
+	const links = contexts.flatMap(context => context.inheritsFrom.map(parent => ({ parent: parent.id, id: context.id })));
+	const children = Map.groupBy(links, child => child.parent);
+	const family = new Set([before.id]);
+	for (const id of family) {
+		for (const child of children.get(id) ?? []) family.add(child.id);
+	}
+	const names = new Set(pending.map(item => item.name));
+	const users = await mapLimit([...family], MAX_PARALLEL_READS, async id => {
+		const context = id === before.id ? before : await getParameterContext(client, id);
+		return context.parameters
+			.filter(parameter => names.has(parameter.name) && (id === before.id || parameter.inheritedFrom?.id === before.id))
+			.flatMap(parameter => parameter.referencedBy.map(component => component.id));
+	});
+	return [...new Set(users.flat())].sort();
 }
 
 async function setParameters(client: NiFiClient, changes: ToolContext['changes'], before: ParameterContext, pending: readonly Planned[], unchanged: readonly Planned[]): Promise<string> {
