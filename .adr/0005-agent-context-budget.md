@@ -25,6 +25,8 @@ with multibyte characters can need more. Raise the budget for larger contexts.
   older results first with a line naming the tool and the number of characters
   omitted. Keep results smaller than four times that line to preserve short
   errors and ids. Distinguish failed reads from successful ones. A change that worked must never be repeated.
+- When replacing old results, aim to leave a quarter of the budget free for
+  later calls. Keep large results and the latest step if they already fit.
 - Keep all results of the latest step together. If they still take too much room,
   cut the longest first and tell the model how much it sees. Stop offering
   tools before any of these results would fall below 2,000 characters or a

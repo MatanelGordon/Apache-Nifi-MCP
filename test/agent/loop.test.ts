@@ -266,6 +266,17 @@ describe('the agent', () => {
 		expect(vllm.requests.at(-1)?.messages.at(-1)?.content).toContain('The context is full');
 	});
 
+	it('makes room for the next read without rewriting the prefix and reporting it again', async () => {
+		const read = { calls: [{ name: 'echo', arguments: { text: 'a', times: 1000 } }] };
+		const { run, vllm, progress } = await setUp([...Array<Turn>(9).fill(read), { text: 'Finished.' }], { maxSteps: 10, contextTokens: 4800 });
+		await runAgent(run);
+		const first = vllm.requests.findIndex(request => toolResults(request).some(text => text.includes('[Omitted')));
+		expect(first).toBeGreaterThan(0);
+		const prefix = vllm.requests[first]?.messages;
+		expect(vllm.requests[first + 1]?.messages.slice(0, prefix?.length)).toEqual(prefix);
+		expect(progress().filter(line => line.includes('Shortened'))).toHaveLength(1);
+	});
+
 	it('keeps each question within budget, including the last one without tools', async () => {
 		const chat = vi.fn<Llm['chat']>(async (messages, tools) => {
 			if (!tools.length) return { content: 'Done.', toolCalls: [] };

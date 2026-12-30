@@ -66,6 +66,8 @@ export function compactHistory(messages: readonly ChatMessage[], tokens: number,
 	let excess = bytes(messages) - tokens * BYTES_PER_TOKEN;
 	if (excess <= 0) return messages;
 
+	// Leave room for another read so the model can reuse the same prefix on the next step.
+	const reserve = mode === 'tools' ? Math.floor(tokens * BYTES_PER_TOKEN / 4) : 0;
 	const history = [...messages];
 	// A step can call several tools. Keep all their results together, even after an empty answer.
 	const latest = messages.findLastIndex(message => message.role === 'assistant' && message.tool_calls?.length);
@@ -84,10 +86,13 @@ export function compactHistory(messages: readonly ChatMessage[], tokens: number,
 		const size = Buffer.byteLength(content);
 		const notice = Buffer.byteLength(stub);
 		if (size < 4 * notice) continue;
+		// Once the question fits, keep large results even if there is little spare room.
+		if (excess <= 0 && size - notice > reserve) break;
 		history[index] = shortened(message, total, 0, stub);
 		excess -= size - notice;
-		if (excess <= 0) return history;
+		if (excess <= -reserve) return history;
 	}
+	if (excess <= 0) return history;
 
 	// Shorten the largest result first so the others can often stay whole.
 	for (const { index, message } of recent.sort((a, b) => Buffer.byteLength(b.message.content) - Buffer.byteLength(a.message.content))) {
