@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { ChangeError, singleLine } from '../changes/resolve.js';
 import { untilAborted } from './abort.js';
@@ -40,6 +41,8 @@ export async function prepareInScope(tool: AgentTool, args: Record<string, unkno
 /** A failed check leaves the request incomplete, even when it came before the first successful check. */
 export async function preview(draft: Draft, tool: AgentTool, args: Record<string, unknown>, context: ToolContext, scope: RequestScope): Promise<string> {
 	if (draft.problem) return draft.problem;
+	const repeat = draft.calls.find(call => call.name === tool.name && isDeepStrictEqual(call.args, args));
+	if (repeat) return `Already planned: ${repeat.summary}\nNothing has changed yet.`;
 	try {
 		const change = await prepareInScope(tool, args, { ...context, forPlan: true }, scope);
 		if (typeof change === 'string') {

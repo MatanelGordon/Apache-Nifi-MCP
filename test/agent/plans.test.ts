@@ -98,10 +98,27 @@ describe('planning and replaying changes', () => {
 		expect(plan.problem).toContain('wrong arguments');
 	});
 
+	it('plans an identical change just once, even across a read', async () => {
+		const { call, confirm, plan, context } = setUp();
+		const read = defineTool({ name: 'read', description: 'Reads.', input: {}, changesNiFi: false, run: async () => 'Read.' });
+		await call({});
+		await call({}, read);
+		expect(await call({ processor: 'A' })).toContain('Already planned: Stop A');
+		expect(plan.problem).toBeUndefined();
+		expect(plan.calls).toHaveLength(1);
+		await confirm();
+		expect(context.changes.lines()).toEqual(['Stopped A']);
+	});
+
 	it('does not offer two changes to the same target together', async () => {
 		const { call, plan } = setUp();
 		await call({});
-		expect(await call({ processor: 'A' })).toContain('cannot be planned together');
+		const other = defineChangeTool({
+			name: 'disable', description: 'Disables A.', input: {}, waitingFor: () => 'disable A',
+			targets: async () => [{ label: 'A', names: ['A'] }],
+			prepare: async () => ({ summary: 'Disable A', basis: 'one', references: {}, touches: ['A'], run: async () => 'Done.' }),
+		});
+		expect(await call({}, other)).toContain('cannot be planned together');
 		expect(plan.problem).toContain('separate dry runs');
 	});
 

@@ -34,7 +34,8 @@ At the first error it stops. Earlier writes stay in NiFi.
 - Asking the model again could choose different tools or different arguments.
 - Simulating the result of earlier writes would require predicting NiFi's ids,
   validation and state changes. Each step must be possible on the live flow.
-  A failed check at any point ends the dry run without an id. Changes that
+  An identical call counts once. Settings already in place need no step.
+  A failed live check at any point ends the dry run without an id. Changes that
   overlap, such as adding a port and stopping its group, need separate plans. Other
   interactions can still surface when a later step is checked at confirmation.
 - Keeping plans on disk would keep potentially sensitive tool arguments across
