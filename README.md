@@ -173,7 +173,7 @@ Each step must work on the flow as it is now. For example, first plan and confir
 
 If any change fails its live check during the dry run, even the first, the server stops and gives no id. The model can correct an invalid action or port direction for the same target. An unresolved mistake leaves no plan. Repeated identical calls count once. Settings already in place need no confirmation.
 
-The server uses the supplied login or its cached connection. A failed sign-in leaves the plan available. Once signed in, the server takes the plan before checking the first step. It cannot be used again, even if execution fails. It expires after 15 minutes by default. Both calls must reach the same server process. It keeps at most 100 plans in memory, drops the oldest first and loses all plans on restart. The stored arguments can include sensitive values supplied for parameters and processor settings. The plan does not keep the NiFi login password.
+The server uses the supplied login or its cached connection. A failed sign-in leaves the plan available. Once signed in, the server takes the plan before checking the first step. It cannot be used again, even if execution fails. It expires after 15 minutes by default. Both calls must reach the same server process. It keeps at most 100 plans in memory and loses all plans on restart. The limit is shared across users. At capacity, another user’s dry run can evict your plan if it is the oldest. The stored arguments can include sensitive values supplied for parameters and processor settings. The plan does not keep the NiFi login password.
 
 ## Who decides about changes
 
