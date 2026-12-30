@@ -161,7 +161,7 @@ NiFi's own permissions apply as well. The server acts as the NiFi user of the pr
 
 With a profile, the NiFi password stays on the server side. Give the AI client only the profile name. With an explicit login, the password travels in every call, so the calling model, the conversation and the client's logs can see it.
 
-Use a long, unique password for each profile. The server masks matching text in tool results, progress and answers. If the password occurs in a component name or id, the model may see `***` in its place and fail to find the component.
+Use a unique password of at least 12 characters for each profile. The server masks every occurrence in tool results, progress, answers and errors. A short or common password could also rewrite ordinary NiFi data. Even a long password that matches a component name or id can leave the model looking for `***`.
 
 In both cases the server signs in to NiFi itself. The server never sends the login to the model in vLLM. Its tools use the signed-in client, which the server keeps in memory for 15 minutes after its last use. A profile's password stays in memory until the server stops.
 
@@ -191,7 +191,7 @@ Set `NIFI_PROFILES_FILE` to the path of a JSON file on the server. For example, 
 
 Use HTTPS and set `NIFI_VERIFY_TLS=true` to check the identity of the NiFi server. HTTP sends passwords in clear text. By default, HTTPS skips certificate checks unless you set `NIFI_CA_FILE`. For a private certificate authority, mount its certificate and set `NIFI_CA_FILE` as described in [Settings](#settings).
 
-Give each profile a unique name and list each field only once. Give each profile exactly one of `passwordEnv` (the name of an environment variable) and `passwordFile` (a file containing only the password). Use a single line of up to 5000 characters with at least one non-whitespace character. The server ignores one final LF or CRLF in a file and keeps spaces at both ends of a password. A literal `password` field or a login in the URL is refused. The server reads the profiles and passwords at startup and stops if a file cannot be read or a password is missing or invalid. Restart after changing them.
+Give each profile a unique name and list each field only once. Give each profile exactly one of `passwordEnv` (the name of an environment variable) and `passwordFile` (a file containing only the password). Use a single line of 12 to 5000 characters with at least one non-whitespace character. The server ignores one final LF or CRLF in a file and keeps spaces at both ends of a password. A literal `password` field or a login in the URL is refused. The server reads the profiles and passwords at startup and stops if a file cannot be read or a password is missing or invalid. Restart after changing them.
 
 The tool description lists profile names and optional labels. Use 1 to 64 characters for a name. Start with an ASCII letter or digit. The rest can also include dots, dashes and underscores. Keep each label to one line of up to 100 visible characters. Keep secrets out of both. The description omits the NiFi address, but `overview` reports it and connection errors can name the host. Progress and answers start with the profile name, such as `Profile prod: Step 1: overview`. Only the words of the request count when checking which components may be changed.
 

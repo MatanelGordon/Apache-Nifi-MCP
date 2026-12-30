@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import type { NiFiLogin } from './mcp/connections.js';
 
+const MIN_PASSWORD_LENGTH = 12;
 export const MAX_PASSWORD_LENGTH = 5000;
 
 export interface Profile {
@@ -94,6 +95,10 @@ export function loadProfiles(path: string, env: NodeJS.ProcessEnv): ReadonlyMap<
 		if (!password) throw new Error(`Invalid settings:\n  ${setting}: ${passwordEnv ?? passwordFile} is missing or empty`);
 		if (!password.trim() || /[\r\n]/.test(password) || password.length > MAX_PASSWORD_LENGTH) {
 			throw new Error(`Invalid settings:\n  ${setting}: ${passwordEnv ?? passwordFile} must contain a password on one line, up to ${MAX_PASSWORD_LENGTH} characters, with at least one non-space character`);
+		}
+		// Masking a short password could also hide ordinary words in NiFi results.
+		if (Array.from(password).length < MIN_PASSWORD_LENGTH) {
+			throw new Error(`Invalid settings:\n  ${setting}: the password is shorter than ${MIN_PASSWORD_LENGTH} characters`);
 		}
 		profiles.set(name, { label, login: { url, username, password } });
 	}

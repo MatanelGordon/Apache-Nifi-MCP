@@ -121,23 +121,23 @@ describe('NiFi profiles at startup', () => {
 
 	it('read the named variable and the secret file once, keeping spaces in passwords', () => {
 		const passwordFile = path.join(resources.tempDir(), 'password');
-		writeFileSync(passwordFile, ' a secret \r\n');
+		writeFileSync(passwordFile, ' a fake secret \r\n');
 		const env = settings({ profiles: {
 			prod: { ...login, passwordEnv: 'PROD_PASSWORD', label: 'Production' },
 			test: { ...login, passwordFile },
 		} });
 		const config = loadConfig({ ...env, PROD_PASSWORD: 'another secret', MCP_REQUIRE_PROFILES: 'yes' });
-		writeFileSync(passwordFile, 'changed');
+		writeFileSync(passwordFile, 'changed password');
 		expect(config.mcp.requireProfiles).toBe(true);
 		expect(config.profiles.get('prod')).toEqual({ label: 'Production', login: { ...login, password: 'another secret' } });
-		expect(config.profiles.get('test')?.login.password).toBe(' a secret ');
+		expect(config.profiles.get('test')?.login.password).toBe(' a fake secret ');
 	});
 
 	it.each([
 		['two lines', 'do-not-print\nsecond'],
 		['a carriage return', 'do-not-print\r'],
 		['two final line breaks', 'do-not-print\r\n\r\n'],
-		['only spaces', '   '],
+		['only spaces', ' '.repeat(12)],
 		['more than 5000 characters', 'do-not-print'.padEnd(5001, 'x')],
 	])('reject a password with %s from either source without printing it', (_, password) => {
 		const passwordFile = path.join(resources.tempDir(), 'password');
@@ -149,6 +149,24 @@ describe('NiFi profiles at startup', () => {
 			expect(message).toContain(source.passwordFile ?? 'SECRET');
 			expect(message).toContain('5000');
 			expect(message).not.toContain('do-not-print');
+		}
+	});
+
+	it('refuse 11 characters without quoting the password or its length, and accept 12', () => {
+		const passwordFile = path.join(resources.tempDir(), 'password');
+		const short = 'fake-secret';
+		for (const source of [{ passwordFile }, { passwordEnv: 'SECRET' }]) {
+			const env = settings({ profiles: { prod: { ...login, ...source } } });
+			writeFileSync(passwordFile, short + '\r\n');
+			const message = problem({ ...env, SECRET: short });
+			expect(message).toContain('NIFI_PROFILES_FILE profiles.prod');
+			expect(message).toContain('shorter than 12 characters');
+			expect(message).not.toContain(short);
+			expect(message).not.toContain('11');
+
+			const password = short + '!';
+			writeFileSync(passwordFile, password + '\r\n');
+			expect(loadConfig({ ...env, SECRET: password }).profiles.get('prod')?.login.password).toBe(password);
 		}
 	});
 

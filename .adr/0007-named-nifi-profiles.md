@@ -21,12 +21,13 @@ file at startup. The AI client sees the names and labels and sends a name.
 - Anyone allowed to call the tool can use all configured profiles. Use separate
   servers for callers who need different access. The HTTP server warns about
   saved logins without `MCP_AUTH_TOKEN`, even on localhost. It still starts.
-- Missing, blank or multiline passwords stop startup, as do passwords longer
-  than 5000 characters. A new password takes effect on restart.
+- Missing, blank or multiline passwords stop startup, as do passwords outside
+  the range of 12 to 5000 characters. A new password takes effect on restart.
 - The connection cache still uses the address, username and password hash.
   Analyses still belong to the NiFi and user, even under another profile name.
-- The server masks the profile password in tool results, progress, answers and
-  errors. A matching component name or id can become `***` and be hard to find.
+- The server masks every occurrence of the profile password in tool results,
+  progress, answers and errors. A short or common password could also rewrite
+  ordinary NiFi data. Even with the minimum, a matching name or id can become `***`.
 - The tool listing omits the NiFi address. The model sees it in `overview` and
   can include it in an answer. Connection errors can name the host.
 - The profile name goes into progress and answers. It stays out of the request
