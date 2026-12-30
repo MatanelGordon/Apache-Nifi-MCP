@@ -25,6 +25,9 @@ file at startup. The AI client sees the names and labels and sends a name.
   than 5000 characters. A new password takes effect on restart.
 - The connection cache still uses the address, username and password hash.
   Analyses still belong to the NiFi and user, even under another profile name.
-- The tool listing omits the NiFi address. Answers and errors can reveal it.
+- The server masks the profile password in tool results, progress, answers and
+  errors. A matching component name or id can become `***` and be hard to find.
+- The tool listing omits the NiFi address. The model sees it in `overview` and
+  can include it in an answer. Connection errors can name the host.
 - The profile name goes into progress and answers. It stays out of the request
   used to check which changes are allowed (ADR-0003).

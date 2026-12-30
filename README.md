@@ -195,7 +195,7 @@ Give each profile a unique name and list each field only once. Give each profile
 
 The tool description lists profile names and optional labels. Use 1 to 64 characters for a name. Start with an ASCII letter or digit. The rest can also include dots, dashes and underscores. Keep each label to one line of up to 100 visible characters. Keep secrets out of both. The description omits the NiFi address, but `overview` reports it and connection errors can name the host. Progress and answers start with the profile name, such as `Profile prod: Step 1: overview`. Only the words of the request count when checking which components may be changed.
 
-**Anyone who can call this server can use every profile** ([ADR-0007](.adr/0007-named-nifi-profiles.md)). Give each NiFi user only the permissions it needs. For HTTP, set `MCP_AUTH_TOKEN` even on localhost. Without it, any local user or process that can reach the port can use the saved logins. The HTTP server lists the profiles at startup and warns if the token is missing.
+**Anyone who can call this server can use every profile** ([ADR-0007](.adr/0007-named-nifi-profiles.md)). Give each NiFi user only the permissions it needs. For HTTP, set `MCP_AUTH_TOKEN` even on localhost. Without it, any local user or process that can reach the port can use the saved logins. The HTTP server lists the profile names at startup. If the token is missing, it warns and still starts.
 
 Set `MCP_REQUIRE_PROFILES=true` to accept only profiles. This removes the address and login fields from the tool and refuses calls that send them. Otherwise explicit logins still work. With profiles configured, the tool refuses unknown fields even for an explicit login. With neither setting, the tool has its original five fields.
 
@@ -332,7 +332,7 @@ pnpm test            # unit and integration tests, with a simulated NiFi and a s
 pnpm test:coverage   # the same, and fails below 90 % of lines, statements, functions or branches
 ```
 
-The end-to-end tests run every capability against NiFi 1.28, NiFi 2.2 and a two-node cluster in containers:
+The end-to-end tests run against NiFi 1.28, NiFi 2.2 and a two-node cluster in containers. The read-only profile test runs on the two standalone servers because the cluster has no login.
 
 ```bash
 docker compose -f nifi-analyzer/test/e2e/docker-compose.yml --profile '*' up -d
