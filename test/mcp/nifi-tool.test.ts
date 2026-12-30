@@ -39,9 +39,9 @@ describe('the nifi tool', () => {
 
 	it('keeps the change log when the final answer has no room for the tool round', async () => {
 		const request = 'Create a group Archive';
-		const tokens = estimateTokens([{ role: 'system', content: systemPrompt('allowed') }, { role: 'user', content: request }]) + 100;
+		const tokens = estimateTokens([{ role: 'system', content: systemPrompt('allowed') }, { role: 'user', content: request }]) + 250;
 		const { nifi, vllm, ai, input } = await setUp({ AGENT_CONTEXT_TOKENS: String(tokens) }, [
-			{ calls: [{ name: 'create_group', arguments: { name: 'Archive' } }] },
+			{ calls: [{ name: 'create_group', id: 'a'.repeat(500), arguments: { name: 'Archive' } }] },
 			{ text: 'Finished.', calls: [{ name: 'create_group', arguments: { name: 'Archive' } }] },
 		]);
 		const progress: string[] = [];
@@ -52,6 +52,8 @@ describe('the nifi tool', () => {
 		expect(vllm.requests).toHaveLength(2);
 		expect(toolsOffered(vllm.requests[1])).toEqual([]);
 		expect(vllm.requests[1]?.messages.some(message => message.role === 'tool')).toBe(false);
+		expect(vllm.requests[1]?.messages.at(-1)?.content).toContain('1 earlier step');
+		expect(vllm.requests[1]?.messages.at(-1)?.content).toContain('Do not claim that nothing changed');
 		expect(progress).toEqual(['Step 1: create_group', expect.stringContaining('Shortened')]);
 	});
 

@@ -26,9 +26,10 @@ descriptions, the answer and errors in the estimate.
   cut the longest first and tell the model how much it sees. Stop offering
   tools before any of these results would fall below 2,000 characters or a
   shorter result would have to be cut.
-- When even the calls and notices take too much room, ask for the final answer
-  without tools. Only then may whole steps be left out, oldest first, so that
-  every call still has a result. The change log is separate and stays complete.
+- For the final answer without tools, drop empty retries and leave out whole
+  steps, oldest first, before cutting the latest results further. Say how many
+  steps are missing and when no results fit. Every call still has a result.
+  The change log is separate and stays complete.
 - If the instructions and request cannot fit even then, tell the caller to
   shorten the request or raise the budget.
 - On a context length refusal, try a smaller final question once without tools.

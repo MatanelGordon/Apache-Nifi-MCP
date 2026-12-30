@@ -263,13 +263,27 @@ describe('the agent', () => {
 		expect(second?.[0][3]?.content).toBe('1'.repeat(3000));
 		expect(third?.[0][3]?.content).toContain('3000 characters from echo');
 		expect(third?.[0][5]?.content).toBe('2'.repeat(3000));
-		expect(last?.[0][5]?.content).toContain('3000 characters from echo');
-		expect(last?.[0][7]?.content).toBe('3'.repeat(3000));
+		expect(last?.[0][3]?.content).toBe('3'.repeat(3000));
+		expect(last?.[0].at(-1)?.content).toContain('2 earlier steps');
 		expect(last?.[0].at(-1)?.content).toContain('Answer the request now');
 		expect(last?.[1]).toEqual([]);
 		expect(onProgress.mock.calls.map(([message]) => message)).toEqual([
 			'Step 1: echo', 'Step 2: echo', expect.stringContaining('Shortened'), 'Step 3: echo', expect.stringContaining('Shortened'),
 		]);
+	});
+
+	it('leaves out old calls before cutting the latest finding for the final answer', async () => {
+		const { run, vllm } = await setUp([
+			{ calls: [{ name: 'echo', arguments: { text: 'a', times: 3000 } }] },
+			{ calls: [{ name: 'echo', arguments: { text: 'b', times: 3000 } }] },
+			{ text: 'Finished.' },
+		], { contextTokens: 1850, maxSteps: 2 });
+		await runAgent(run);
+		const last = vllm.requests[2];
+		expect(toolsOffered(last)).toEqual([]);
+		expect(toolResults(last)).toEqual(['b'.repeat(3000)]);
+		expect(last?.messages.at(-1)?.content).toContain('1 earlier step');
+		expect(last?.messages.at(-1)?.content).toContain('The server lists changes');
 	});
 
 	it('asks for an answer early when the calls alone fill the context, leaving out whole steps', async () => {
@@ -304,7 +318,7 @@ describe('the agent', () => {
 		const { vllm, run } = await setUp([
 			{ calls: [{ name: 'clock', id: 'a'.repeat(1000) }] },
 			{ text: null },
-		], { contextTokens: 160 });
+		], { contextTokens: 240 });
 		expect(await runAgent(run)).toContain('ran out of context');
 		const last = vllm.requests[1];
 		expect(toolsOffered(last)).toEqual([]);
