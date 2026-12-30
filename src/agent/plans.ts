@@ -16,7 +16,7 @@ export interface Draft {
 	readonly calls: PlannedCall[];
 	readonly touched: Set<string>;
 	readonly read: Set<string>;
-	/** Last refusal or no-op, so the server can explain an empty plan itself. */
+	/** Last no-op, so the server can explain an empty plan itself. */
 	reason?: string;
 	problem?: string;
 }
@@ -37,7 +37,7 @@ export async function prepareInScope(tool: AgentTool, args: Record<string, unkno
 	return change;
 }
 
-/** A later call can only see the flow as it is now. Never offer just the first half of a failed sequence for confirmation. */
+/** A failed check leaves the request incomplete, even when it came before the first successful check. */
 export async function preview(draft: Draft, tool: AgentTool, args: Record<string, unknown>, context: ToolContext, scope: RequestScope): Promise<string> {
 	if (draft.problem) return draft.problem;
 	try {
@@ -58,12 +58,11 @@ export async function preview(draft: Draft, tool: AgentTool, args: Record<string
 		draft.calls.push({ name: tool.name, args, summary, basis: change.basis });
 		return `Would do: ${summary}\nNothing has changed yet.`;
 	} catch (error) {
-		draft.reason = isExpected(error) ? (error as Error).message : 'The change could not be checked.';
-		if (draft.calls.length > 0) {
-			const why = isExpected(error) ? ` ${(error as Error).message}` : '';
-			draft.problem = `These steps cannot be planned together.${why} Each step must work before any of the others run. Ask for separate dry runs, or run the changes directly if allowed.`;
-			if (isExpected(error)) return draft.problem;
-		}
+		const why = isExpected(error) ? (error as Error).message : 'The change could not be checked.';
+		draft.problem = draft.calls.length === 0
+			? `No changes were planned. ${why} Check the request and make a new dry run.`
+			: `These steps cannot be planned together. ${why} Each step must work before any of the others run. Ask for separate dry runs, or run the changes directly if allowed.`;
+		if (isExpected(error)) return draft.problem;
 		throw error;
 	}
 }

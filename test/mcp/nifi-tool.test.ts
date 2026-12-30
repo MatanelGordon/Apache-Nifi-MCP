@@ -292,6 +292,19 @@ describe('dry runs and confirmation', () => {
 		expect(nifi.changes).toEqual([]);
 	});
 
+	it.each([
+		[{ name: 'set_state', arguments: { component: 'Nonexistent thing', action: 'stop' } }, 'Nonexistent thing'],
+		[{ name: 'set_state', arguments: { component: 'Billing tick', action: 'stop' } }, 'request does not name'],
+		[{ name: 'make_group' }, 'no tool'],
+	] as const)('withholds the plan when the first call fails (%j)', async (first, reason) => {
+		const { ai, input, nifi } = await setUp({}, [{ calls: [first, stop] }, { text: 'All done. plan_id: fake' }]);
+		const result = await ai.ask(input({ ...dry, request: 'Stop Nonexistent thing and Slow enrich' }));
+		expect(result.text).toContain(reason);
+		expect(result.isError).toBe(true);
+		expect(result.text).not.toContain('plan_id');
+		expect(nifi.changes).toEqual([]);
+	});
+
 	it('does not offer a partial plan when a port needs a group that does not exist yet', async () => {
 		const port = { name: 'create_port', arguments: { group: 'Archive', direction: 'input', name: 'in' } };
 		const { ai, input, nifi } = await setUp({}, [{ calls: [create, port] }, { text: 'Ready.' }]);

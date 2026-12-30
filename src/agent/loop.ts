@@ -48,6 +48,7 @@ export async function runAgent(run: AgentRun): Promise<string> {
 			run.signal.throwIfAborted();
 			run.onProgress?.(`Step ${step}: ${call.function.name}`);
 			const content = await callTool(run.tools, call, run.context, scope, run.plan);
+			if (run.plan?.problem) return run.plan.problem;
 			messages = [...messages, { role: 'tool', tool_call_id: call.id, name: call.function.name, content }];
 		}
 	}
@@ -68,15 +69,14 @@ async function finalAnswer(run: AgentRun, messages: readonly ChatMessage[]): Pro
 /**
  * Runs one tool call and returns what the model reads. Every problem becomes text the model
  * can act on, so the loop goes on: an unknown tool, arguments of the wrong form, an expected error,
- * a change to something the request does not name. Only cancellation ends it.
+ * a change to something the request does not name. A failed change ends a dry run.
  */
 export async function callTool(tools: readonly AgentTool[], call: ToolCall, context: ToolContext, scope: RequestScope, plan?: Draft): Promise<string> {
 	const tool = tools.find(candidate => candidate.name === call.function.name);
 	const wrongArguments = (problem: string): string => {
-		// An unknown tool might have been another change. Never offer just the steps before it.
+		// An unknown tool might have been another change. Never offer just the steps that worked.
 		if (plan && (!tool || tool.changesNiFi)) {
-			plan.reason = problem;
-			if (plan.calls.length) plan.problem ??= `Cannot plan these steps together. ${problem}`;
+			plan.problem ??= `No changes were planned. ${problem}`;
 		}
 		return problem;
 	};

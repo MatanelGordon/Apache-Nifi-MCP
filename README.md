@@ -169,7 +169,7 @@ Check the steps. To run them, repeat the call with `"dry_run": true` replaced by
 
 The server runs the recorded calls in order without asking the model again. It checks each step again, including what the request names. If a check fails or the planned change differs, it stops there. Earlier changes stay in NiFi. Check the change log before making a new plan.
 
-Each step must work on the flow as it is now. For example, first plan and confirm creating a group, then plan adding a port to it. Two changes to the same target can also need separate plans. If a later change fails its live check during the dry run, the server gives no id for the earlier steps. A dry run with nothing to change needs no confirmation.
+Each step must work on the flow as it is now. For example, first plan and confirm creating a group, then plan adding a port to it. Two changes to the same target can also need separate plans. If any change fails its live check during the dry run, even the first, the server stops and gives no id. A dry run with nothing to change needs no confirmation.
 
 The server uses the supplied login or its cached connection. A failed sign-in leaves the plan available. Once signed in, the server takes the plan before checking the first step. It cannot be used again, even if execution fails. It expires after 15 minutes by default. Both calls must reach the same server process. It keeps at most 100 plans in memory, drops the oldest first and loses all plans on restart. The stored arguments can include sensitive values supplied for parameters and processor settings. The plan does not keep the NiFi login password.
 

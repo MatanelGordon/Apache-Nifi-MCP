@@ -49,7 +49,6 @@ describe('planning and replaying changes', () => {
 		const { call, confirm, context, plan } = setUp();
 		const read = defineTool({ name: 'read', description: 'Reads.', input: {}, changesNiFi: false, run: async () => 'Read.' });
 		expect(await call({}, read)).toBe('Read.');
-		expect(await call({ processor: false })).toContain('wrong arguments');
 		expect(await call({ unexpected: 'ignored' })).toContain('Would do: Stop A');
 		await call({ processor: ' B ' });
 		expect(context.changes.lines()).toEqual([]);
@@ -63,11 +62,12 @@ describe('planning and replaying changes', () => {
 	});
 
 	it('checks scope both times, even when the arguments stay the same', async () => {
-		const { call, confirm, live, plan, context } = setUp();
-		live.group = 'C';
-		expect(await call({})).toContain('request does not name C');
-		expect(plan.calls).toEqual([]);
-		live.group = 'A';
+		const refused = setUp();
+		refused.live.group = 'C';
+		expect(await refused.call({})).toContain('request does not name C');
+		expect(refused.plan.calls).toEqual([]);
+
+		const { call, confirm, live, context } = setUp();
 		await call({});
 		live.group = 'C';
 		await expect(confirm()).rejects.toThrow('request does not name C');
@@ -94,7 +94,7 @@ describe('planning and replaying changes', () => {
 	it('withholds the plan if a later change has invalid arguments', async () => {
 		const { call, plan } = setUp();
 		await call({});
-		await call({ processor: false });
+		expect(await call({ processor: false })).toContain('wrong arguments');
 		expect(plan.problem).toContain('wrong arguments');
 	});
 
