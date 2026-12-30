@@ -109,12 +109,17 @@ function stopped(timeoutMs: number, deadline: AbortSignal): string {
 		: 'The request was cancelled.';
 }
 
-// A proxy may repeat the sign-in form in an error, with spaces as + and other characters escaped.
+// Tool results can quote JSON. A proxy can repeat the login with spaces as + or %20.
 function passwordMask(password: string): (message: string) => string {
-	const encoded = new URLSearchParams({ password }).toString().slice('password='.length);
-	// Token renewal happens inside a tool too. Hide the field even if the proxy response was cut short.
-	return message => message.replaceAll(encoded, '***').replaceAll(password, '***')
-		.replace(/\b(?:username=[^&\s]*&)?password=[^&\s]*/gi, 'password=***');
+	const form = new URLSearchParams({ password }).toString().slice('password='.length);
+	const spellings = new Set([password, form, encodeURIComponent(password), JSON.stringify(password).slice(1, -1)]);
+	// An escaped password may contain the original, so replace the longest spelling first.
+	const longestFirst = [...spellings].sort((a, b) => b.length - a.length);
+	return message => {
+		for (const spelling of longestFirst) message = message.replaceAll(spelling, '***');
+		// Token renewal happens inside a tool too. Hide the field even if the proxy response was cut short.
+		return message.replace(/\b(?:username=[^&\s]*&)?password=[^&\s]*/gi, 'password=***');
+	};
 }
 
 /** Without a login that somebody may have put into the address. */

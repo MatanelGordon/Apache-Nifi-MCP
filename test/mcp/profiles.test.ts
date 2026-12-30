@@ -17,8 +17,8 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-async function setUp(requireProfiles = false, readOnly = false) {
-	const nifi = await resources.nifi({ login: LOGIN });
+async function setUp(requireProfiles = false, readOnly = false, password: string = LOGIN.password) {
+	const nifi = await resources.nifi({ login: { ...LOGIN, password } });
 	const vllm = await startFakeVllm(resources);
 	const NIFI_PROFILES_FILE = path.join(resources.tempDir(), 'profiles.json');
 	const login = { url: nifi.url, username: LOGIN.username };
@@ -28,7 +28,7 @@ async function setUp(requireProfiles = false, readOnly = false) {
 	} }));
 	const ai = await connectDirectly(resources, {
 		VLLM_URL: vllm.url, NIFI_PROFILES_FILE, MCP_REQUIRE_PROFILES: String(requireProfiles), MCP_READ_ONLY: String(readOnly),
-		PROD_PASSWORD: LOGIN.password, OTHER_PASSWORD: 'another+password',
+		PROD_PASSWORD: password, OTHER_PASSWORD: 'another+password',
 	});
 	return { nifi, vllm, ai };
 }
@@ -190,6 +190,20 @@ describe('a NiFi profile', () => {
 		vllm.script(lookUp({ name: 'overview' }), lookUp({ name: 'overview' }));
 		expect((await ai.ask(input)).text).toContain('Repeated ***');
 		expect(JSON.stringify(vllm.calls)).not.toContain(LOGIN.password);
+	});
+
+	it('masks JSON, URL and form spellings of a password in tool results, replies and errors', async () => {
+		const password = 'pa"ss\\word with spaces';
+		const { ai, nifi, vllm } = await setUp(true, false, password);
+		const echoed = [JSON.stringify({ password }), encodeURIComponent(password), new URLSearchParams({ value: password }).toString(), password].join(' ');
+		const masked = '{"password":"***"} *** value=*** ***';
+		nifi.fail({ path: /^\/flow\/status$/, status: 403, body: echoed });
+		vllm.script(lookUp({ name: 'overview' }), lookUp({ name: 'overview' }), { text: echoed });
+		expect((await ai.ask(input)).text).toContain(masked);
+		expect(vllm.requests[1]?.messages.at(-1)?.content).toContain(masked);
+		expect((await ai.ask(input)).text).toContain(masked);
+		vi.spyOn(ai.services.connections, 'open').mockRejectedValueOnce(new NiFiError('server', echoed));
+		expect((await ai.ask(input)).text).toContain(masked);
 	});
 
 	it('masks a password even if a reply, a sign-in error or a bug repeats it', async () => {
