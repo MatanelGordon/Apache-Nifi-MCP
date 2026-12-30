@@ -161,6 +161,8 @@ NiFi's own permissions apply as well. The server acts as the NiFi user of the pr
 
 With a profile, the NiFi password stays on the server side. Give the AI client only the profile name. With an explicit login, the password travels in every call, so the calling model, the conversation and the client's logs can see it.
 
+Use a long, unique password for each profile. The server masks matching text in tool results, progress and answers. If the password occurs in a component name or id, the model may see `***` in its place and fail to find the component.
+
 In both cases the server signs in to NiFi itself. The server never sends the login to the model in vLLM. Its tools use the signed-in client, which the server keeps in memory for 15 minutes after its last use. A profile's password stays in memory until the server stops.
 
 After NiFi rejects the credentials when a connection opens, the server caches the refusal for 10 minutes to reduce the risk of an account lockout. This applies to the same address, username and password in one server process. Analysis workers sign in separately. A corrected password works at once for an explicit login. For a profile, restart the server with the new password.
