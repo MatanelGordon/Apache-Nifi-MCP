@@ -13,7 +13,11 @@ export interface PlannedCall {
 	readonly basis: string;
 }
 
+export const MALFORMED_STEP = 'The model sent a malformed step, so no plan was made. Send the same dry run again.';
+
 export interface Draft {
+	/** An invalid choice such as "halt" can be corrected for the same target. */
+	corrections: ReadonlyArray<{ readonly name: string; readonly field: string; readonly args: Record<string, unknown> }>;
 	readonly calls: PlannedCall[];
 	readonly touched: Set<string>;
 	readonly read: Set<string>;
@@ -23,7 +27,13 @@ export interface Draft {
 }
 
 export function startPlan(): Draft {
-	return { calls: [], touched: new Set(), read: new Set() };
+	return { calls: [], corrections: [], touched: new Set(), read: new Set() };
+}
+
+// Another valid call of the same tool might be for a different part of the request.
+export function checkCorrections(draft: Draft, name: string, args: Record<string, unknown>): void {
+	draft.corrections = draft.corrections.filter(step => step.name !== name
+		|| !isDeepStrictEqual({ ...step.args, [step.field]: args[step.field] }, args));
 }
 
 export class ScopeError extends ChangeError {}

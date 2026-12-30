@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { untilAborted } from './abort.js';
 import type { ChatMessage, Llm, ToolCall, ToolSpec } from './llm.js';
-import { prepareInScope, preview, ScopeError, type Draft } from './plans.js';
+import { checkCorrections, MALFORMED_STEP, prepareInScope, preview, ScopeError, type Draft } from './plans.js';
 import { outOfScope, type ChangeScope, type RequestScope } from './scope.js';
 import { isExpected, type AgentTool, type ToolContext } from './tool.js';
 import { count } from './words.js';
@@ -76,7 +76,7 @@ export async function callTool(tools: readonly AgentTool[], call: ToolCall, cont
 	const wrongArguments = (problem: string): string => {
 		// An unknown tool might have been another change. Never offer just the steps that worked.
 		if (plan && (!tool || tool.changesNiFi)) {
-			plan.problem ??= `No changes were planned. ${problem}`;
+			plan.problem ??= tool ? MALFORMED_STEP : 'The model requested an unavailable tool, so no plan was made. Send the same dry run again.';
 		}
 		return problem;
 	};
@@ -88,10 +88,21 @@ export async function callTool(tools: readonly AgentTool[], call: ToolCall, cont
 		const problems = parsed.error.issues.map(issue => `${issue.path.join('.') || 'arguments'}: ${issue.message}`);
 		const unknown = Object.keys(args).filter(key => !(key in tool.input));
 		const extra = unknown.length > 0 ? ` Unknown fields: ${unknown.join(', ')}.` : '';
-		return wrongArguments(`Error: wrong arguments for ${tool.name}. ${problems.join('; ')}.${extra} ${fieldsOf(tool)}`);
+		const message = `Error: wrong arguments for ${tool.name}. ${problems.join('; ')}.${extra} ${fieldsOf(tool)}`;
+		const [issue, ...others] = parsed.error.issues;
+		const field = issue?.path[0];
+		// Only allow correcting a choice like the action or port direction. Never guess a missing target.
+		if (plan && tool.changesNiFi && !others.length && !unknown.length && typeof field === 'string' && tool.input[field] instanceof z.ZodEnum) {
+			plan.corrections = [...plan.corrections, { name: tool.name, field, args }];
+			return message;
+		}
+		return wrongArguments(message);
 	}
 	try {
-		if (plan && tool.changesNiFi) return cut(await preview(plan, tool, parsed.data, context, scope));
+		if (plan && tool.changesNiFi) {
+			checkCorrections(plan, tool.name, args);
+			return cut(await preview(plan, tool, parsed.data, context, scope));
+		}
 		if (tool.changesNiFi && tool.prepare) {
 			const change = await prepareInScope(tool, parsed.data, context, scope);
 			context.signal.throwIfAborted();

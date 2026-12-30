@@ -295,7 +295,7 @@ describe('dry runs and confirmation', () => {
 	it.each([
 		[{ name: 'set_state', arguments: { component: 'Nonexistent thing', action: 'stop' } }, 'Nonexistent thing'],
 		[{ name: 'set_state', arguments: { component: 'Billing tick', action: 'stop' } }, 'request does not name'],
-		[{ name: 'make_group' }, 'no tool'],
+		[{ name: 'make_group' }, 'unavailable tool'],
 	] as const)('withholds the plan when the first call fails (%j)', async (first, reason) => {
 		const { ai, input, nifi } = await setUp({}, [{ calls: [first, stop] }, { text: 'All done. plan_id: fake' }]);
 		const result = await ai.ask(input({ ...dry, request: 'Stop Nonexistent thing and Slow enrich' }));
@@ -334,11 +334,31 @@ describe('dry runs and confirmation', () => {
 		expect(result.text).toContain('No changes were planned');
 	});
 
+	const typo = { name: 'set_state', arguments: { component: 'Audit log', action: 'halt' } };
+
+	it.each(['first', 'last'])('accepts a corrected action on the same component when the typo comes %s', async order => {
+		const calls = order === 'first' ? [typo, stop] : [stop, typo];
+		const corrected = { name: 'set_state', arguments: { component: 'Audit log', action: 'stop' } };
+		const { ai, input, vllm } = await setUp({}, [{ calls }, { calls: [corrected] }, { text: 'Ready.' }]);
+		const result = await ai.ask(input({ ...dry, request: 'Stop Slow enrich and Audit log' }));
+		expect(result.text).toMatch(/1. Stop processor “Slow enrich”.*\n2. Stop processor “Audit log”/);
+		planId(result.text);
+		expect(toolResults(vllm.requests[1]).join(' ')).toContain('wrong arguments for set_state');
+	});
+
+	it('asks the caller to retry without showing internal fields if a different component was planned instead', async () => {
+		const { ai, input } = await setUp({}, [{ calls: [typo] }, { calls: [stop] }, { text: 'Ready.' }]);
+		const result = await ai.ask(input({ ...dry, request: 'Stop Slow enrich and Audit log' }));
+		expect(result.isError).toBe(true);
+		expect(result.text).toContain('Send the same dry run again');
+		expect(result.text).not.toMatch(/set_state|Fields of|plan_id/);
+	});
+
 	it('withholds the plan if a later tool is unknown', async () => {
 		const { ai, input } = await setUp({}, [{ calls: [stop, { name: 'make_group' }] }, { text: 'All done.' }]);
 		const result = await ai.ask(input(dry));
 		expect(result.isError).toBe(true);
-		expect(result.text).toContain('no tool');
+		expect(result.text).toContain('unavailable tool');
 		expect(result.text).not.toContain('plan_id');
 	});
 

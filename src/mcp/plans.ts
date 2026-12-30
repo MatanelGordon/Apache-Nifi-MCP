@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Draft, PlannedCall } from '../agent/plans.js';
+import { MALFORMED_STEP, type Draft, type PlannedCall } from '../agent/plans.js';
 import { digest } from '../changes/basis.js';
 import { ChangeError, singleLine } from '../changes/resolve.js';
 import type { McpConfig } from '../config.js';
@@ -85,6 +85,7 @@ export function planProblem(input: NifiInput, { readOnly, requirePlan }: McpConf
 
 export function planAnswer(plans: Plans, input: NifiInput, draft: Draft): string {
 	if (draft.problem) throw new ChangeError(singleLine(draft.problem));
+	if (draft.corrections.length) throw new ChangeError(MALFORMED_STEP);
 	if (draft.calls.length === 0) return `No changes were planned. ${draft.reason ? singleLine(draft.reason) : 'Specify the change and its target in a new dry run.'}`;
 	const steps = draft.calls.map((call, index) => `${index + 1}. ${call.summary}`).join('\n');
 	const id = plans.save(input, draft.calls);

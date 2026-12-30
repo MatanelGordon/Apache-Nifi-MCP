@@ -95,7 +95,7 @@ describe('planning and replaying changes', () => {
 		const { call, plan } = setUp();
 		await call({});
 		expect(await call({ processor: false })).toContain('wrong arguments');
-		expect(plan.problem).toContain('wrong arguments');
+		expect(plan.problem).toContain('Send the same dry run again');
 	});
 
 	it('plans an identical change just once, even across a read', async () => {
