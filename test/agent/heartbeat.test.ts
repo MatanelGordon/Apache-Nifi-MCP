@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HEARTBEAT_MS, withHeartbeat } from '../../src/agent/heartbeat.js';
+import { preview, startPlan } from '../../src/agent/plans.js';
 import type { AgentTool } from '../../src/agent/tool.js';
 import { createProcessorSettingsTools } from '../../src/tools/processor-settings.js';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
@@ -77,6 +78,16 @@ async function settingsChange(): Promise<Waiting> {
 }
 
 describe('the change tools that wait for NiFi', () => {
+	it('says it is checking the change during a dry run', async () => {
+		const { tool, args, context } = await stateChange();
+		vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+		const work = preview(startPlan(), tool, args, context, { mode: 'named', request: 'Stop Slow enrich' });
+		vi.advanceTimersByTime(HEARTBEAT_MS);
+		await work;
+		expect(context.progressMessages).toEqual(['Checking with NiFi: stop “Slow enrich”']);
+		expect(context.changes.lines()).toEqual([]);
+	});
+
 	it.each([
 		['set_state', stateChange, 'Waiting for NiFi to stop “Slow enrich”'],
 		['set_parameters', parameterChange, 'Waiting for NiFi to set parameters in context “Prod”'],

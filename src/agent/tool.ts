@@ -77,8 +77,10 @@ export function defineChangeTool<Shape extends z.ZodRawShape>(tool: Omit<AgentTo
 	prepare(args: z.output<z.ZodObject<Shape>>, context: ToolContext): Promise<PreparedChange | string>;
 }): AgentTool {
 	const prepare = async (args: z.output<z.ZodObject<Shape>>, context: ToolContext): Promise<PreparedChange | string> => {
-		const message = `Waiting for NiFi to ${tool.waitingFor(args)}`;
-		const change = await withHeartbeat(context.progress, message, tool.prepare(args, context));
+		const action = tool.waitingFor(args);
+		const message = `Waiting for NiFi to ${action}`;
+		const check = context.forPlan ? `Checking with NiFi: ${action}` : message;
+		const change = await withHeartbeat(context.progress, check, tool.prepare(args, context));
 		if (typeof change === 'string') return change;
 		return { ...change, run: requireComplete => withHeartbeat(context.progress, message, change.run(requireComplete)) };
 	};
