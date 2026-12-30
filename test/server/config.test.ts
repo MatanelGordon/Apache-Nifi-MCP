@@ -94,6 +94,7 @@ describe('the settings', () => {
 		const { profiles } = JSON.parse(json) as { profiles: Record<string, { url: string }> };
 		expect(Object.keys(profiles).length).toBeGreaterThan(0);
 		for (const { url } of Object.values(profiles)) expect(new URL(url).protocol).toBe('https:');
+		expect(section).toContain('MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:?');
 		expect(section).toContain('NIFI_VERIFY_TLS: "true"');
 		expect(section).toContain('docker compose up -d --force-recreate');
 	});

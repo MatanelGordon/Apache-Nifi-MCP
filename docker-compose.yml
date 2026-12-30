@@ -21,6 +21,7 @@ services:
       # Rounds of tool calls for one request (30), and the most time for one request in seconds (600).
       AGENT_MAX_STEPS: ${AGENT_MAX_STEPS:-}
       AGENT_TIMEOUT_SECONDS: ${AGENT_TIMEOUT_SECONDS:-}
+      # Set a token when using profiles, even on a shared computer with a local port.
       # AI clients send this as "Authorization: Bearer <token>". At least 16 characters.
       MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}
       # true: the model can never change NiFi, whatever the AI client asks.

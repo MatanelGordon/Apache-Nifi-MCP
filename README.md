@@ -195,11 +195,13 @@ Give each profile a unique name and list each field only once. Give each profile
 
 The AI client sees the profile names and optional labels in the tool description. Use a single line of visible text for each. Names cannot have surrounding spaces or be `__proto__`. Keep secrets out of both. Progress and answers start with the profile name, such as `Profile prod: Step 1: overview`. Only the words of the request count when checking which components may be changed.
 
-**Anyone who can call this server can use every profile** ([ADR-0007](.adr/0007-named-nifi-profiles.md)). Give each NiFi user only the permissions it needs. Set `MCP_REQUIRE_PROFILES=true` to accept only profiles. This removes the address and login fields from the tool and refuses calls that send them. Otherwise explicit logins still work. With neither setting, the tool has its original five fields.
+**Anyone who can call this server can use every profile** ([ADR-0007](.adr/0007-named-nifi-profiles.md)). Give each NiFi user only the permissions it needs. For HTTP, set `MCP_AUTH_TOKEN` even on localhost. Without it, any local user or process that can reach the port can use the saved logins. The HTTP server lists the profiles at startup and warns if the token is missing.
+
+Set `MCP_REQUIRE_PROFILES=true` to accept only profiles. This removes the address and login fields from the tool and refuses calls that send them. Otherwise explicit logins still work. With neither setting, the tool has its original five fields.
 
 ### Docker Compose with a secret
 
-For the file above, put the production password in a file outside the repository. Set `NIFI_PROD_PASSWORD_FILE` to its path on the host and `NIFI_TEST_PASSWORD` to the test password in the environment of Docker Compose. Save this as `docker-compose.override.yml` next to `docker-compose.yml` and run `docker compose up -d`.
+For the file above, put the production password in a file outside the repository. Set `NIFI_PROD_PASSWORD_FILE` to its path on the host and `NIFI_TEST_PASSWORD` to the test password in the environment of Docker Compose. Set `MCP_AUTH_TOKEN` to a random token of at least 16 characters and [configure the AI client](#3-connect-your-ai-client) to send it. Save this as `docker-compose.override.yml` next to `docker-compose.yml` and run `docker compose up -d`.
 
 ```yaml
 services:
@@ -207,6 +209,7 @@ services:
     environment:
       NIFI_PROFILES_FILE: /config/profiles.json
       MCP_REQUIRE_PROFILES: "true"
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:?Set MCP_AUTH_TOKEN for access to saved logins}
       NIFI_VERIFY_TLS: "true"
       NIFI_TEST_PASSWORD: ${NIFI_TEST_PASSWORD}
     volumes:
@@ -251,7 +254,7 @@ All are environment variables. Only `VLLM_URL` is required, and Docker Compose s
 
 Settings that are on or off take `true`, `false`, `1`, `0`, `yes`, `no`, `on` or `off`. A wrong value stops the server at start, with a message that names it. `MCP_TOKEN` of earlier versions is refused: set `MCP_AUTH_TOKEN` instead.
 
-The server itself speaks plain HTTP. If others reach it over a network, publish the port to them, put it behind a proxy with HTTPS, and set `MCP_AUTH_TOKEN` and `TRUST_PROXY=true`. This applies to profiles too. The endpoint refuses requests from browsers. When the server listens on an address other than `localhost`, `127.0.0.1` or `::1` without `MCP_AUTH_TOKEN`, it prints a warning at start. Inside Docker it always listens on `0.0.0.0`, so the warning appears there too; with `docker-compose.yml` as it is, the port is published on `127.0.0.1` only, and nobody else can reach it.
+The server itself speaks plain HTTP. If others reach it over a network, publish the port to them, put it behind a proxy with HTTPS, and set `MCP_AUTH_TOKEN` and `TRUST_PROXY=true`. This applies to profiles too. The endpoint refuses requests from browsers. Without `MCP_AUTH_TOKEN`, the server warns at startup if profiles are configured or it listens outside the loopback interface. Inside Docker it listens on `0.0.0.0`. The default Compose file publishes the port on `127.0.0.1` only.
 
 ## The tools of the model
 

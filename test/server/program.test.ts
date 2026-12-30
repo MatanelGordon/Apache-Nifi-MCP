@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
@@ -20,6 +21,23 @@ describe('the server program', () => {
 		expect(server.output()).not.toContain('a-test-token-of-length');
 		server.process.kill('SIGTERM');
 		expect(await server.exit).toBe(0);
+	});
+
+	it.each([false, true])('names the profiles and warns even on localhost unless a token is set (token: %s)', async token => {
+		const NIFI_PROFILES_FILE = path.join(resources.tempDir(), 'profiles.json');
+		const login = { url: 'https://private.example.com', username: 'operator', passwordEnv: 'TEST_PASSWORD' };
+		writeFileSync(NIFI_PROFILES_FILE, JSON.stringify({ profiles: { prod: login, test: login } }));
+		const server = start({
+			PORT: '0', VLLM_URL: 'http://vllm.internal:8000/v1', NIFI_PROFILES_FILE, TEST_PASSWORD: 'only-for-the-test',
+			MCP_AUTH_TOKEN: token ? 'a-test-token-of-length' : '',
+		});
+		await expect.poll(server.output, { timeout: 30_000 }).toContain('The model is reached at');
+		if (token) expect(server.errors()).not.toContain('Warning:');
+		else expect(server.errors()).toMatch(/Warning: .*without MCP_AUTH_TOKEN.*anyone.*prod, test/i);
+		expect(server.output()).toContain('NiFi profiles: prod, test');
+		for (const value of [login.url, login.username, login.passwordEnv, 'only-for-the-test', 'a-test-token-of-length']) {
+			expect(server.output() + server.errors()).not.toContain(value);
+		}
 	});
 
 	it('explains wrong settings instead of showing a stack trace', async () => {

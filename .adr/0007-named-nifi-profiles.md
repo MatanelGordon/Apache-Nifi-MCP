@@ -19,7 +19,8 @@ file at startup. The AI client sees the names and labels and sends a name.
 ## Consequences
 
 - Anyone allowed to call the tool can use all configured profiles. Use separate
-  servers for callers who need different access.
+  servers for callers who need different access. The HTTP server warns about
+  saved logins without `MCP_AUTH_TOKEN`, even on localhost. It still starts.
 - A missing password stops startup. A new password takes effect on restart.
 - The connection cache still uses the address, username and password hash.
   Analyses still belong to the NiFi and user, even under another profile name.
