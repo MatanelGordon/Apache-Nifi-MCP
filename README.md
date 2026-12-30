@@ -140,9 +140,11 @@ Before each call to the model, the server checks how much room the messages take
 
 When the history grows too long, it replaces long older results, oldest first, with a line naming the tool and how many characters it left out. Short results stay intact. The notice distinguishes a failed read from one the model can repeat for details. For a change, the notice says whether the server recorded it and warns the model against repeating a recorded change. The server keeps the latest step in full when it can, cutting the longest result first if it must. While tools are available, the model gets at least the first 2,000 characters of each result in the latest step, or the whole result if shorter.
 
-If even that takes too much room, the model has to answer with what it found, without calling more tools. For that last answer the server removes empty replies and retry prompts. It leaves out whole steps, oldest first, before cutting the latest results further. It tells the model how many steps are missing and, if none fit, that no results are available. The list of changes still comes from the full log.
+If even that takes too much room, the server asks for a final answer without tools. It removes empty replies and retry prompts, then leaves out whole steps, oldest first, before cutting the latest results further. It tells the model how many steps are missing and when no results fit.
 
-Lists of ids and names in different scripts can take more tokens than the estimate. If the model server refuses a question because the context is too long, the agent tries once more without tools, aiming for half the estimated size of the refused messages. It keeps the instructions and request. If even the smallest final question fails, ask for less at a time or increase the model's context length.
+The model is asked to say what it could find out and what is left undone. Its answer can be incomplete if it sees only part of a result or no results at all. The server still adds the full list of changes. Ask for less at a time, or raise `AGENT_CONTEXT_TOKENS` if the model has room.
+
+Lists of ids and names in different scripts can take more tokens than the estimate. If the model server refuses a question because the context is too long, the agent can try once more without tools. It aims for half the estimated size of the refused messages, keeping the instructions, request and final question. If the request still fails, ask for less at a time or increase the model's context length.
 
 ## Who decides about changes
 
@@ -175,7 +177,7 @@ All are environment variables. Only `VLLM_URL` is required, and Docker Compose s
 | `VLLM_URL` | `http://host.docker.internal:8000/v1` with Docker Compose. Required otherwise | The OpenAI-compatible API of vLLM, ending in `/v1`. `http://` or `https://`, without a login in it |
 | `VLLM_TOKEN` | | The `--api-key` of vLLM, sent as `Authorization: Bearer` |
 | `VLLM_MODEL` | The first model vLLM serves | The model to use |
-| `AGENT_MAX_STEPS` | `30` | Rounds of tool calls for one request, 1 to 200. Then the model answers with what it found, and says what is left undone |
+| `AGENT_MAX_STEPS` | `30` | Rounds of tool calls for one request, 1 to 200. Then the server asks for a [final answer](#long-requests) with what is known and what is left undone |
 | `AGENT_CONTEXT_TOKENS` | `16384` | Budget for the [messages sent to the model](#long-requests), in tokens. A whole number of at least 4096. The limit applies even when unset. Raise it for a larger model context. The server estimates one token per two UTF-8 bytes. Leave room below `--max-model-len` for the tool descriptions, the answer and errors in the estimate |
 | `AGENT_TIMEOUT_SECONDS` | `600` | The longest time one call may take, up to 86400. Then it stops and says so |
 | `MCP_AUTH_TOKEN` | | A token of at least 16 characters. AI clients then send `Authorization: Bearer <token>` with every request. Only over HTTP |
