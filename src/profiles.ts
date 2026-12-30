@@ -7,9 +7,10 @@ export interface Profile {
 	readonly login: NiFiLogin;
 }
 
-// Names and labels are printed in instructions and answers that a person may rely on.
-const publicText = z.string().min(1).regex(/^[^\p{Cc}\p{Default_Ignorable_Code_Point}\u2028\u2029]+$/u,
-	'use one line without control or invisible characters');
+// The tool description separates names with commas and puts labels in parentheses.
+const PROFILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const label = z.string().regex(/^[^\p{Cc}\p{Default_Ignorable_Code_Point}\u2028\u2029]+$/u,
+	'use one line without control or invisible characters').trim().min(1).max(100);
 
 const profile = z.strictObject({
 	url: z.url({ protocol: /^https?$/, error: 'must be an http:// or https:// address' }).max(2000)
@@ -20,7 +21,7 @@ const profile = z.strictObject({
 	username: z.string().trim().min(1).max(500),
 	passwordEnv: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'must name an environment variable').optional(),
 	passwordFile: z.string().trim().min(1).optional(),
-	label: publicText.trim().min(1).optional(),
+	label: label.optional(),
 }).refine(value => (value.passwordEnv === undefined) !== (value.passwordFile === undefined),
 	'give exactly one of passwordEnv and passwordFile');
 
@@ -28,9 +29,9 @@ const file = z.strictObject({
 	// Zod skips __proto__ when parsing a record. Check all keys before it can drop a profile.
 	profiles: z.preprocess((value, context) => {
 		if (value && typeof value === 'object') {
-			const invalid = Object.keys(value).some(name => name === '__proto__' || name !== name.trim() || !publicText.safeParse(name).success);
+			const invalid = Object.keys(value).some(name => !PROFILE_NAME.test(name));
 			if (invalid) {
-				context.addIssue({ code: 'custom', message: 'use a visible profile name without surrounding spaces, control characters or the reserved name __proto__' });
+				context.addIssue({ code: 'custom', message: 'use a profile name of 1 to 64 characters. Start with A-Z, a-z or 0-9. Dots, dashes and underscores may follow.' });
 				return z.NEVER;
 			}
 		}

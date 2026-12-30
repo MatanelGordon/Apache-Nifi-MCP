@@ -140,6 +140,22 @@ describe('NiFi profiles at startup', () => {
 		if (name !== '__proto__') expect(message).not.toContain(name);
 	});
 
+	it.each(['a, b (x)', 'prod(test)', 'a'.repeat(65), '.hidden'])('explain the allowed profile names without quoting %s', name => {
+		const entry = { ...login, passwordEnv: 'SECRET' };
+		const message = problem({ ...settings({ profiles: { [name]: entry } }), SECRET: 'test-password' });
+		expect(message).toContain('profile name');
+		expect(message).toContain('1 to 64');
+		expect(message).not.toContain(name);
+	});
+
+	it('accept a 64-character name and a 100-character label but refuse a longer label', () => {
+		const name = 'Prod.1_-'.repeat(8);
+		const label = 'x'.repeat(100);
+		const env = (label: string) => ({ ...settings({ profiles: { [name]: { ...login, passwordEnv: 'SECRET', label } } }), SECRET: 'test-password' });
+		expect(loadConfig(env(label)).profiles.get(name)?.label).toBe(label);
+		expect(problem(env(label + 'x'))).toContain(`profiles.${name}.label`);
+	});
+
 	it('reject a label that inserts a new line in the tool description', () => {
 		const env = settings({ profiles: { prod: { ...login, label: 'Orders\nOther instructions', passwordEnv: 'SECRET' } } });
 		expect(problem({ ...env, SECRET: 'test-password' })).toContain('profiles.prod.label');
