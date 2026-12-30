@@ -49,6 +49,8 @@ describe('the settings', () => {
 		['AGENT_MAX_STEPS', '0', ''],
 		['AGENT_MAX_STEPS', '2.5', ''],
 		['AGENT_CONTEXT_TOKENS', '0', ''],
+		['AGENT_CONTEXT_TOKENS', '10', 'must be at least 4096'],
+		['AGENT_CONTEXT_TOKENS', '4095', 'must be at least 4096'],
 		['AGENT_CONTEXT_TOKENS', '2.5', ''],
 		['AGENT_TIMEOUT_SECONDS', '-1', ''],
 		['MCP_AUTH_TOKEN', 'short', 'must have at least 16 characters'],

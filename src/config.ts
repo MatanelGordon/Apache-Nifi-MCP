@@ -28,7 +28,8 @@ const current = z.object({
 	VLLM_TOKEN: z.string().trim().optional(),
 	VLLM_MODEL: z.string().trim().optional(),
 	AGENT_MAX_STEPS: z.coerce.number().int().min(1).max(MAX_STEPS).default(30),
-	AGENT_CONTEXT_TOKENS: z.coerce.number().int().positive().default(16_384),
+	// Leave room for the longest plain ASCII request. The loop checks the actual size in every language.
+	AGENT_CONTEXT_TOKENS: z.coerce.number().int().min(4096, 'must be at least 4096 to fit the instructions, request and final question').default(16_384),
 	AGENT_TIMEOUT_SECONDS: z.coerce.number().positive().max(MAX_TIMEOUT_SECONDS).default(600),
 	MCP_AUTH_TOKEN: z.string().trim().min(MIN_TOKEN_LENGTH, `must have at least ${MIN_TOKEN_LENGTH} characters`).optional(),
 	MCP_READ_ONLY: flag.default(false),

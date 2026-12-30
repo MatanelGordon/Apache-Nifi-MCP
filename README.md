@@ -176,7 +176,7 @@ All are environment variables. Only `VLLM_URL` is required, and Docker Compose s
 | `VLLM_TOKEN` | | The `--api-key` of vLLM, sent as `Authorization: Bearer` |
 | `VLLM_MODEL` | The first model vLLM serves | The model to use |
 | `AGENT_MAX_STEPS` | `30` | Rounds of tool calls for one request, 1 to 200. Then the model answers with what it found, and says what is left undone |
-| `AGENT_CONTEXT_TOKENS` | `16384` | Budget for the [messages sent to the model](#long-requests), in tokens. A positive whole number. The server estimates one token per two UTF-8 bytes. Leave room below `--max-model-len` for the tool descriptions, the answer and errors in the estimate |
+| `AGENT_CONTEXT_TOKENS` | `16384` | Budget for the [messages sent to the model](#long-requests), in tokens. A whole number of at least 4096. The limit applies even when unset. Raise it for a larger model context. The server estimates one token per two UTF-8 bytes. Leave room below `--max-model-len` for the tool descriptions, the answer and errors in the estimate |
 | `AGENT_TIMEOUT_SECONDS` | `600` | The longest time one call may take, up to 86400. Then it stops and says so |
 | `MCP_AUTH_TOKEN` | | A token of at least 16 characters. AI clients then send `Authorization: Bearer <token>` with every request. Only over HTTP |
 | `MCP_READ_ONLY` | `false` | `true`: the model can never change NiFi, whatever the AI client asks |
@@ -250,7 +250,7 @@ vLLM and its model have to be there as well. The server talks to your NiFi and t
 | “The model server … refused the request (HTTP 400)” about tool choice | Start vLLM with `--enable-auto-tool-choice` and a `--tool-call-parser` |
 | “took longer than … and was stopped” | Ask for less at a time, or raise `AGENT_TIMEOUT_SECONDS` |
 | “Send the token of MCP_AUTH_TOKEN” | The AI client has to send `Authorization: Bearer <token>` |
-| Answers that miss the point, or tools called wrongly | The model is too weak for tool calling, or its context too short. Try a larger model, or more `--max-model-len` |
+| Answers that miss the point, or tools called wrongly | The model is too weak for tool calling, or its context too short. Try a larger model, or more `--max-model-len`. If older details are missing and the model has room, raise `AGENT_CONTEXT_TOKENS` too |
 
 ## Development
 

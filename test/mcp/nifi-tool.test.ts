@@ -38,7 +38,7 @@ describe('the nifi tool', () => {
 	});
 
 	it('keeps the change log when the final answer has no room for the tool round', async () => {
-		const request = 'Create a group Archive';
+		const request = 'Create a group Archive. ' + '文'.repeat(2400);
 		const tokens = estimateTokens([{ role: 'system', content: systemPrompt('allowed') }, { role: 'user', content: request }]) + 250;
 		const { nifi, vllm, ai, input } = await setUp({ AGENT_CONTEXT_TOKENS: String(tokens) }, [
 			{ calls: [{ name: 'create_group', id: 'a'.repeat(500), arguments: { name: 'Archive' } }] },
@@ -90,15 +90,15 @@ describe('the nifi tool', () => {
 
 	describe('fails in plain words', () => {
 		it('when even the request does not fit, without sending it to the model', async () => {
-			const { vllm, ai, input } = await setUp({ AGENT_CONTEXT_TOKENS: '10' });
-			const answer = await ai.ask(input());
+			const { vllm, ai, input } = await setUp({ AGENT_CONTEXT_TOKENS: '4096' });
+			const answer = await ai.ask(input({ request: '文'.repeat(MAX_REQUEST_LENGTH) }));
 			expect(answer.isError).toBe(true);
 			expect(answer.text).toContain('Shorten the request or raise AGENT_CONTEXT_TOKENS.');
 			expect(vllm.requests).toEqual([]);
 		});
 
 		it('before a change when the request fits but the final instruction cannot', async () => {
-			const request = 'Create a group Archive';
+			const request = 'Create a group Archive. ' + '文'.repeat(2400);
 			const tokens = estimateTokens([{ role: 'system', content: systemPrompt('allowed') }, { role: 'user', content: request }]);
 			const { nifi, vllm, ai, input } = await setUp({ AGENT_CONTEXT_TOKENS: String(tokens) }, [
 				{ calls: [{ name: 'create_group', arguments: { name: 'Archive' } }] },
@@ -176,8 +176,8 @@ describe('the nifi tool', () => {
 	});
 
 	it('takes a request of the longest length', async () => {
-		const { ai, input } = await setUp({}, [{ text: 'Long.' }]);
-		expect((await ai.ask(input({ request: 'x'.repeat(MAX_REQUEST_LENGTH) }))).isError).toBe(false);
+		const { ai, input } = await setUp({ AGENT_CONTEXT_TOKENS: '4096' }, [{ text: 'Long.' }]);
+		expect((await ai.ask(input({ request: 'x'.repeat(MAX_REQUEST_LENGTH), allow_changes: true }))).isError).toBe(false);
 	});
 
 	it('stops working when the client cancels the call', async () => {

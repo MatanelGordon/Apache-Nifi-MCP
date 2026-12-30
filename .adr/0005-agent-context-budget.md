@@ -4,7 +4,9 @@ Thirty steps can leave the model with 480,000 characters of tool results even
 when each result is cut at 16,000 characters. Before each call, including the last
 one without tools, the server fits the messages into `AGENT_CONTEXT_TOKENS`.
 The default of 16,384 leaves half of the 32k context in the example for the tool
-descriptions, the answer and errors in the estimate.
+descriptions, the answer and errors in the estimate. The minimum of 4,096 fits
+the instructions, a 4,000-character ASCII request and the final prompt. A request
+with multibyte characters can need more. Raise the budget for larger contexts.
 
 **Status:** accepted
 
