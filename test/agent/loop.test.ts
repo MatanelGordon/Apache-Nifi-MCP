@@ -201,6 +201,32 @@ describe('the agent', () => {
 		expect(run.context.changes.lines()).toEqual(outcome === 'refused' || outcome === 'failed' ? [] : ['Stopped Deliver.']);
 	});
 
+	it('keeps a short error and a new id when a longer failed read can be omitted', async () => {
+		const reason = 'NiFi refused to stop the processor “Deliver” (HTTP 409). Nothing was changed. '.padEnd(169, 'x');
+		const stop = defineTool({
+			name: 'stop', description: 'Stops.', input: {}, changesNiFi: true,
+			run: async () => { throw new ChangeError(reason); },
+		});
+		const done = 'Done: Created group “Archive” in '.padEnd(130, 'x') + ' id 12345678-1234-1234-1234-123456789012';
+		const change = defineTool({
+			name: 'change', description: 'Changes.', input: {}, changesNiFi: true,
+			run: async (_, context) => {
+				context.changes.record(done);
+				return done;
+			},
+		});
+		const { run, vllm } = await setUp([
+			{ calls: [{ name: 'stop' }, { name: 'change' }, { name: 'fail' }] },
+			{ calls: [{ name: 'echo', arguments: { text: 'a', times: 4000 } }] },
+			{ text: 'Finished.' },
+		], { tools: [stop, change, failing(new ChangeError('x'.repeat(5000))), echo], changeScope: 'any', contextTokens: 3500 });
+		await runAgent(run);
+		const [error, created, failed] = toolResults(vllm.requests[2]);
+		expect(error).toBe(`Error: ${reason}`);
+		expect(created).toBe(done);
+		expect(failed).toContain('Read failed');
+	});
+
 	it.each([1, 5])('recovers once from a context length refusal without running tools again (step limit %i)', async maxSteps => {
 		const { run, vllm } = await setUp([
 			() => {

@@ -136,11 +136,11 @@ export async function callTool(tools: readonly AgentTool[], call: ToolCall, cont
 
 async function runTool(tools: readonly AgentTool[], call: ToolCall, context: ToolContext, scope: RequestScope) {
 	const tool = tools.find(candidate => candidate.name === call.function.name);
-	if (!tool) return toolResult(call, `Error: there is no tool called “${call.function.name}”. The tools are: ${tools.map(candidate => candidate.name).join(', ')}.`);
+	if (!tool) return toolResult(call, `Error: there is no tool called “${call.function.name}”. The tools are: ${tools.map(candidate => candidate.name).join(', ')}.`, 'Unknown tool. Choose a listed tool.');
 	const before = context.changes.lines().length;
 	const answer = (content: string, failed = false) => {
-		const change = tool.changesNiFi ? changeNotice(context.changes.lines().length > before, failed) : undefined;
-		return toolResult(call, content, change);
+		if (tool.changesNiFi) return toolResult(call, content, changeNotice(context.changes.lines().length > before, failed));
+		return toolResult(call, content, failed ? 'Read failed. Check the call before trying again.' : undefined);
 	};
 	const args = parseArguments(call.function.arguments);
 	if (args === undefined) return answer(`Error: the arguments of ${tool.name} are not a JSON object. ${fieldsOf(tool)}`, true);

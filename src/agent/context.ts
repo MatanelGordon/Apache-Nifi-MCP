@@ -3,10 +3,10 @@ import type { ChatMessage, ToolCall } from './llm.js';
 // Lists of NiFi ids take about twice as many tokens as English prose of the same length.
 const BYTES_PER_TOKEN = 2;
 const MIN_RECENT_CHARS = 2000;
-const RECALL = 'Call it again if needed for a read. Do not repeat a change.';
+const RECALL = 'Call it again if needed for a read.';
 
 // A NiFi result can itself contain the text of a notice. Only trust notices we made.
-const details = new WeakMap<ChatMessage, { total: number; shown: number; change: string | undefined }>();
+const details = new WeakMap<ChatMessage, { total: number; shown: number; outcome: string | undefined }>();
 type Result = Extract<ChatMessage, { role: 'tool' }>;
 
 /** Small models lose track of the request behind longer results. */
@@ -18,7 +18,7 @@ function cutNotice(total: number, shown: number, advice: string): string {
 
 function shortened(message: Result, total: number, shown: number, notice: string): Result {
 	const result = { ...message, content: message.content.slice(0, shown) + notice };
-	details.set(result, { total, shown, change: details.get(message)?.change });
+	details.set(result, { total, shown, outcome: details.get(message)?.outcome });
 	return result;
 }
 
@@ -29,11 +29,11 @@ function cut(message: Result, total: number, limit: number, advice: string): Res
 }
 
 /** Apply the per-result limit before adding a tool answer to the history. */
-export function toolResult(call: ToolCall, content: string, change?: string): Result {
+export function toolResult(call: ToolCall, content: string, outcome?: string): Result {
 	const message: Result = { role: 'tool', tool_call_id: call.id, name: call.function.name, content };
-	if (change) details.set(message, { total: content.length, shown: content.length, change });
+	if (outcome) details.set(message, { total: content.length, shown: content.length, outcome });
 	if (content.length <= MAX_RESULT_CHARS) return message;
-	const advice = change ?? 'Ask for less, such as a smaller group, a narrower search or fewer rows.';
+	const advice = outcome ?? 'Ask for less, such as a smaller group, a narrower search or fewer rows.';
 	return cut(message, content.length, MAX_RESULT_CHARS, advice);
 }
 
@@ -79,10 +79,13 @@ export function compactHistory(messages: readonly ChatMessage[], tokens: number,
 		const { name, content } = message;
 		const previous = details.get(message);
 		const total = previous?.total ?? content.length;
-		const stub = `[Omitted ${total} characters from ${name.replace(/\s+/g, ' ')}. ${previous?.change ?? RECALL}]`;
-		if (Buffer.byteLength(content) <= Buffer.byteLength(stub)) continue;
+		const stub = `[Omitted ${total} characters from ${name.replace(/\s+/g, ' ')}. ${previous?.outcome ?? RECALL}]`;
+		// Keep short errors and ids. A notice in their place would save very little.
+		const size = Buffer.byteLength(content);
+		const notice = Buffer.byteLength(stub);
+		if (size < 4 * notice) continue;
 		history[index] = shortened(message, total, 0, stub);
-		excess -= Buffer.byteLength(content) - Buffer.byteLength(stub);
+		excess -= size - notice;
 		if (excess <= 0) return history;
 	}
 
@@ -96,7 +99,7 @@ export function compactHistory(messages: readonly ChatMessage[], tokens: number,
 		// Stop asking for more calls if the model could only read a fragment of the last answer.
 		const minimum = mode === 'tools' ? MIN_RECENT_CHARS : 1;
 		if (available <= minimum) continue;
-		const advice = previous?.change ?? 'Ask for less.';
+		const advice = previous?.outcome ?? 'Ask for less.';
 		const size = Buffer.byteLength(message.content);
 		const room = size - excess - Buffer.byteLength(cutNotice(total, available, advice));
 		// Round the minimum up if it falls in the middle of a character.
