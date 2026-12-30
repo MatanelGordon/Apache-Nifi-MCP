@@ -59,6 +59,8 @@ const DEFAULT_RETRY_DELAYS_MS = [1000, 3000];
 const MAX_RETRY_AFTER_MS = 30_000;
 const MAX_QUOTED_ERROR = 300;
 const UNAUTHORIZED = new Set([401, 403]);
+// A bad setting can also mention max_model_len. Only a length refusal calls for a smaller prompt.
+const CONTEXT_LENGTH = /maximum context length|context[_ ]length[_ ]exceeded|(?:longer than|exceeds?) (?:the )?(?:maximum model length|max_model_len)/i;
 const NEVER = new AbortController().signal;
 
 const completion = z.object({
@@ -129,7 +131,7 @@ export function createLlm(options: LlmOptions): Llm {
 			return { kind: 'fail', error: failure(`The model server at ${address} has no ${path} (HTTP 404)${said}. VLLM_URL usually ends in /v1, such as http://vllm:8000/v1.`) };
 		}
 		const refusal = safe(`The model server at ${address} refused the request (HTTP ${response.status})${said}.`);
-		if (path === '/chat/completions' && response.status === 400 && /maximum context length|context[_ ]length[_ ]exceeded|max_model_len/i.test(text)) {
+		if (path === '/chat/completions' && response.status === 400 && CONTEXT_LENGTH.test(text)) {
 			return { kind: 'fail', error: new ContextLengthError(`${refusal} Ask for less at a time or increase the model's context length.`) };
 		}
 		return { kind: 'fail', error: new LlmError(refusal) };
