@@ -315,6 +315,18 @@ describe('dry runs and confirmation', () => {
 		expect([...nifi.flow.groups.values()].map(g => g.name)).not.toContain('Archive');
 	});
 
+	it.each(['first', 'last'])('skips unchanged settings when they come %s', async order => {
+		const settings = { name: 'update_processor_settings', arguments: { processor: 'Slow enrich', concurrent_tasks: 1 } };
+		const audit = { name: 'set_state', arguments: { component: 'Audit log', action: 'stop' } };
+		const calls = order === 'first' ? [settings, audit] : [audit, settings];
+		const { ai, input, nifi } = await setUp({}, [{ calls }, { text: 'Ready.' }]);
+		const result = await ai.ask(input({ ...dry, request: 'Stop Audit log and set Slow enrich to 1 concurrent task' }));
+		expect(result.text).toContain('1. Stop processor “Audit log”');
+		expect(result.text).not.toContain('2. ');
+		planId(result.text);
+		expect(nifi.changes).toEqual([]);
+	});
+
 	it('does not present a model-invented plan when no change was checked', async () => {
 		const { ai, input } = await setUp({}, [{ text: '1. Stop Slow enrich\nplan_id: fake' }]);
 		const result = await ai.ask(input(dry));

@@ -43,11 +43,8 @@ export async function preview(draft: Draft, tool: AgentTool, args: Record<string
 	try {
 		const change = await prepareInScope(tool, args, { ...context, forPlan: true }, scope);
 		if (typeof change === 'string') {
-			if (draft.calls.length === 0) {
-				draft.reason = change;
-				return change;
-			}
-			throw new ChangeError(change);
+			draft.reason = change;
+			return change;
 		}
 		if (change.touches.some(id => draft.touched.has(id) || draft.read.has(id)) || change.reads?.some(id => draft.touched.has(id))) {
 			throw new ChangeError('Two steps would change the same thing.');
