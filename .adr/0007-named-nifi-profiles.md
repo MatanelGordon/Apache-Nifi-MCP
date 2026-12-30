@@ -24,5 +24,6 @@ file at startup. The AI client sees the names and labels and sends a name.
 - A missing password stops startup. A new password takes effect on restart.
 - The connection cache still uses the address, username and password hash.
   Analyses still belong to the NiFi and user, even under another profile name.
+- The tool listing omits the NiFi address. Answers and errors can reveal it.
 - The profile name goes into progress and answers. It stays out of the request
   used to check which changes are allowed (ADR-0003).
