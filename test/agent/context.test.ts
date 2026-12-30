@@ -82,7 +82,7 @@ describe('the context budget', () => {
 			...start, ...step(['find', 'a'.repeat(2000)]), ...step(['overview', 'c'.repeat(1000)], ['query', 'b'.repeat(4000)]),
 			{ role: 'assistant', content: '' }, { role: 'user', content: 'Please answer.' },
 		] as const;
-		const history = fit(messages, 1400);
+		const history = fit(messages, 2100);
 		expect(history[3]?.content).toContain('2000 characters from find');
 		expect(history[5]).toEqual(messages[5]);
 		expect(history[6]?.content).toMatch(/^b+\n\n\[Cut: the result has 4000 characters and only the first \d+ are shown\./);
@@ -98,7 +98,7 @@ describe('the context budget', () => {
 	});
 
 	it('keeps Unicode characters whole when cutting to the message budget', () => {
-		const cut = (text: string) => fit([...start, ...step(['find', text])], 1000)[3]?.content ?? '';
+		const cut = (text: string) => fit([...start, ...step(['find', text])], 1500)[3]?.content ?? '';
 		const boundary = cut('x'.repeat(5000)).indexOf('\n');
 		const prefix = 'x'.repeat(boundary - 1);
 		const result = cut((prefix + '🚚').padEnd(5000, 'y'));
@@ -115,10 +115,13 @@ describe('the context budget', () => {
 	});
 
 	it('cuts more than one result if necessary and signals when even the calls do not fit', () => {
-		const messages = [...start, ...step(['find', 'a'.repeat(3000)], ['query', 'b'.repeat(2000)])];
-		const history = fit(messages, 600);
+		const messages = [...start, ...step(['find', 'a'.repeat(3000)], ['query', 'b'.repeat(3000)])];
+		const history = fit(messages, 2400);
 		expect(history[3]?.content).toContain('[Cut:');
 		expect(history[4]?.content).toContain('[Cut:');
+		expect(history[3]?.content).toMatch(/^a{2000,}/);
+		expect(history[4]?.content).toMatch(/^b{2000,}/);
+		expect(compactHistory(messages, 2000)).toBeUndefined();
 		expect(compactHistory(messages, estimateTokens(start) + 1)).toBeUndefined();
 	});
 });

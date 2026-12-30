@@ -101,7 +101,7 @@ async function finalAnswer(run: AgentRun, messages: readonly ChatMessage[], limi
 	for (let start = 0; start <= rounds.length; start++) {
 		if (start < rounds.length && rounds[start]?.role !== 'assistant') continue;
 		const question = [...messages.slice(0, 2), ...rounds.slice(start), ...finalPrompt(run, limit, start < rounds.length)];
-		const history = compactHistory(question, budget);
+		const history = compactHistory(question, budget, 'final');
 		if (!history) continue;
 		if (start > 0 || rounds.length < messages.length - 2 || history !== question) run.onProgress?.(COMPACTED);
 		let reply;

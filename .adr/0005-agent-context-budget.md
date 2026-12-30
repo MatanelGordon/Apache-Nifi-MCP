@@ -23,7 +23,9 @@ descriptions, the answer and errors in the estimate.
   older results first with a line naming the tool and the number of characters
   omitted. A read can be repeated. A change that worked must never be repeated.
 - Keep all results of the latest step together. If they still take too much room,
-  cut the longest first and tell the model how much it sees.
+  cut the longest first and tell the model how much it sees. Stop offering
+  tools before any of these results would fall below 2,000 characters or a
+  shorter result would have to be cut.
 - When even the calls and notices take too much room, ask for the final answer
   without tools. Only then may whole steps be left out, oldest first, so that
   every call still has a result. The change log is separate and stays complete.

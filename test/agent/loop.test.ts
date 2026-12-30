@@ -188,7 +188,7 @@ describe('the agent', () => {
 			{ calls: [{ name: 'change' }] },
 			{ calls: [{ name: 'echo', arguments: { text: 'y', times: 1200 } }] },
 			{ text: 'Finished.' },
-		], { tools: [change, echo], request: outcome === 'refused' ? 'Stop Billing.' : 'Stop Deliver.', contextTokens: 1100 });
+		], { tools: [change, echo], request: outcome === 'refused' ? 'Stop Billing.' : 'Stop Deliver.', contextTokens: 1350 });
 		await runAgent(run);
 		const cut = toolResults(vllm.requests[1])[0];
 		const omitted = toolResults(vllm.requests[2])[0];
@@ -224,6 +224,20 @@ describe('the agent', () => {
 		expect(vllm.requests).toHaveLength(1);
 		await expect(runAgent(run)).rejects.toThrow('HTTP 400');
 		expect(vllm.requests).toHaveLength(3);
+	});
+
+	it('stops offering tools before a result of the latest step loses its useful prefix', async () => {
+		const read = { calls: [{ name: 'echo', arguments: { text: 'x', times: 5010 } }, { name: 'clock' }] };
+		const { run, vllm } = await setUp([read, read, read, read, read], { contextTokens: 1550 });
+		await runAgent(run);
+		const questions = vllm.requests.slice(1).filter(request => toolsOffered(request).length);
+		expect(questions.length).toBeGreaterThan(0);
+		for (const request of questions) {
+			const results = toolResults(request);
+			expect(results.at(-2)?.startsWith('x'.repeat(2000))).toBe(true);
+			expect(results.at(-1)).toBe('Noon');
+		}
+		expect(vllm.requests.at(-1)?.messages.at(-1)?.content).toContain('The context is full');
 	});
 
 	it('keeps each question within budget, including the last one without tools', async () => {

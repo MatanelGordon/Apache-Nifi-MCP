@@ -2,6 +2,7 @@ import type { ChatMessage, ToolCall } from './llm.js';
 
 // Lists of NiFi ids take about twice as many tokens as English prose of the same length.
 const BYTES_PER_TOKEN = 2;
+const MIN_RECENT_CHARS = 2000;
 const RECALL = 'Call it again if needed for a read. Do not repeat a change.';
 
 // A NiFi result can itself contain the text of a notice. Only trust notices we made.
@@ -61,7 +62,7 @@ export function estimateTokens(messages: readonly ChatMessage[]): number {
  * Change only result text, so each call still has its answer in the right place.
  * Returns the same history when it fits, or undefined when it is time to answer without tools.
  */
-export function compactHistory(messages: readonly ChatMessage[], tokens: number): readonly ChatMessage[] | undefined {
+export function compactHistory(messages: readonly ChatMessage[], tokens: number, mode: 'tools' | 'final' = 'tools'): readonly ChatMessage[] | undefined {
 	let excess = bytes(messages) - tokens * BYTES_PER_TOKEN;
 	if (excess <= 0) return messages;
 
@@ -92,10 +93,15 @@ export function compactHistory(messages: readonly ChatMessage[], tokens: number)
 		const previous = details.get(message);
 		const total = previous?.total ?? length;
 		const available = previous?.shown ?? length;
+		// Stop asking for more calls if the model could only read a fragment of the last answer.
+		const minimum = mode === 'tools' ? MIN_RECENT_CHARS : 1;
+		if (available <= minimum) continue;
 		const advice = previous?.change ?? 'Ask for less.';
 		const size = Buffer.byteLength(message.content);
 		const room = size - excess - Buffer.byteLength(cutNotice(total, available, advice));
-		const shown = Math.min(available, Math.max(1, prefixLength(message.content, room)));
+		// Round the minimum up if it falls in the middle of a character.
+		const floor = (message.content.codePointAt(minimum - 1) ?? 0) > 0xffff ? minimum + 1 : minimum;
+		const shown = Math.min(available, Math.max(floor, prefixLength(message.content, room)));
 		const result = cut(message, total, shown, advice);
 		if (Buffer.byteLength(result.content) >= size) continue;
 		history[index] = result;

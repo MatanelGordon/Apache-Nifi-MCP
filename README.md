@@ -138,7 +138,7 @@ When the client asks for progress, the server reports each step, such as `Step 3
 
 Before each call to the model, the server checks how much room the messages take. It always keeps the instructions and the original request. Before starting, it checks that these fit together with the instruction to give a final answer. If they do not, it asks you to shorten the request or raise `AGENT_CONTEXT_TOKENS` before it runs any tools.
 
-When the history grows too long, it replaces older results, oldest first, with a line naming the tool and how many characters it left out. The model can repeat a read if it needs the details. For a change, the notice says whether the server recorded it and warns the model against repeating a recorded change. The server keeps the latest step in full when it can, cutting the longest result first if it must.
+When the history grows too long, it replaces older results, oldest first, with a line naming the tool and how many characters it left out. The model can repeat a read if it needs the details. For a change, the notice says whether the server recorded it and warns the model against repeating a recorded change. The server keeps the latest step in full when it can, cutting the longest result first if it must. While tools are available, the model gets at least the first 2,000 characters of each result in the latest step, or the whole result if shorter.
 
 If even that takes too much room, the model has to answer with what it found, without calling more tools. For that last answer the server removes empty replies and retry prompts. It can then leave out whole tool steps, oldest first. If none fit, it tells the model that no results are available. The list of changes still comes from the full log.
 
