@@ -6,10 +6,10 @@ const address = z.url({ protocol: /^https?$/, error: 'must be the address of NiF
 	.describe('Address of NiFi as in the browser, such as https://nifi.example.com:8443/nifi');
 const user = z.string().max(500).describe('NiFi username. Empty for a NiFi without login.');
 const password = z.string().max(5000).describe('Password of that user. Empty for a NiFi without login.');
-const profile = z.string().trim().min(1).describe('Name of a NiFi profile on this server.');
+const profile = (error = 'Give a profile name.') => z.string({ error }).trim().min(1, error).describe('Name of a NiFi profile on this server.');
 
 const mixed = z.strictObject({
-	profile: profile.optional(),
+	profile: profile().optional(),
 	nifi: address.optional(),
 	user: user.optional(),
 	password: password.optional(),
@@ -25,7 +25,8 @@ export function loginInput(config: McpConfig) {
 	if (!config.profiles.size) return z.looseObject({ nifi: address, user: user.default(''), password: password.default('') });
 	if (config.mcp.requireProfiles) {
 		// An ordinary object would silently drop a login that the caller sent with the profile.
-		return z.strictObject({ profile }, { error: PROFILE_ONLY });
+		const hint = `Give a profile name. Choose one of: ${[...config.profiles.keys()].join(', ')}.`;
+		return z.strictObject({ profile: profile(hint) }, { error: PROFILE_ONLY });
 	}
 	return mixed;
 }

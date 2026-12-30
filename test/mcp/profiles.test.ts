@@ -119,6 +119,17 @@ describe('a NiFi profile', () => {
 		expect(vllm.calls).toEqual([]);
 	});
 
+	it('names the choices when a required profile is missing or blank', async () => {
+		const { ai, nifi, vllm } = await setUp(true);
+		for (const args of [{ request }, { request, profile: '  ' }]) {
+			const answer = await ai.ask(args);
+			expect(answer.isError).toBe(true);
+			expect(answer.text).toContain('Give a profile name. Choose one of: prod, other.');
+		}
+		expect(nifi.requests).toEqual([]);
+		expect(vllm.calls).toEqual([]);
+	});
+
 	it('refuses the old form of a call when a profile is required', async () => {
 		const { ai, nifi } = await setUp(true);
 		const answer = await ai.ask({ nifi: nifi.url, user: LOGIN.username, password: LOGIN.password, request });
