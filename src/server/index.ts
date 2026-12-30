@@ -1,9 +1,9 @@
 import { serve } from 'nifi-analyzer';
-import { APP_VERSION, loadConfig } from '../config.js';
+import { APP_VERSION, loadHttpConfig } from '../config.js';
 import { createApp } from './app.js';
 
 serve({
-	loadConfig,
+	loadConfig: loadHttpConfig,
 	createApp,
 	greeting: ({ mcp, vllm, profiles }, address) => [
 		`NiFi MCP ${APP_VERSION} is ready.`,

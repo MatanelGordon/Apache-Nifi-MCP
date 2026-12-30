@@ -22,7 +22,7 @@ describe('the settings', () => {
 			nifi: { verifyTls: false, caFile: undefined },
 			vllm: { url: VLLM_URL, token: undefined, model: undefined },
 			agent: { maxSteps: 30, timeoutMs: 600_000 },
-			mcp: { authToken: undefined, readOnly: false, requireProfiles: false, changeScope: 'named' },
+			mcp: { authToken: undefined, readOnly: false, requireProfiles: false, allowProfilesWithoutToken: false, changeScope: 'named' },
 		});
 	});
 
@@ -52,6 +52,7 @@ describe('the settings', () => {
 		['MCP_AUTH_TOKEN', 'short', 'must have at least 16 characters'],
 		['MCP_READ_ONLY', 'ture', ''],
 		['MCP_REQUIRE_PROFILES', 'sometimes', ''],
+		['MCP_ALLOW_PROFILES_WITHOUT_TOKEN', 'sometimes', ''],
 		['MCP_CHANGE_SCOPE', 'everything', 'must be named \\(the model changes only what the request names\\) or any'],
 		['PORT', '70000', ''],
 		['NIFI_VERIFY_TLS', 'maybe', ''],
@@ -69,7 +70,7 @@ describe('the settings', () => {
 	});
 
 	// Docker Compose passes a variable that is not set as empty text.
-	it.each(['PORT', 'VLLM_TOKEN', 'VLLM_MODEL', 'AGENT_MAX_STEPS', 'MCP_AUTH_TOKEN', 'MCP_READ_ONLY', 'MCP_CHANGE_SCOPE', 'MCP_REQUIRE_PROFILES', 'NIFI_PROFILES_FILE', 'MCP_TOKEN'])('take an empty %s as not set', name => {
+	it.each(['PORT', 'VLLM_TOKEN', 'VLLM_MODEL', 'AGENT_MAX_STEPS', 'MCP_AUTH_TOKEN', 'MCP_READ_ONLY', 'MCP_CHANGE_SCOPE', 'MCP_REQUIRE_PROFILES', 'MCP_ALLOW_PROFILES_WITHOUT_TOKEN', 'NIFI_PROFILES_FILE', 'MCP_TOKEN'])('take an empty %s as not set', name => {
 		expect(loadConfig({ VLLM_URL, [name]: ' ' })).toEqual(loadConfig({ VLLM_URL }));
 	});
 
@@ -79,7 +80,7 @@ describe('the settings', () => {
 		const setByImage = ['PORT', 'HOST', 'DATA_DIR'];
 		expect(setByImage.every(name => dockerfile.includes(` ${name}=`))).toBe(true);
 		expect(SETTING_NAMES.filter(name => !setByImage.includes(name) && !compose.includes(`${name}: \${${name}:-`))).toEqual([]);
-		expect(SETTING_NAMES).toEqual(expect.arrayContaining(['VLLM_URL', 'MCP_AUTH_TOKEN', 'MCP_READ_ONLY']));
+		expect(SETTING_NAMES).toEqual(expect.arrayContaining(['VLLM_URL', 'MCP_AUTH_TOKEN', 'MCP_READ_ONLY', 'MCP_ALLOW_PROFILES_WITHOUT_TOKEN']));
 	});
 
 	it('publish the port in Docker Compose to this computer only', () => {

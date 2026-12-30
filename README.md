@@ -195,13 +195,15 @@ Give each profile a unique name and list each field only once. Give each profile
 
 The tool description lists profile names and optional labels. Use 1 to 64 characters for a name. Start with an ASCII letter or digit. The rest can also include dots, dashes and underscores. Keep each label to one line of up to 100 visible characters. Keep secrets out of both. The description omits the NiFi address, but `overview` reports it and connection errors can name the host. Progress and answers start with the profile name, such as `Profile prod: Step 1: overview`. Only the words of the request count when checking which components may be changed.
 
-**Anyone who can call this server can use every profile** ([ADR-0007](.adr/0007-named-nifi-profiles.md)). Give each NiFi user only the permissions it needs. For HTTP, set `MCP_AUTH_TOKEN` even on localhost. Without it, any local user or process that can reach the port can use the saved logins. The HTTP server lists the profile names at startup. If the token is missing, it warns and still starts.
+**Anyone who can call this server can use every profile** ([ADR-0007](.adr/0007-named-nifi-profiles.md)). Give each NiFi user only the permissions it needs. With profiles configured, the HTTP server requires `MCP_AUTH_TOKEN` at startup, even on localhost. Stdio needs no token.
 
-Set `MCP_REQUIRE_PROFILES=true` to accept only profiles. This removes the address and login fields from the tool and refuses calls that send them. Otherwise explicit logins still work. With profiles configured, the tool refuses unknown fields even for an explicit login. With neither setting, the tool has its original five fields.
+The HTTP server lists the profile names at startup. To let it start without a token, set `MCP_ALLOW_PROFILES_WITHOUT_TOKEN=true`. The server then warns that anyone who can reach the port can use every saved login, including other users on the same computer.
+
+Set `MCP_REQUIRE_PROFILES=true` to accept only profiles. This removes the address and login fields from the tool and refuses calls that send them. Otherwise explicit logins still work. With profiles configured, the tool refuses unknown fields even for an explicit login. Without profiles, the tool has its original five fields.
 
 ### Docker Compose with a secret
 
-For the file above, put the production password in a file outside the repository. Set `NIFI_PROD_PASSWORD_FILE` to its path on the host and `NIFI_TEST_PASSWORD` to the test password in the environment of Docker Compose. Set `MCP_AUTH_TOKEN` to a random token of at least 16 characters and [configure the AI client](#3-connect-your-ai-client) to send it. Save this as `docker-compose.override.yml` next to `docker-compose.yml` and run `docker compose up -d`.
+For the file above, put the production password in a file outside the repository. Set `NIFI_PROD_PASSWORD_FILE` to its path on the host and `NIFI_TEST_PASSWORD` to the test password in the environment of Docker Compose. In the same environment, set `MCP_AUTH_TOKEN` to a random token of at least 16 characters and [configure the AI client](#3-connect-your-ai-client) to send it. This example requires the token even when the port is published only on localhost. Save this as `docker-compose.override.yml` next to `docker-compose.yml` and run `docker compose up -d`.
 
 ```yaml
 services:
@@ -228,7 +230,7 @@ The container's `node` user must be able to read both files. Compose makes the s
 
 ## Settings
 
-All are environment variables. Only `VLLM_URL` is required, and Docker Compose sets it for a vLLM on the same computer. With Docker Compose, put them into a file called `.env` next to `docker-compose.yml`. Empty means the default.
+All are environment variables. `VLLM_URL` is required, and Docker Compose sets it for a vLLM on the same computer. HTTP with profiles also requires a token by default. With Docker Compose, put them into a file called `.env` next to `docker-compose.yml`. Empty means the default.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -237,10 +239,11 @@ All are environment variables. Only `VLLM_URL` is required, and Docker Compose s
 | `VLLM_MODEL` | The first model vLLM serves | The model to use |
 | `AGENT_MAX_STEPS` | `30` | Rounds of tool calls for one request, 1 to 200. Then the model answers with what it found, and says what is left undone |
 | `AGENT_TIMEOUT_SECONDS` | `600` | The longest time one call may take, up to 86400. Then it stops and says so |
-| `MCP_AUTH_TOKEN` | | A token of at least 16 characters. AI clients then send `Authorization: Bearer <token>` with every request. Only over HTTP |
+| `MCP_AUTH_TOKEN` | | A token of at least 16 characters. Required by default for profiles over HTTP. AI clients send `Authorization: Bearer <token>` with every HTTP request |
 | `MCP_READ_ONLY` | `false` | `true`: the model can never change NiFi, whatever the AI client asks |
 | `NIFI_PROFILES_FILE` | | Path of the [profiles file](#named-nifi-profiles) on the server. In Docker, use the path inside the container |
 | `MCP_REQUIRE_PROFILES` | `false` | Require a profile for every call. Needs `NIFI_PROFILES_FILE` |
+| `MCP_ALLOW_PROFILES_WITHOUT_TOKEN` | `false` | Allow HTTP startup with profiles and no `MCP_AUTH_TOKEN`. Anyone who reaches the port can then use every profile |
 | `MCP_CHANGE_SCOPE` | `named` | `named`: a change may touch only what the request names (see [Who decides about changes](#who-decides-about-changes)). `any`: no such check |
 | `NIFI_MCP_PORT` | `3001` | With Docker Compose: the port on this computer |
 | `PORT`, `HOST` | `3001`, `127.0.0.1` | Without Docker: where the server listens. The image listens on `0.0.0.0` inside its container |
@@ -254,7 +257,7 @@ All are environment variables. Only `VLLM_URL` is required, and Docker Compose s
 
 Settings that are on or off take `true`, `false`, `1`, `0`, `yes`, `no`, `on` or `off`. A wrong value stops the server at start, with a message that names it. `MCP_TOKEN` of earlier versions is refused: set `MCP_AUTH_TOKEN` instead.
 
-The server itself speaks plain HTTP. If others reach it over a network, publish the port to them, put it behind a proxy with HTTPS, and set `MCP_AUTH_TOKEN` and `TRUST_PROXY=true`. This applies to profiles too. The endpoint refuses requests from browsers. Without `MCP_AUTH_TOKEN`, the server warns at startup if profiles are configured or it listens outside the loopback interface. Inside Docker it listens on `0.0.0.0`. The default Compose file publishes the port on `127.0.0.1` only.
+The server itself speaks plain HTTP. If others reach it over a network, publish the port to them, put it behind a proxy with HTTPS, and set `MCP_AUTH_TOKEN` and `TRUST_PROXY=true`. The endpoint refuses requests from browsers. With neither profiles nor a token, the server warns if it listens outside the loopback interface. Inside Docker it listens on `0.0.0.0`. The default Compose file publishes the port on `127.0.0.1` only. The same token rule for profiles applies in both cases.
 
 ## The tools of the model
 

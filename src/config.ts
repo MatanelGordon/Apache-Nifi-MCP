@@ -33,6 +33,7 @@ const current = z.object({
 	MCP_AUTH_TOKEN: z.string().trim().min(MIN_TOKEN_LENGTH, `must have at least ${MIN_TOKEN_LENGTH} characters`).optional(),
 	MCP_READ_ONLY: flag.default(false),
 	MCP_REQUIRE_PROFILES: flag.default(false),
+	MCP_ALLOW_PROFILES_WITHOUT_TOKEN: flag.default(false),
 	NIFI_PROFILES_FILE: z.string().trim().optional(),
 	MCP_CHANGE_SCOPE: z.enum(CHANGE_SCOPES, { error: 'must be named (the model changes only what the request names) or any' }).default('named'),
 });
@@ -63,7 +64,13 @@ export interface McpConfig {
 	readonly vllm: { readonly url: string; readonly token: string | undefined; readonly model: string | undefined };
 	readonly agent: { readonly maxSteps: number; readonly timeoutMs: number };
 	/** `changeScope`: whether a change must be named by the request (see `agent/scope.ts`). */
-	readonly mcp: { readonly authToken: string | undefined; readonly readOnly: boolean; readonly requireProfiles: boolean; readonly changeScope: ChangeScope };
+	readonly mcp: {
+		readonly authToken: string | undefined;
+		readonly readOnly: boolean;
+		readonly requireProfiles: boolean;
+		readonly allowProfilesWithoutToken: boolean;
+		readonly changeScope: ChangeScope;
+	};
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
@@ -85,6 +92,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
 		nifi: { verifyTls: base.nifi.verifyTls, caFile: base.nifi.caFile, localhostAddress: base.nifi.localhostAddress },
 		vllm: { url: own.VLLM_URL, token: own.VLLM_TOKEN, model: own.VLLM_MODEL },
 		agent: { maxSteps: own.AGENT_MAX_STEPS, timeoutMs: own.AGENT_TIMEOUT_SECONDS * 1000 },
-		mcp: { authToken: own.MCP_AUTH_TOKEN, readOnly: own.MCP_READ_ONLY, requireProfiles: own.MCP_REQUIRE_PROFILES, changeScope: own.MCP_CHANGE_SCOPE },
+		mcp: {
+			authToken: own.MCP_AUTH_TOKEN,
+			readOnly: own.MCP_READ_ONLY,
+			requireProfiles: own.MCP_REQUIRE_PROFILES,
+			allowProfilesWithoutToken: own.MCP_ALLOW_PROFILES_WITHOUT_TOKEN,
+			changeScope: own.MCP_CHANGE_SCOPE,
+		},
 	};
+}
+
+export function loadHttpConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
+	const config = loadConfig(env);
+	// Use the same rule on loopback. Inside Docker the server always listens on 0.0.0.0,
+	// whatever port the host publishes, and a token costs little.
+	if (config.profiles.size && !config.mcp.authToken && !config.mcp.allowProfilesWithoutToken) {
+		throw new Error('Invalid settings:\n  MCP_AUTH_TOKEN: set MCP_AUTH_TOKEN to use NiFi profiles over HTTP. '
+			+ 'Set MCP_ALLOW_PROFILES_WITHOUT_TOKEN=true only if anyone who can reach the port may use every profile.');
+	}
+	return config;
 }

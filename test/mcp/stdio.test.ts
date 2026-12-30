@@ -1,5 +1,5 @@
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -37,6 +37,19 @@ describe('the program for AI clients that start one', () => {
 		expect(await ai.ask({ nifi: nifi.url, ...{ user: LOGIN.username, password: LOGIN.password }, request: 'What is in the flow?' }))
 			.toEqual({ isError: false, text: 'A flow.\n\nNothing was changed in NiFi.' });
 		expect(vllm.calls.some(call => call.text.includes(LOGIN.password))).toBe(false);
+	});
+
+	it('starts with profiles without an HTTP token or a warning', async () => {
+		const NIFI_PROFILES_FILE = path.join(resources.tempDir(), 'profiles.json');
+		const prod = { url: 'https://nifi:8443', username: 'operator', passwordEnv: 'TEST_PASSWORD' };
+		writeFileSync(NIFI_PROFILES_FILE, JSON.stringify({ profiles: { prod } }));
+		const env = { ...FROM_SOURCE, VLLM_URL: 'http://127.0.0.1:9/v1', NIFI_PROFILES_FILE, TEST_PASSWORD: 'only-for-the-test' };
+		const program = startProgram(resources, PROGRAM, { root: PROJECT_ROOT, env });
+		program.process.stdin.write(`${JSON.stringify(INITIALIZE)}\n`);
+		await expect.poll(program.output, { timeout: 30_000 }).toContain('"serverInfo"');
+		program.process.stdin.end();
+		expect(await program.exit).toBe(0);
+		expect(program.errors()).not.toContain('Warning:');
 	});
 
 	it('explains what is missing instead of starting', async () => {

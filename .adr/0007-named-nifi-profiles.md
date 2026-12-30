@@ -19,8 +19,10 @@ file at startup. The AI client sees the names and labels and sends a name.
 ## Consequences
 
 - Anyone allowed to call the tool can use all configured profiles. Use separate
-  servers for callers who need different access. The HTTP server warns about
-  saved logins without `MCP_AUTH_TOKEN`, even on localhost. It still starts.
+  servers for callers who need different access. The HTTP server refuses to start
+  with profiles unless `MCP_AUTH_TOKEN` is set or the operator opts out with
+  `MCP_ALLOW_PROFILES_WITHOUT_TOKEN=true`. Without a token it then warns that
+  anyone who reaches the port can use every saved login.
 - Missing, blank or multiline passwords stop startup, as do passwords outside
   the range of 12 to 5000 characters. A new password takes effect on restart.
 - The connection cache still uses the address, username and password hash.
