@@ -134,7 +134,8 @@ describe('a NiFi profile', () => {
 		const { ai, nifi } = await setUp(true);
 		const answer = await ai.ask({ nifi: nifi.url, user: LOGIN.username, password: LOGIN.password, request });
 		expect(answer.isError).toBe(true);
-		expect(answer.text).toContain('profile');
+		expect(answer.text).toContain('Give a profile name. Choose one of: prod, other.');
+		expect(answer.text).toContain('leave out nifi, user and password');
 		expect(answer.text).not.toContain(LOGIN.password);
 		expect(nifi.requests).toEqual([]);
 	});
