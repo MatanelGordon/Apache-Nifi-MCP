@@ -12,6 +12,8 @@ const DEFAULT_PORT = '3001';
 /** Without MCP_AUTH_TOKEN anybody who reaches the port can use the server, so only this computer can by default. */
 const DEFAULT_HOST = '127.0.0.1';
 const MIN_TOKEN_LENGTH = 16;
+export const MAX_PLANS = 100;
+export const DEFAULT_PLANS_PER_USER = 20;
 const MAX_STEPS = 200;
 const MAX_TIMEOUT_SECONDS = 24 * 3600;
 
@@ -33,6 +35,7 @@ const current = z.object({
 	MCP_READ_ONLY: flag.default(false),
 	MCP_REQUIRE_PLAN: flag.default(false),
 	MCP_PLAN_TTL_MINUTES: z.coerce.number().int().min(1).max(1440).default(15),
+	MCP_PLANS_PER_USER: z.coerce.number().int().min(1).max(MAX_PLANS, `must not exceed the limit of ${MAX_PLANS} plans per process`).default(DEFAULT_PLANS_PER_USER),
 	MCP_CHANGE_SCOPE: z.enum(CHANGE_SCOPES, { error: 'must be named (the model changes only what the request names) or any' }).default('named'),
 });
 
@@ -67,6 +70,7 @@ export interface McpConfig {
 		readonly changeScope: ChangeScope;
 		readonly requirePlan: boolean;
 		readonly planTtlMs: number;
+		readonly plansPerUser: number;
 	};
 }
 
@@ -87,7 +91,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
 		agent: { maxSteps: own.AGENT_MAX_STEPS, timeoutMs: own.AGENT_TIMEOUT_SECONDS * 1000 },
 		mcp: {
 			authToken: own.MCP_AUTH_TOKEN, readOnly: own.MCP_READ_ONLY, changeScope: own.MCP_CHANGE_SCOPE,
-			requirePlan: own.MCP_REQUIRE_PLAN, planTtlMs: own.MCP_PLAN_TTL_MINUTES * 60_000,
+			requirePlan: own.MCP_REQUIRE_PLAN, planTtlMs: own.MCP_PLAN_TTL_MINUTES * 60_000, plansPerUser: own.MCP_PLANS_PER_USER,
 		},
 	};
 }

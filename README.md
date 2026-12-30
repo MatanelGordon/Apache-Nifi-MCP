@@ -173,7 +173,9 @@ Each step must work on the flow as it is now. For example, first plan and confir
 
 If any change fails its live check during the dry run, even the first, the server stops and gives no id. The model can correct an invalid action or port direction for the same target. An unresolved mistake leaves no plan. Repeated identical calls count once. Settings already in place need no confirmation.
 
-The server uses the supplied login or its cached connection. A failed sign-in leaves the plan available. Once signed in, the server takes the plan before checking the first step. It cannot be used again, even if execution fails. It expires after 15 minutes by default. Both calls must reach the same server process. It keeps at most 100 plans in memory and loses all plans on restart. The limit is shared across users. At capacity, another user’s dry run can evict your plan if it is the oldest. The stored arguments can include sensitive values supplied for parameters and processor settings. The plan does not keep the NiFi login password.
+The server uses the supplied login or its cached connection. A failed sign-in leaves the plan available. Once signed in, the server takes the plan before checking the first step. It cannot be used again, even if execution fails. It expires after 15 minutes by default.
+
+Both calls must reach the same server process. It keeps plans in memory and loses them on restart. By default you can keep 20 plans per NiFi address and username. At your limit, a new dry run removes your oldest plan first. If the process still holds 100 plans, it removes the oldest across all users. The stored arguments can include sensitive values supplied for parameters and processor settings. The plan does not keep the NiFi login password.
 
 ## Who decides about changes
 
@@ -212,6 +214,7 @@ All are environment variables. Only `VLLM_URL` is required, and Docker Compose s
 | `MCP_READ_ONLY` | `false` | `true`: the model can never change NiFi, whatever the AI client asks |
 | `MCP_REQUIRE_PLAN` | `false` | `true` requires a dry run and confirmation for changes. `MCP_READ_ONLY` always wins |
 | `MCP_PLAN_TTL_MINUTES` | `15` | How long a plan can be confirmed, in whole minutes from 1 to 1440 |
+| `MCP_PLANS_PER_USER` | `20` | Pending plans per NiFi address and username, a whole number from 1 to 100. Each process keeps at most 100 plans in total |
 | `MCP_CHANGE_SCOPE` | `named` | `named`: a change may touch only what the request names (see [Who decides about changes](#who-decides-about-changes)). `any`: no such check |
 | `NIFI_MCP_PORT` | `3001` | With Docker Compose: the port on this computer |
 | `PORT`, `HOST` | `3001`, `127.0.0.1` | Without Docker: where the server listens. The image listens on `0.0.0.0` inside its container |

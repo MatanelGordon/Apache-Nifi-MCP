@@ -18,7 +18,7 @@ export interface Services {
 
 export function createServices(config: McpConfig): Services {
 	const connections = createConnectionCache(config.nifi);
-	const plans = createPlans(config.mcp.planTtlMs);
+	const plans = createPlans(config.mcp.planTtlMs, config.mcp.plansPerUser);
 	const jobs = createJobManager({ dataDir: config.dataDir, ttlMs: config.analysisTtlMs, maxParallel: config.maxParallelAnalyses });
 	return {
 		config,

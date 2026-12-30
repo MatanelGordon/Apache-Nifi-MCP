@@ -42,8 +42,15 @@ At the first error it stops. Earlier writes stay in NiFi.
   overlap, such as adding a port and stopping its group, need separate plans. Other
   interactions can still surface when a later step is checked at confirmation.
 - Keeping plans on disk would keep potentially sensitive tool arguments across
-  restarts. One server process holds at most 100 plans, evicts the oldest first
-  and forgets each after `MCP_PLAN_TTL_MINUTES` (15 by default).
+  restarts. Plans expire after `MCP_PLAN_TTL_MINUTES` (15 by default).
+- A single limit lets one busy caller fill the store. Each normalized NiFi
+  address and username has its own limit of `MCP_PLANS_PER_USER` pending plans
+  (20 by default, from 1 to 100). A password change leaves that limit in place.
+  When saving a plan at that limit, the server first removes that user's oldest
+  plan for that NiFi. If the process still holds 100 plans, it removes the
+  oldest plan across all users.
+- The owner considered a byte limit on the size of one plan and decided it was
+  unnecessary.
 
 ## Consequences
 

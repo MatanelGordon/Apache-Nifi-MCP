@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
+import { digest } from '../../src/changes/basis.js';
 import { MAX_REQUEST_LENGTH } from '../../src/mcp/nifi-tool.js';
 import { toolResults, toolsOffered, type Turn } from '../support/fake-vllm.js';
 import { lookUp, setUpCall } from '../support/nifi-call.js';
@@ -360,6 +361,30 @@ describe('dry runs and confirmation', () => {
 		expect(result.isError).toBe(true);
 		expect(result.text).toContain('unavailable tool');
 		expect(result.text).not.toContain('plan_id');
+	});
+
+	it('counts plans by the resolved NiFi address and username and keeps passwords out of the key and logs', async () => {
+		const turns = [{ calls: [stop] }, { text: 'Ready.' }];
+		const { ai, input, nifi } = await setUp({ MCP_PLANS_PER_USER: '1' }, [...turns, ...turns]);
+		const save = vi.spyOn(ai.services.plans, 'save');
+		const logged = vi.spyOn(console, 'log');
+		const warnings = vi.spyOn(console, 'warn');
+		const errors = vi.spyOn(console, 'error');
+		const first = input(dry);
+		const id = planId((await ai.ask(first)).text);
+		const password = 'new-test-password';
+		nifi.changePassword(password);
+		const next = { ...first, nifi: nifi.url, password, request: 'Stop Slow enrich' };
+		const latest = planId((await ai.ask(next)).text);
+		const owner = digest([nifi.url, first.user]);
+		expect(save.mock.calls.map(([, , key]) => key)).toEqual([owner, owner]);
+		const refused = await ai.ask(input({ ...change, confirm_plan_id: id }));
+		expect(refused.text).toContain('Unknown');
+		const result = await ai.ask({ ...next, dry_run: false, confirm_plan_id: latest });
+		expect(result.text).toContain('Ran the confirmed plan.');
+		const output = JSON.stringify([save.mock.calls, logged.mock.calls, warnings.mock.calls, errors.mock.calls, refused, result]);
+		expect(output).not.toContain(first.password);
+		expect(output).not.toContain(password);
 	});
 
 	it('keeps the plan after failed sign-in and never gives the password to the model', async () => {

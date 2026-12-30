@@ -79,7 +79,11 @@ export async function answerCall(services: Services, input: NifiInput, extra: Ex
 			signal,
 			onProgress: progress,
 		});
-		if (plan) return text(withChanges(planAnswer(services.plans, input, plan), changes.lines()));
+		if (plan) {
+			// Use the resolved login so named profiles for the same NiFi user share one limit.
+			const login = { nifi: connection.client.url, user: connection.client.username };
+			return text(withChanges(planAnswer(services.plans, input, plan, login), changes.lines()));
+		}
 		return text(withChanges(answer, changes.lines()));
 	} catch (error) {
 		if (signal.aborted) return fail(stopped(config.agent.timeoutMs, deadline));
