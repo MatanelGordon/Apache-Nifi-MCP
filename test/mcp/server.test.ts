@@ -18,6 +18,17 @@ describe('what AI clients see', () => {
 		expect(tool?.description?.length).toBeLessThan(800);
 	});
 
+	it.each(['true', 'false'])('lists the changes and their opt-in with MCP_REQUIRE_PLAN=%s', async required => {
+		const { ai } = await setUp({ MCP_REQUIRE_PLAN: required });
+		const { tools: [tool] } = await ai.client.listTools();
+		expect(tool?.description).toContain('start, stop, enable or disable components');
+		expect(tool?.description).toContain('create groups, ports or connections');
+		expect(tool?.description).toContain("import a flow or change a group's version");
+		expect(tool?.description).toContain('set parameters or processor settings');
+		expect(tool?.description).toContain('Without allow_changes, nothing changes in NiFi.');
+		expect(tool?.description?.length).toBeLessThan(800);
+	});
+
 	it('tells the caller when a dry run is required', async () => {
 		const { ai } = await setUp({ MCP_REQUIRE_PLAN: 'true' });
 		const { tools: [tool] } = await ai.client.listTools();

@@ -39,8 +39,8 @@ type Extra = RequestHandlerExtra<ServerRequest, ServerNotification>;
 export function nifiDescription(readOnly: boolean, requirePlan = false): string {
 	const changes = readOnly
 		? 'This server is read-only: it never changes NiFi.'
-		: `Set allow_changes to true only when the user asked for a change. ${requirePlan ? 'A dry run is required.' : 'Changes run at once unless you set dry_run.'} With dry_run=true show the user the planned steps, then use confirm_plan_id only after approval.`;
-	return `Answers questions about an Apache NiFi in plain words, and makes the changes that were asked for. A model on this server does the work: it reads the flow, the cluster and its node history, parameter contexts, processor settings and versioned groups, finds out why a flow is slow or failing, and answers in a few sentences, followed by the list of every change it made. Give the NiFi address and login with every call. ${changes}`;
+		: `Without allow_changes, nothing changes in NiFi. Set allow_changes to true only when the user asked for a change. You can start, stop, enable or disable components, create groups, ports or connections, import a flow or change a group's version, and set parameters or processor settings. ${requirePlan ? 'A dry run is required.' : 'Changes run at once unless you set dry_run.'} With dry_run=true show the user the planned steps, then use confirm_plan_id only after approval.`;
+	return `Answers questions about Apache NiFi. A model on this server reads the flow, cluster and node history, parameter contexts, processor settings and versioned groups. It can diagnose slow or failing flows. Each answer lists any changes made. Give the NiFi address and login with every call. ${changes}`;
 }
 
 /** One call of the `nifi` tool: sign in, run the model or the confirmed plan, then add the change log. */
