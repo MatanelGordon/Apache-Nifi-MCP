@@ -28,12 +28,46 @@ plain Y or N at temperature 0, and the server acts on it in code.
   two tools a note of ours about a version that was left out. Nothing else that was read from NiFi
   is in it, because that is where a hidden instruction would be. Names of components are in the
   labels and arguments; both go in as JSON, and the question calls them data.
-- Only the first word of `message.content` counts: Y or YES, N or NO. What a model thinks comes in
-  another field and is never read. An empty or unclear answer is asked for once more, with 64 tokens
-  instead of 16. With a single token, a model that thinks first returned nothing at all.
+- Only `message.content` is read, without `<think>` blocks, and only its first word counts: Y or YES,
+  N or NO. An empty or unclear answer is asked for again with more room: 16 tokens, 64, then
+  `MCP_DECISION_MAX_TOKENS`. A text that was cut counts only when it is a single word, because a
+  thought can begin with “Yes, the user wants”.
 - Without a usable answer the change is not made and the request ends with an error. The model is not
   asked to try again, because it cannot repair this. The same goes for a model server that fails.
 - At start, the web server asks one harmless question and logs a warning if it gets no Y or N.
+
+## Any server, and models that think
+
+Most newer models think before they answer, and servers differ in how that is switched off and where
+the thoughts end up. On LM Studio, Qwen 3.5 9B and Gemma 4 E4B first gave no answer in any of 56 cases.
+`src/agent/decision-request.ts` keeps all of this in one place:
+
+- The first question carries everything that may help: `temperature: 0`, `max_tokens`,
+  `reasoning_effort: "none"` and `chat_template_kwargs: {"enable_thinking": false}`.
+- After HTTP 400 or 422, the field that the refusal names is left out, or `max_tokens` renamed to
+  `max_completion_tokens`. When it names none, they go one by one, the least common first. Each field
+  goes once, so a question is sent five times at most. What worked is logged and remembered until the
+  server restarts, for the one model this server uses.
+- OpenAI also answers 400 when a model thinks until its tokens run out. That means more room, not
+  another field.
+- For everything else the operator has `MCP_DECISION_REQUEST_BODY`. Its fields replace ours and are
+  never given up. Those that would change the question or the form of the answer are refused at start.
+
+| Server | What its documentation says |
+|---|---|
+| [vLLM](https://docs.vllm.ai/en/latest/features/reasoning_outputs.html) | `enable_thinking` in `chat_template_kwargs`. `reasoning_effort: "none"` sets it too. The thoughts are in `reasoning`, before in `reasoning_content`. [Unknown fields](https://github.com/vllm-project/vllm/blob/main/vllm/entrypoints/serve/engine/protocol.py) are allowed and logged |
+| [SGLang](https://github.com/sgl-project/sglang/blob/main/docs/docs/advanced_features/separate_reasoning.mdx) | `enable_thinking`, or `thinking` for DeepSeek V3.1. Thoughts in `reasoning_content`. Some models write no opening `<think>` |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) | `reasoning_effort: "none"` or `chat_template_kwargs`. `reasoning_format` decides whether thoughts are in `reasoning_content` or in the text |
+| [Ollama](https://github.com/ollama/ollama/blob/main/docs/api/openai-compatibility.mdx) | `reasoning_effort`. A model that [cannot stop thinking](https://github.com/ollama/ollama/blob/main/docs/capabilities/thinking.mdx) uses its lowest level. Thoughts in `reasoning` |
+| [LM Studio](https://lmstudio.ai/docs/developer/openai-compat/chat-completions) | Does not list `reasoning_effort`. That it works, and `chat_template_kwargs` does not, was measured |
+| [OpenAI](https://developers.openai.com/api/docs/guides/reasoning) | `max_completion_tokens` includes the thoughts. Some models refuse `none` with HTTP 400, or another temperature |
+| [OpenRouter](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens) | A `reasoning` object. Models that must think refuse `effort: "none"`. Empty `content` when the tokens run out |
+
+The exact words of the errors of OpenAI are from reports of users, such as
+[this one](https://github.com/openai/openai-dotnet/issues/737) and
+[this one](https://learn.microsoft.com/en-us/answers/questions/5790474/could-not-finish-the-message-because-max-tokens-or),
+not from its documentation. The tests simulate
+each of these servers. Of the real ones, only LM Studio was tried.
 
 ## What happens after an N
 
@@ -72,13 +106,8 @@ One field of each tool, `decide`, says so:
   each model with `pnpm eval:decision`. No numbers for a real model are known yet.
 - A single question has no protection against a model that prefers the option it reads first, or Y in
   general. The wording names both outcomes, and the cases are half right and half wrong to show it.
-- The question carries two fields that switch thinking off: `chat_template_kwargs` for the chat
-  templates of vLLM, and `reasoning_effort: "none"` for LM Studio, which ignores the first. Without
-  the second, Qwen 3.5 9B and Gemma 4 E4B thought until the tokens ran out and never answered. A
-  server that refuses the fields with HTTP 400 is asked without `reasoning_effort`, then without
-  both, and what worked is remembered until the server restarts.
-- A model that thinks in spite of this gives no usable answer, and no checked change is made. It needs
-  thinking switched off in the model server, or more tokens than the 64 of the second try.
+- A model that cannot stop thinking makes each checked change slower, by up to three questions. If
+  it does not end within `MCP_DECISION_MAX_TOKENS`, no checked change is made.
 - There is no borderline: a doubtful call is a Y or an N, and nobody sees the doubt.
 - The question has about 200 tokens besides the request and the arguments, so it fits a context of
   8k tokens even with the longest request and call in English.
