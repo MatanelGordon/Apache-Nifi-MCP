@@ -1,12 +1,14 @@
 import { z } from 'zod';
 import type { NiFiClient } from 'nifi-analyzer';
 import { withHeartbeat } from '../agent/heartbeat.js';
-import { defineTool, type AgentTool, type ToolContext } from '../agent/tool.js';
+import { defineTool, type AgentTool, type PreparedChange, type ToolContext } from '../agent/tool.js';
+import { parentBasis, digest } from '../changes/basis.js';
 import { freePosition } from '../changes/layout.js';
-import { quoteName, singleLine, type Found } from '../changes/resolve.js';
+import { describe, quoteName, singleLine, type Found } from '../changes/resolve.js';
 import { pointFields } from '../changes/steps.js';
+import { shortType } from '../nifi/component-types.js';
 import { readProcessor, TIMING, waitFor, type Timing } from '../nifi/processor-config.js';
-import { create, creationFields, creationTarget, problemList } from './creating.js';
+import { create, checkCreation, creationFields, creationTarget, problemList } from './creating.js';
 import { checkPeriod, createProcessorSettingsTools, updateFields } from './processor-settings.js';
 
 /** What NiFi gives a new processor. */
@@ -32,9 +34,25 @@ export function createProcessorTool(timing: Timing = TIMING): AgentTool {
 		description: 'Creates one processor in a process group, sets its properties, schedule and auto-terminated relationships, and says what it still needs to be valid. It is stopped: start it with set_state. Look its type up with find_processor_types first. Create the controller services it uses before it.',
 		input: fields,
 		changesNiFi: true,
+		decide: true,
 		targets: creationTarget,
+		prepare: (args, context) => prepareCreate(args, context, timing),
 		run: (args, context) => withHeartbeat(context.progress, `Waiting for NiFi to create processor ${quoteName(args.name ?? args.type)}`, createOne(args, context, timing)),
 	});
+}
+
+async function prepareCreate(args: Args, context: ToolContext, timing: Timing): Promise<PreparedChange> {
+	const { type, group, name } = await checkCreation(context.client, 'processor', args);
+	const parent = await parentBasis(context.client, group);
+	const summary = singleLine(`Create processor ${quoteName(name)} of type ${quoteName(shortType(type.type))} in ${describe(group)}`);
+
+	return {
+		summary,
+		basis: digest([type.type, type.bundle, group.id, name, parent]),
+		references: { group: group.id },
+		touches: [`${group.id}/processor/${name.toLowerCase()}`],
+		run: () => withHeartbeat(context.progress, `Waiting for NiFi to create processor ${quoteName(name)}`, createOne(args, context, timing)),
+	};
 }
 
 export const createProcessor: AgentTool = createProcessorTool();

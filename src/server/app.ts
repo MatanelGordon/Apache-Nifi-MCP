@@ -1,5 +1,6 @@
 import express, { type ErrorRequestHandler } from 'express';
 import type { App } from 'nifi-analyzer';
+import { decisionWarning } from '../agent/decision.js';
 import type { McpConfig } from '../config.js';
 import { createMcpEndpoint } from '../mcp/http.js';
 import { createServices } from '../mcp/services.js';
@@ -20,6 +21,10 @@ export function createApp(config: McpConfig): App {
 
 	const services = createServices(config);
 	const mcp = createMcpEndpoint(services);
+	const closed = new AbortController();
+
+	if (config.mcp.decision) void decisionWarning(services.llm, closed.signal).then(problem => problem && console.error(problem));
+
 	const app = express();
 
 	app.disable('x-powered-by');
@@ -35,6 +40,7 @@ export function createApp(config: McpConfig): App {
 	return {
 		express: app,
 		close() {
+			closed.abort();
 			mcp.close();
 			services.close();
 		},
@@ -42,8 +48,16 @@ export function createApp(config: McpConfig): App {
 }
 
 /** Without MCP_AUTH_TOKEN, an address that others can reach hands every NiFi this server reaches to them. */
-export function openToOthersWarning({ host, port, mcp }: McpConfig): string | null {
-	if (mcp.authToken || LOOPBACK.test(host.replace(/^\[(.*)\]$/, '$1'))) return null;
+export function openToOthersWarning({ host, port, mcp, profiles }: McpConfig): string | null {
+	if (mcp.authToken) return null;
+
+	// Even on localhost another user can call the tool with a saved login.
+	if (profiles.size > 0) {
+		return `Warning: NiFi MCP listens on ${host} without MCP_AUTH_TOKEN. Anyone who can reach port ${port} can use these NiFi profiles: ${[...profiles.keys()].join(', ')}. `
+			+ 'Set MCP_AUTH_TOKEN even on localhost if others use this computer.';
+	}
+
+	if (LOOPBACK.test(host.replace(/^\[(.*)\]$/, '$1'))) return null;
 
 	// Inside a container the server cannot see how Docker publishes its port, so the warning says when it applies.
 	return `Warning: NiFi MCP listens on ${host} without MCP_AUTH_TOKEN. If other computers can reach port ${port}, anyone there can use this server, and every NiFi it can reach. `

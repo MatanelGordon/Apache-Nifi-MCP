@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import { startApp } from '../support/app.js';
+import { startFakeVllm } from '../support/fake-vllm.js';
 
 const resources = useResources();
 const VLLM_URL = 'http://127.0.0.1:9/v1';
@@ -48,6 +49,17 @@ describe('the server', () => {
 		expect(await request(`${url}/mcp`, { method: 'POST', headers: JSON_HEADERS, body })).toMatchObject({
 			status: 413, body: { jsonrpc: '2.0', error: { code: -32_600, message: 'request entity too large' }, id: null },
 		});
+	});
+
+	it('warns at start when the decision layer is on and the model cannot decide', async () => {
+		const warned = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const clear = await startFakeVllm(resources, { turns: [{ text: 'Y' }] });
+		const unclear = await startFakeVllm(resources, { otherwise: { text: '' } });
+
+		await startApp(resources, { VLLM_URL: clear.url, MCP_DECISION_LAYER: 'on' });
+		await expect.poll(() => clear.requests.length).toBe(1);
+		await startApp(resources, { VLLM_URL: unclear.url, MCP_DECISION_LAYER: 'on' });
+		await expect.poll(() => warned.mock.calls.filter(([line]) => String(line).startsWith('Warning'))).toEqual([[expect.stringMatching(/^Warning: MCP_DECISION_LAYER is on, but .* gave no usable Y or N/)]]);
 	});
 
 	it.each(['0.0.0.0', '::', '192.168.1.20', 'nifi-mcp.example.com'])('warns once at start when it listens on %s without a token', async host => {

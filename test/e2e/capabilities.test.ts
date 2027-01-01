@@ -1,8 +1,8 @@
 /**
  * Every capability of the model's tools against real NiFi: 1.28, 2.2 and a 1.28 cluster. Each
  * target gets a process group of its own and leaves nothing behind. The tools are called directly,
- * and what they say is checked with raw REST calls to NiFi and NiFi Registry; one whole call of
- * the `nifi` tool goes through the MCP endpoint with a scripted model.
+ * and what they say is checked with raw REST calls to NiFi and NiFi Registry; whole calls of
+ * the `nifi` tool go through the MCP endpoint with a scripted model.
  *
  *   docker compose -f nifi-analyzer/test/e2e/docker-compose.yml --profile '*' up -d
  *   pnpm test:e2e

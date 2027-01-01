@@ -5,7 +5,7 @@
  */
 import { describeError, getInfo, mayHaveHappened, NiFiError, type NiFiClient, sleep } from 'nifi-analyzer';
 import { ChangeError } from '../changes/resolve.js';
-import { putWithRevision } from './revision.js';
+import { change, CLIENT_ID, putWithRevision, type RevisionedEntity } from './revision.js';
 
 export type PropertyValue =
 	| { readonly sensitive: false; readonly value: string | null }
@@ -44,6 +44,7 @@ export interface Config {
 export interface Bundle { readonly group: string; readonly artifact: string; readonly version: string }
 
 export interface ProcessorSettings {
+	readonly revision: number;
 	readonly id: string;
 	readonly name: string;
 	readonly type: string;
@@ -111,7 +112,7 @@ interface DescriptorDto {
 	readonly allowableValues?: readonly { readonly allowableValue?: { readonly value?: string; readonly displayName?: string } }[];
 }
 
-interface ProcessorDto {
+interface ProcessorDto extends RevisionedEntity {
 	readonly id?: string;
 	readonly permissions?: { readonly canWrite?: boolean };
 	readonly status?: { readonly runStatus?: string; readonly aggregateSnapshot?: { readonly runStatus?: string; readonly activeThreadCount?: number } };
@@ -161,6 +162,7 @@ function toSettings(entity: ProcessorDto, id: string): ProcessorSettings {
 
 	return {
 		id: entity.id ?? id,
+		revision: entity.revision?.version ?? 0,
 		name: component.name ?? '',
 		type: component.type ?? 'Unknown',
 		bundle: group && artifact && version ? { group, artifact, version } : null,
@@ -304,21 +306,28 @@ export async function updateProcessor(client: NiFiClient, before: ProcessorSetti
 	const wasRunning = before.state === 'RUNNING';
 	const restart = (): Promise<Restart> => wasRunning ? startAgain(client, id, timing) : Promise.resolve(before.isStarting ? WAITS : WAS_NOT_RUNNING);
 
+	// Use the revision we checked. Fetching a newer one here would silently accept another edit.
+	let version = before.revision;
+
 	if (wasRunning) {
-		const stopped = await stop(client, id, timing).catch((error: unknown) => ({ unreadable: describeError(error) }));
+		const stopped = await stop(client, before, timing).catch((error: unknown) => ({ unreadable: describeError(error) }));
 
 		if ('refused' in stopped) return { kind: 'not-stopped', error: stopped.refused };
 
 		if ('unreadable' in stopped) return { kind: 'not-sent', error: stopped.unreadable, restart: await restart() };
 
-		if (!isIdle(stopped)) return { kind: 'busy', threads: stopped.activeThreads, restart: await restart() };
+		version = stopped.version;
+
+		if (!isIdle(stopped.now)) return { kind: 'busy', threads: stopped.now.activeThreads, restart: await restart() };
 	}
 
 	let answer: ProcessorDto | null = null;
 	let failure: string | null = null;
 
 	try {
-		answer = await putWithRevision<ProcessorDto>(client, `/processors/${segment(id)}`, { component: { id, config } });
+		const revision = { version, clientId: CLIENT_ID };
+
+		answer = await change(client.put<ProcessorDto>(`/processors/${segment(id)}`, { component: { id, config }, revision }));
 	} catch (error) {
 		// A refusal changed nothing. An answer that got lost may hide a change all the same.
 		if (error instanceof NiFiError && !mayHaveHappened(error)) return { kind: 'not-sent', error: describeError(error), restart: await restart() };
@@ -340,21 +349,28 @@ export async function updateProcessor(client: NiFiClient, before: ProcessorSetti
 	return { kind: 'sent', after, failure, restart: await restart() };
 }
 
-async function setRunState(client: NiFiClient, id: string, state: 'RUNNING' | 'STOPPED'): Promise<void> {
+async function start(client: NiFiClient, id: string): Promise<void> {
 	const path = `/processors/${segment(id)}`;
 
-	await putWithRevision(client, path, { state }, `${path}/run-status`);
+	await putWithRevision(client, path, { state: 'RUNNING' }, `${path}/run-status`);
 }
 
 /** Stops it and waits until its threads have ended. */
-async function stop(client: NiFiClient, id: string, timing: Timing): Promise<ProcessorSettings | { readonly refused: string }> {
+async function stop(client: NiFiClient, before: ProcessorSettings, timing: Timing) {
+	const { id } = before;
 	const read = (): Promise<ProcessorSettings> => readProcessor(client, id);
-	const refusal = await setRunState(client, id, 'STOPPED').then(() => null, describeError);
+	const revision = { version: before.revision, clientId: CLIENT_ID };
+	const result = await change(client.put<RevisionedEntity>(`/processors/${segment(id)}/run-status`, { state: 'STOPPED', revision }))
+		.catch((error: unknown) => ({ error }));
 
-	// A stop whose answer got lost may have happened all the same.
-	if (refusal !== null && (await read()).state === 'RUNNING') return { refused: refusal };
+	// A stop whose answer got lost may have happened all the same. Only our own stop can advance the revision.
+	if ('error' in result && (!mayHaveHappened(result.error) || (await read()).state === 'RUNNING')) {
+		return { refused: describeError(result.error) };
+	}
 
-	return waitFor(read, isIdle, timing.stopMs, timing.pollMs);
+	const version = ('error' in result ? undefined : result.revision?.version) ?? before.revision + 1;
+
+	return { now: await waitFor(read, isIdle, timing.stopMs, timing.pollMs), version };
 }
 
 /** NiFi does not start a processor while threads of it are still ending, so it tries until they have. */
@@ -364,7 +380,7 @@ async function startAgain(client: NiFiClient, id: string, timing: Timing): Promi
 
 	try {
 		for (;;) {
-			const refusal = await setRunState(client, id, 'RUNNING').then(() => null, (error: unknown) => ({ error }));
+			const refusal = await start(client, id).then(() => null, (error: unknown) => ({ error }));
 
 			if (refusal === null) break;
 

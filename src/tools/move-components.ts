@@ -1,8 +1,9 @@
 import { describeError, getGroupFlow, type GroupFlow, type NiFiClient, type Point } from 'nifi-analyzer';
 import { z } from 'zod';
 import { withHeartbeat } from '../agent/heartbeat.js';
-import { defineTool, isExpected, type ChangeTarget, type ToolContext } from '../agent/tool.js';
+import { defineTool, isExpected, type ChangeTarget, type PreparedChange, type ToolContext } from '../agent/tool.js';
 import { count } from '../agent/words.js';
+import { digest } from '../changes/basis.js';
 import { ChangeError, findComponent, quoteName, shownPath, singleLine } from '../changes/resolve.js';
 import { componentReference, pointFields } from '../changes/steps.js';
 import { bendConnection, moveComponent, showBends, showPoint } from '../nifi/positions.js';
@@ -42,9 +43,45 @@ export const moveComponents = defineTool({
 	description: 'Moves components on the canvas of one process group, or changes the bend points of connections. Give each its new x and y (top left corner, y grows downwards), or one shift for all. A processor takes 352 x 128 pixels, a process group 384 x 176, a port 240 x 48: columns 544 apart and rows 248 apart leave room for the connections. show_group with positions tells where everything is. Running components can be moved. Connections keep their bends unless they are in the list.',
 	input: fields,
 	changesNiFi: true,
+	decide: true,
 	targets,
+	prepare: (args, context) => prepareMove(args, context),
 	run: (args, context) => withHeartbeat(context.progress, `Waiting for NiFi to move ${count(args.components.length, 'component')} in ${quoteName(args.group)}`, move(args, context)),
 });
+
+async function prepareMove(args: Args, context: ToolContext): Promise<PreparedChange> {
+	const flow = await openGroup(context.client, args.group);
+	const items = canvasItems(flow);
+	const place = shownPath(pathOf(flow));
+	const found = args.components.map(({ component }) => {
+		try {
+			return { component, item: findOnCanvas(flow, items, component) };
+		} catch (error) {
+			if (!isExpected(error)) throw error;
+
+			return { component, item: null };
+		}
+	});
+	const twice = found.find(({ item }, i) => item && found.findIndex(other => other.item?.id === item.id) !== i);
+
+	if (twice) throw new ChangeError(`${quoteName(twice.component)} is in the list twice. Give each component once.`);
+
+	const ids = found.flatMap(({ item }) => item ? [item.id] : []);
+	const positions = found.map(({ item }) => {
+		if (!item) return null;
+
+		return item.kind === 'CONNECTION' ? item.bends : item.position;
+	});
+	const summary = singleLine(`Move ${count(args.components.length, 'component')} in ${place}`);
+
+	return {
+		summary,
+		basis: digest([flow.id, ids, positions]),
+		references: { group: flow.id },
+		touches: ids,
+		run: () => withHeartbeat(context.progress, `Waiting for NiFi to move ${count(args.components.length, 'component')} in ${quoteName(args.group)}`, move(args, context)),
+	};
+}
 
 async function openGroup(client: NiFiClient, reference: string): Promise<GroupFlow> {
 	return getGroupFlow(client, (await findComponent(client, reference, ['PROCESS_GROUP'])).id);

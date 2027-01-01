@@ -100,7 +100,7 @@ async function portOfGroup(client: NiFiClient, group: Found, side: Side, portNam
 
 	if (portName && createMissing) {
 		return {
-			label: `group ${quoteName(group.name)} (new ${word} port ${quoteName(portName)})`, end: null, canvasId,
+			label: `group ${quoteName(group.name)}${group.showId ? ` (id ${group.id})` : ''} (new ${word} port ${quoteName(portName)})`, end: null, canvasId,
 			newPort: { groupId: group.id, kind, name: portName, groupName: group.name },
 		};
 	}
@@ -157,13 +157,15 @@ const PORT_READY_WAIT_MS = 200;
 
 export interface CreatedPortInfo { readonly id: string; readonly name: string; readonly groupName: string; readonly kind: Port['kind'] }
 
-export async function ensurePort(client: NiFiClient, { end, newPort }: End, created?: CreatedPortInfo[]): Promise<ConnectionEnd> {
+export async function ensurePort(client: NiFiClient, { end, newPort }: End, created?: CreatedPortInfo[], requireNew = false): Promise<ConnectionEnd> {
 	if (end) return end;
 
 	if (!newPort) throw new ChangeError('The connection has no end.');
 
 	const flow = await getGroupFlow(client, newPort.groupId);
 	const existing = flow.ports.find(port => port.kind === newPort.kind && port.name.toLowerCase() === newPort.name.toLowerCase());
+
+	if (existing && requireNew) throw new ChangeError(`Port ${quoteName(newPort.name)} appeared after the check. Review the connection again.`);
 
 	if (existing) return { id: existing.id, groupId: newPort.groupId, type: newPort.kind };
 

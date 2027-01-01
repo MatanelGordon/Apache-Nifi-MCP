@@ -2,13 +2,13 @@
  * What creating a processor and creating a controller service have in common: the checks before
  * anything happens, and one line in the change log for what NiFi made, whatever goes wrong after that.
  */
-import { describeError, getGroupFlow, type GroupFlow, type Point } from 'nifi-analyzer';
+import { describeError, getGroupFlow, type GroupFlow, type NiFiClient, type Point } from 'nifi-analyzer';
 import { z } from 'zod';
 import { createChangeLog, type ChangeLog } from '../agent/change-log.js';
 import { isExpected, type ChangeTarget, type ToolContext } from '../agent/tool.js';
 import { describe, findComponent, quoteName, singleLine, type Found } from '../changes/resolve.js';
 import { componentReference, createGroupFields } from '../changes/steps.js';
-import { bundleName, readDefinition, resolveType, shortType, type TypeKind } from '../nifi/component-types.js';
+import { bundleName, readDefinition, resolveType, shortType, type ComponentType, type TypeDefinition, type TypeKind } from '../nifi/component-types.js';
 import { createComponent, refuseTakenName } from '../nifi/create-components.js';
 import { showPoint } from '../nifi/positions.js';
 import { watchWrites } from '../nifi/writes.js';
@@ -24,7 +24,7 @@ export const creationFields = {
 	properties: updateFields.properties.describe('Property values by name or display name, such as {"Number of Records": "10"}. A controller service is given by its name or id.'),
 };
 
-type CreationArgs = z.output<z.ZodObject<typeof creationFields>>;
+export type CreationArgs = z.output<z.ZodObject<typeof creationFields>>;
 
 /** How a request says that something goes on the top level, besides naming the whole flow. */
 const TOP_LEVEL_NAMES: readonly string[] = ['canvas', 'top level'];
@@ -100,3 +100,29 @@ export async function create({ client, changes }: ToolContext, { kind, args, pla
 }
 
 export const problemList = (problems: readonly string[]): string => problems.map(problem => `- ${singleLine(problem)}`).join('\n');
+
+export interface CreationChecked {
+	readonly type: ComponentType;
+	readonly group: Found;
+	readonly flow: GroupFlow;
+	readonly name: string;
+	readonly definition: TypeDefinition | null;
+}
+
+/** Validates that a component can be created without actually creating it. */
+export async function checkCreation(client: NiFiClient, kind: TypeKind, args: CreationArgs): Promise<CreationChecked> {
+	const type = await resolveType(client, kind, args.type, args.bundle);
+	const group = await findComponent(client, args.group, ['PROCESS_GROUP']);
+	const flow = await getGroupFlow(client, group.id);
+	const name = args.name ?? shortType(type.type);
+
+	await refuseTakenName(client, flow, kind, name);
+
+	const definition = Object.keys(args.properties ?? {}).length > 0 ? await readDefinition(client, kind, type) : null;
+
+	if (definition) {
+		planProperties(definition.properties, args.properties ?? {}, definition.acceptsOwn, `type ${quoteName(shortType(type.type))}`);
+	}
+
+	return { type, group, flow, name, definition };
+}

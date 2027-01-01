@@ -1,12 +1,14 @@
 import type { NiFiClient } from 'nifi-analyzer';
 import type { ChangeLog } from '../agent/change-log.js';
 import { withHeartbeat } from '../agent/heartbeat.js';
-import { defineTool, type AgentTool, type ToolContext } from '../agent/tool.js';
-import { ChangeError, describe, quoteName, type Found } from '../changes/resolve.js';
+import { defineTool, type AgentTool, type PreparedChange, type ToolContext } from '../agent/tool.js';
+import { parentBasis, digest } from '../changes/basis.js';
+import { ChangeError, describe, quoteName, singleLine, type Found } from '../changes/resolve.js';
+import { shortType } from '../nifi/component-types.js';
 import { TIMING, waitFor, type Timing } from '../nifi/processor-config.js';
 import { readServiceSettings, setServiceProperties } from '../nifi/service-config.js';
 import { watchWrites } from '../nifi/writes.js';
-import { create, creationFields, creationTarget, problemList } from './creating.js';
+import { checkCreation, create, creationFields, creationTarget, problemList, type CreationArgs } from './creating.js';
 import { planProperties, propertyTook, type PropertyChange } from './processor-settings.js';
 
 /** With other timing in tests, which cannot wait for real checks. */
@@ -16,7 +18,9 @@ export function createServiceTool(timing: Timing = TIMING): AgentTool {
 		description: 'Creates one controller service, such as a record reader or writer, in a process group. Everything inside that group can use it. Sets its properties, and says what it still needs to be valid. It is disabled: enable it with set_state before the processors that use it are started. Look its type up with find_service_types first.',
 		input: creationFields,
 		changesNiFi: true,
+		decide: true,
 		targets: creationTarget,
+		prepare: (args, context) => prepareCreate(args, context, timing),
 		run: (args, context) => withHeartbeat(context.progress, `Waiting for NiFi to create controller service ${quoteName(args.name ?? args.type)}`, create(context, {
 			kind: 'controller-service', args,
 			place: () => null,
@@ -25,6 +29,26 @@ export function createServiceTool(timing: Timing = TIMING): AgentTool {
 			outlook: created => outlook(context.client, created, timing),
 		})),
 	});
+}
+
+async function prepareCreate(args: CreationArgs, context: ToolContext, timing: Timing): Promise<PreparedChange> {
+	const { type, group, name } = await checkCreation(context.client, 'controller-service', args);
+	const parent = await parentBasis(context.client, group);
+	const summary = singleLine(`Create controller service ${quoteName(name)} of type ${quoteName(shortType(type.type))} in ${describe(group)}`);
+
+	return {
+		summary,
+		basis: digest([type.type, type.bundle, group.id, name, parent]),
+		references: { group: group.id },
+		touches: [`${group.id}/controller-service/${name.toLowerCase()}`],
+		run: () => withHeartbeat(context.progress, `Waiting for NiFi to create controller service ${quoteName(name)}`, create(context, {
+			kind: 'controller-service', args,
+			place: () => null,
+			setUp: (created, log, acceptsOwn) => setProperties(context, created, args.properties ?? {}, log, acceptsOwn),
+			advice: 'This server cannot change the properties of a service afterwards. Say so in your answer, and do not create it again.',
+			outlook: created => outlook(context.client, created, timing),
+		})),
+	};
 }
 
 export const createControllerService: AgentTool = createServiceTool();

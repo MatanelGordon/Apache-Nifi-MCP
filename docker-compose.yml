@@ -21,13 +21,34 @@ services:
       # Rounds of tool calls for one request (30), and the most time for one request in seconds (600).
       AGENT_MAX_STEPS: ${AGENT_MAX_STEPS:-}
       AGENT_TIMEOUT_SECONDS: ${AGENT_TIMEOUT_SECONDS:-}
+      # Estimated tokens for the messages sent to the model (16384). Leave room for the tool list and the answer.
+      AGENT_CONTEXT_TOKENS: ${AGENT_CONTEXT_TOKENS:-}
+      # Required for profiles over HTTP, even when only this computer can reach the port.
       # AI clients send this as "Authorization: Bearer <token>". At least 16 characters.
       MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}
+      # true: start without a token even with profiles. Anyone who reaches the port can then use every saved login.
+      MCP_ALLOW_PROFILES_WITHOUT_TOKEN: ${MCP_ALLOW_PROFILES_WITHOUT_TOKEN:-}
       # true: the model can never change NiFi, whatever the AI client asks.
       MCP_READ_ONLY: ${MCP_READ_ONLY:-}
+      # Require a dry run and a second call to confirm it. Plans expire after 15 minutes by default.
+      MCP_REQUIRE_PLAN: ${MCP_REQUIRE_PLAN:-}
+      MCP_PLAN_TTL_MINUTES: ${MCP_PLAN_TTL_MINUTES:-}
+      # Pending plans per NiFi address and username (20 by default, 1 to 100). Each process keeps at most 100 in all.
+      MCP_PLANS_PER_USER: ${MCP_PLANS_PER_USER:-}
       # named: the model changes only what the request names, so that an instruction hidden in the flow cannot
       # make it change something else (the default). any: no such check.
       MCP_CHANGE_SCOPE: ${MCP_CHANGE_SCOPE:-}
+      # on: a second look at each important change. The model is asked whether the call is what the request asks,
+      # Y or N, and a change with an N is not made (off by default, because it costs a model call for each change).
+      MCP_DECISION_LAYER: ${MCP_DECISION_LAYER:-}
+      MCP_DECISION_MAX_ROUNDS: ${MCP_DECISION_MAX_ROUNDS:-}
+      # Only for a model that thinks before it answers and cannot be told not to. See the table of servers in the README.
+      MCP_DECISION_MAX_TOKENS: ${MCP_DECISION_MAX_TOKENS:-}
+      MCP_DECISION_REQUEST_BODY: ${MCP_DECISION_REQUEST_BODY:-}
+      # Mount the profiles file and any password files into the container. See README.md.
+      NIFI_PROFILES_FILE: ${NIFI_PROFILES_FILE:-}
+      # true: only a profile name may be used to connect to NiFi.
+      MCP_REQUIRE_PROFILES: ${MCP_REQUIRE_PROFILES:-}
       NIFI_VERIFY_TLS: ${NIFI_VERIFY_TLS:-}
       NIFI_CA_FILE: ${NIFI_CA_FILE:-}
       # A NiFi on this same computer is found at https://localhost:8443, as in the browser.
