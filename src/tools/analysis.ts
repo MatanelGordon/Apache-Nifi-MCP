@@ -103,7 +103,7 @@ async function waitForAnalysis(context: ToolContext, id: string): Promise<string
 async function untilDone({ jobs, owner, signal, progress }: ToolContext, id: string): Promise<void> {
 	signal.throwIfAborted();
 	const { promise: cancelled, reject } = Promise.withResolvers<never>();
-	const stop = (): void => reject(signal.reason as Error);
+	const stop = (): void => reject(signal.reason);
 
 	signal.addEventListener('abort', stop, { once: true });
 	const ticker = setInterval(() => {

@@ -22,6 +22,7 @@ export function createServices(config: McpConfig): Services {
 		config,
 		connections,
 		jobs,
+		// oxlint-disable-next-line typescript/unbound-method -- The analyzer read method closes over file paths and never reads this.
 		schemaDoc: createLlmDoc(config.dataDir).read,
 		llm: createLlm({ url: config.vllm.url, token: config.vllm.token, model: config.vllm.model }),
 		close() {

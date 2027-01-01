@@ -36,6 +36,7 @@ const MAX_LISTED_KINDS = 2;
 const PATH_SEPARATOR = /\s*\/\s*/;
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- KIND_NAMES is declared with exactly the ComponentKind keys.
 export const ALL_KINDS = Object.keys(KIND_NAMES) as readonly ComponentKind[];
 
 export function kindName(kind: ComponentKind): string {
@@ -143,7 +144,10 @@ async function search(client: NiFiClient, text: string, kinds: readonly Componen
 async function locate(client: NiFiClient, hit: SearchHit): Promise<Found> {
 	const groupPath = hit.groupId ? (await getGroupFlow(client, hit.groupId)).path.map(crumb => crumb.name).join(' / ') : '';
 
-	return { kind: hit.kind as ComponentKind, id: hit.id, name: hit.name || kindName(hit.kind as ComponentKind), groupId: hit.groupId, groupPath };
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- search filters its hits to ComponentKind before locate is called.
+	const kind = hit.kind as ComponentKind;
+
+	return { kind, id: hit.id, name: hit.name || kindName(kind), groupId: hit.groupId, groupPath };
 }
 
 const locateAll = (client: NiFiClient, hits: readonly SearchHit[]): Promise<Found[]> => mapLimit(hits, MAX_PARALLEL_READS, hit => locate(client, hit));

@@ -173,7 +173,7 @@ export function serviceProgress(target: 'ENABLED' | 'DISABLED', { component, bul
 	if (target === 'ENABLED' && problems.length > 0) return { kind: 'stuck', why: `${still}, but it is invalid: ${listProblems(problems)}` };
 
 	// Why a service does not get enabled, such as a database that cannot be reached, NiFi only tells in a bulletin.
-	const bulletin = bulletins.map(entity => entity.bulletin?.message ?? '').filter(Boolean).at(-1);
+	const bulletin = bulletins.map(entity => entity.bulletin?.message ?? '').findLast(Boolean);
 
 	return { kind: 'underway', why: bulletin ? `${still}. Its last bulletin: ${quoteName(bulletin)}` : still };
 }

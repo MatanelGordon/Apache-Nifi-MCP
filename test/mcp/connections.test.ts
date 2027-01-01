@@ -48,7 +48,7 @@ describe('the signed-in clients', () => {
 		const cache = cacheOf(20);
 		const first = await cache.open(loginTo(nifi));
 
-		await new Promise(resolve => setTimeout(resolve, 60));
+		await new Promise(resolve => { setTimeout(resolve, 60); });
 		expect(await cache.open(loginTo(nifi))).not.toBe(first);
 		expect(signIns(nifi)).toBe(2);
 	});

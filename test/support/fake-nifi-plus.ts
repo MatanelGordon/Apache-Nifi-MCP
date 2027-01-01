@@ -93,11 +93,11 @@ export async function startFakeNiFiPlus(resources: Resources, options: FakeNiFiP
 			return send(outgoing, new HttpReply(fault.status ?? 200, fault.body ?? '', { 'Content-Type': fault.contentType ?? 'text/plain', ...fault.headers }));
 		}
 
-		const match = extraRoutes.flatMap(route => {
+		const [match] = extraRoutes.flatMap(route => {
 			const found = route.method === request.method ? route.path.exec(request.path) : null;
 
 			return found ? [{ route, groups: found.slice(1).map(group => decodeURIComponent(group ?? '')) }] : [];
-		})[0];
+		});
 
 		if (!match) return passOn(incoming, outgoing, body);
 
@@ -114,7 +114,7 @@ export async function startFakeNiFiPlus(resources: Resources, options: FakeNiFiP
 		});
 	});
 
-	await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+	await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve); });
 	const stopFront = (): Promise<void> => new Promise(resolve => {
 		server.closeAllConnections();
 		server.close(() => resolve());
@@ -145,7 +145,7 @@ function readBody(incoming: IncomingMessage): Promise<Buffer> {
 	return new Promise((resolve, reject) => {
 		const chunks: Buffer[] = [];
 
-		incoming.on('data', (chunk: Buffer) => chunks.push(chunk));
+		incoming.on('data', (chunk: Buffer) => { chunks.push(chunk); });
 		incoming.on('end', () => resolve(Buffer.concat(chunks)));
 		incoming.on('error', reject);
 	});

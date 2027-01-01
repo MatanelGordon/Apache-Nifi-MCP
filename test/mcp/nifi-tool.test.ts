@@ -111,7 +111,7 @@ describe('the nifi tool', () => {
 		});
 
 		it('when the request takes too long', async () => {
-			const { ai, input } = await setUp({ AGENT_TIMEOUT_SECONDS: '0.3' }, [() => new Promise(resolve => setTimeout(() => resolve({ text: 'Late.' }), 3000))]);
+			const { ai, input } = await setUp({ AGENT_TIMEOUT_SECONDS: '0.3' }, [() => new Promise(resolve => { setTimeout(() => resolve({ text: 'Late.' }), 3000); })]);
 
 			expect(await ai.ask(input())).toEqual({ isError: true, text: 'The request took longer than 1 second and was stopped. Ask for less at a time.\n\nNothing was changed in NiFi.' });
 		});
@@ -137,19 +137,19 @@ describe('the nifi tool', () => {
 	});
 
 	it('stops working when the client cancels the call', async () => {
-		const { vllm, ai, input } = await setUp({}, [() => new Promise(resolve => setTimeout(() => resolve({ calls: [{ name: 'overview' }] }), 300))]);
+		const { vllm, ai, input } = await setUp({}, [() => new Promise(resolve => { setTimeout(() => resolve({ calls: [{ name: 'overview' }] }), 300); })]);
 		const stop = new AbortController();
 		const answer = ai.ask(input(), { signal: stop.signal });
 
 		await vi.waitFor(() => expect(vllm.requests).toHaveLength(1));
 		stop.abort();
 		await expect(answer).rejects.toThrow();
-		await new Promise(resolve => setTimeout(resolve, 600));
+		await new Promise(resolve => { setTimeout(resolve, 600); });
 		expect(vllm.requests).toHaveLength(1);
 	});
 
 	it('keeps calls for different NiFis apart, also at the same time', async () => {
-		const { nifi, ai, inputFor } = await setUp({}, Array(10).fill(undefined).map((_, i) => i < 4 ? lookUp({ name: 'overview' }) : (i < 6 ? lookUp({ name: 'analyze' }) : lookUp({ name: 'analysis_result' }))));
+		const { nifi, ai, inputFor } = await setUp({}, Array.from({ length: 10 }, (_, i) => i < 4 ? lookUp({ name: 'overview' }) : (i < 6 ? lookUp({ name: 'analyze' }) : lookUp({ name: 'analysis_result' }))));
 		const other = await resources.nifi({ version: '2.2.0' });
 		const [first, second] = await Promise.all([ai.ask(inputFor(nifi)), ai.ask(inputFor(other, { user: '', password: '' }))]);
 

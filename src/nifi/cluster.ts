@@ -186,6 +186,7 @@ function toReadings(snapshots: unknown): Reading[] {
 }
 
 function objectOr(value: unknown): Json | undefined {
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- The preceding checks establish a non-array object and keep its values unknown.
 	return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Json : undefined;
 }
 

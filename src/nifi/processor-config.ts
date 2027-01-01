@@ -199,7 +199,7 @@ function toSettings(entity: ProcessorDto, id: string): ProcessorSettings {
 function toProperties(config: NonNullable<NonNullable<ProcessorDto['component']>['config']>): Property[] {
 	const values = config.properties ?? {};
 	const descriptors = config.descriptors ?? {};
-	const sensitiveDynamic = new Set(config.sensitiveDynamicPropertyNames ?? []);
+	const sensitiveDynamic = new Set(config.sensitiveDynamicPropertyNames);
 	const names = [...new Set([...Object.keys(descriptors), ...Object.keys(values)])];
 
 	return names.map(name => {

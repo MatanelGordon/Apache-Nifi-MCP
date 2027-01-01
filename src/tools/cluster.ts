@@ -218,7 +218,7 @@ function statistics(field: MetricField, readings: readonly Reading[]): string[] 
 
 	const show = unitOf(field);
 
-	return [name, show(values.at(-1) as number), show(Math.min(...values)), show(Math.max(...values)), show(mean(values))];
+	return [name, show(values.at(-1)!), show(Math.min(...values)), show(Math.max(...values)), show(mean(values))];
 }
 
 /** Numbers with the unit NiFi means. */
@@ -261,7 +261,7 @@ function cell({ field, show, isGauge }: Column, readings: readonly Reading[]): s
 
 	if (values.length === 0) return 'no readings';
 
-	return isGauge ? `${show(values.at(-1) as number)} (${show(Math.max(...values))})` : show(mean(values));
+	return isGauge ? `${show(values.at(-1)!)} (${show(Math.max(...values))})` : show(mean(values));
 }
 
 function shares({ field, words }: Work, nodes: readonly NodeReadings[]): string {
@@ -272,7 +272,7 @@ function shares({ field, words }: Work, nodes: readonly NodeReadings[]): string 
 
 	const list = `Share of the ${words}: ${work.map(node => `${node.name} ${percent(node.amount, all)}`).join(', ')}.`;
 	const ranked = [...work].sort((a, b) => b.amount - a.amount);
-	const [most, least] = [ranked[0], ranked.at(-1)] as [typeof work[number], typeof work[number]];
+	const [most, least] = [ranked[0]!, ranked.at(-1)!];
 	const isEven = (most.amount - least.amount) / all * 100 < EVEN_SHARES;
 
 	return isEven ? `${list} The nodes share the work evenly.` : `${list} ${most.name} does the most, ${least.name} the least.`;
@@ -309,7 +309,7 @@ async function findConnections(client: NiFiClient, text: string): Promise<Search
 	if (exact.length > 0 || !text.includes('/')) return exact;
 
 	const parts = text.split(/\s*\/\s*/);
-	const [group, name] = [parts.at(-2), parts.at(-1)] as [string, string];
+	const [group, name] = [parts.at(-2)!, parts.at(-1)!];
 
 	return (await searchFlow(client, name)).filter(hit => hit.kind === 'CONNECTION' && same(hit.name, name) && same(hit.groupName ?? '', group));
 }
@@ -338,7 +338,9 @@ function uptime(text: string): string {
 
 	if (!match) return singleLine(text);
 
-	const [hours, minutes, seconds] = match.slice(1).map(Number) as [number, number, number];
+	const hours = Number(match[1]);
+	const minutes = Number(match[2]);
+	const seconds = Number(match[3]);
 
 	return duration(hours * HOUR + minutes * MINUTE + seconds * SECOND);
 }

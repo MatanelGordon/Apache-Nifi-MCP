@@ -112,6 +112,7 @@ function systemSnapshot(i: number, version: string): Dto {
 
 export function createFakeCluster(options: FakeClusterOptions = {}) {
 	const version = options.version ?? '1.28.0';
+	// oxlint-disable-next-line unicorn/prefer-number-coercion -- parseInt reads the major version from a dotted version string.
 	const isNiFi1 = Number.parseInt(version, 10) === 1;
 	let nodeChanges: ReadonlyMap<string, Dto> = new Map();
 	let nodeHistory: { readonly perNode: readonly Metrics[]; readonly readings: number } | null = null;

@@ -108,7 +108,7 @@ describe('changing parameters', () => {
 		const outcome = await updateParameters(client, before, [url('jdbc:postgresql://db/next'), { name: 'db.password', value: null, sensitive: true, description: null }], FAST);
 
 		expect(outcome).toEqual({ state: 'complete', restarted: 2, notRemoved: null });
-		const [post] = nifi.requests.filter(request => request.method === 'POST' && request.path.endsWith('update-requests'));
+		const post = nifi.requests.find(request => request.method === 'POST' && request.path.endsWith('update-requests'));
 
 		expect(post?.body).toEqual({
 			id: prod.id,

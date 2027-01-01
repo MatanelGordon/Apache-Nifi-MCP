@@ -86,7 +86,8 @@ export async function planSteps(client: NiFiClient, steps: readonly Step[]): Pro
 function labelHint(earlier: readonly Step[], step: Step, problem: string): string {
 	if (!problem.startsWith(NOT_FOUND)) return '';
 
-	const missing = Object.values(step).find(value => typeof value === 'string' && problem.includes(quoteName(value)));
+	const values: unknown[] = Object.values(step);
+	const missing = values.find(value => typeof value === 'string' && problem.includes(quoteName(value)));
 	const name = typeof missing === 'string' ? missing.split('/').at(-1)?.trim().toLowerCase() : undefined;
 	const number = earlier.findIndex(candidate => 'name' in candidate && candidate.name?.toLowerCase() === name) + 1;
 	const creator = earlier[number - 1];
@@ -367,12 +368,12 @@ async function planConnect(client: NiFiClient, step: StepOf<'connect'>, { labels
 			const made: CreatedPortInfo[] = [];
 
 			try {
-				const source = await ensurePort(client, plan.source, made);
-				const destination = await ensurePort(client, plan.destination, made);
-				const bends = bendsFor(await getGroupFlow(client, plan.source.canvasId), source, destination);
-				const { id } = await createConnection(client, plan.source.canvasId, source, destination, plan.relationships, bends);
+				const sourceEnd = await ensurePort(client, plan.source, made);
+				const destinationEnd = await ensurePort(client, plan.destination, made);
+				const bends = bendsFor(await getGroupFlow(client, plan.source.canvasId), sourceEnd, destinationEnd);
+				const { id } = await createConnection(client, plan.source.canvasId, sourceEnd, destinationEnd, plan.relationships, bends);
 				const chosen = plan.relationships.length > 0 ? ` (${plan.relationships.join(', ')})` : '';
-				const open = await looseEnds(client, plan.source.canvasId, source, destination);
+				const open = await looseEnds(client, plan.source.canvasId, sourceEnd, destinationEnd);
 
 				return { text: `Connected ${plan.source.label} to ${plan.destination.label}${chosen}, id ${id}${open.length > 0 ? `. ${open.join(' ')}` : ''}` };
 			} catch (error) {

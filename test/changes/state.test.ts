@@ -218,7 +218,7 @@ describe('a process group', () => {
 		const sent = nifi.requests.find(request => request.method === 'PUT');
 
 		expect(sent?.body).toMatchObject({ state: 'RUNNING', components: { [waiting.id]: { version: waiting.revision } } });
-		expect(Object.keys((sent?.body as { components: object }).components)).toEqual([waiting.id]);
+		expect(Object.keys((sent!.body as { components: object }).components)).toEqual([waiting.id]);
 	});
 
 	it('is not changed at all when one component was edited after the plan', async () => {

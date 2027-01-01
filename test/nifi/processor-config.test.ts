@@ -216,7 +216,7 @@ describe('changing the settings of a processor', () => {
 		const put = nifi.requests.find(request => request.method === 'PUT');
 
 		expect(put?.body).toMatchObject({ revision: { version: 1 }, component: { id, config: { properties: { 'Batch Size': '100' }, concurrentlySchedulableTaskCount: 4 } } });
-		expect(Object.keys((put?.body as { component: { config: object } }).component.config)).toEqual(['properties', 'concurrentlySchedulableTaskCount']);
+		expect(Object.keys((put!.body as { component: { config: object } }).component.config)).toEqual(['properties', 'concurrentlySchedulableTaskCount']);
 		expect(nifi.changes).toEqual([`PUT /processors/${id}`]);
 		expect(now()).toMatchObject({ state: 'STOPPED', config: { properties: { 'Batch Size': '100' } } });
 	});

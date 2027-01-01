@@ -33,6 +33,7 @@ export function startStateNiFi(resources: Resources, quirks: StateQuirks = {}, o
 }
 
 export function stateRoutes(quirks: StateQuirks, version: string): RouteSet {
+	// oxlint-disable-next-line unicorn/prefer-number-coercion -- parseInt reads the major version from a dotted version string.
 	const isNiFi1 = Number.parseInt(version, 10) < 2;
 
 	return nifi => {

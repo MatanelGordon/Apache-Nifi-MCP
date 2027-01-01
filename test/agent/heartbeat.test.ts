@@ -20,7 +20,7 @@ describe('the heartbeat of a long wait', () => {
 	it('tells the caller every 5 seconds that the work goes on, until it ends', async () => {
 		vi.useFakeTimers();
 		let messages: readonly string[] = [];
-		let finish = (_: string): void => undefined;
+		let finish: (value: string) => void = () => {};
 		const work = new Promise<string>(resolve => { finish = resolve; });
 		const result = withHeartbeat(message => { messages = [...messages, message]; }, 'Waiting for NiFi', work);
 

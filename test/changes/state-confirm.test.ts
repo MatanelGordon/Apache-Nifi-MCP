@@ -37,13 +37,13 @@ describe('how far a processor or port got', () => {
 });
 
 describe('how far a controller service got', () => {
-	const service = (state: string | undefined, more: Partial<NonNullable<ServiceDto['component']>> = {}, bulletins: ServiceDto['bulletins'] = []): ServiceDto =>
+	const service = (state?: string, more: Partial<NonNullable<ServiceDto['component']>> = {}, bulletins: ServiceDto['bulletins'] = []): ServiceDto =>
 		({ component: { ...(state && { state }), ...more }, bulletins });
 
 	it.each<['ENABLED' | 'DISABLED', ServiceDto, Progress]>([
 		['ENABLED', service('ENABLED'), { kind: 'there' }],
 		['ENABLED', service('DISABLED'), { kind: 'behind', why: 'NiFi still reports it as disabled' }],
-		['ENABLED', service(undefined), { kind: 'behind', why: 'NiFi still reports it as unknown' }],
+		['ENABLED', service(), { kind: 'behind', why: 'NiFi still reports it as unknown' }],
 		['ENABLED', service('ENABLING', { validationErrors: ['URL is required'] }), { kind: 'stuck', why: 'it is still enabling, but it is invalid: URL is required' }],
 		['ENABLED', service('ENABLING', {}, [{ bulletin: { message: 'old' } }, { bulletin: {} }, { bulletin: { message: 'No “route”\nto host' } }]),
 			{ kind: 'underway', why: "it is still enabling. Its last bulletin: “No 'route' to host”" }],
@@ -127,7 +127,7 @@ describe('reading back a group', () => {
 		]);
 		expect(levels()).toBe(2);
 		await read([deep.id]);
-		expect(nifi.requests.filter(request => request.path.startsWith('/flow/process-groups/')).at(-1)?.path).toBe(`/flow/process-groups/${inner.id}`);
+		expect(nifi.requests.findLast(request => request.path.startsWith('/flow/process-groups/'))?.path).toBe(`/flow/process-groups/${inner.id}`);
 		expect(levels()).toBe(3);
 	});
 });

@@ -72,7 +72,7 @@ describe('show_processor_settings', () => {
 	});
 
 	it('shows problems, threads, limits of the type, and what NiFi does not say', async () => {
-		const { nifi, ids, context } = await setUp({ major: 1, types: { 'com.example.Lonely': { dynamicProperties: false, parallel: false, batching: false, eventDriven: true, primaryNodeOnly: true } } });
+		const { nifi, context } = await setUp({ major: 1, types: { 'com.example.Lonely': { dynamicProperties: false, parallel: false, batching: false, eventDriven: true, primaryNodeOnly: true } } });
 		const lonely = nifi.flow.addProcessor({ name: 'Lonely', type: 'com.example.Lonely', validationErrors: ['Line one\nline two'], config: { comments: 'Keep\nme', bulletinLevel: 'ERROR' } });
 		const custom = nifi.flow.addProcessor({ name: 'Custom', type: 'com.example.Custom', state: 'RUNNING', snapshot: { activeThreadCount: 2 } });
 

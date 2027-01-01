@@ -130,7 +130,7 @@ export const readTools: readonly AgentTool[] = [
 				...(input.flowfile_uuid && { flowFileUuid: input.flowfile_uuid }),
 				...(input.event_type && { eventType: input.event_type }),
 				...(input.hours && { since: Date.now() - input.hours * 3_600_000 }),
-			}, { onIncomplete: reason => missing.push(reason) })) events.push(...page);
+			}, { onIncomplete: reason => { missing.push(reason); } })) events.push(...page);
 
 			const incomplete = missing.map(reason => `Incomplete, some cluster nodes did not answer: ${reason}`);
 

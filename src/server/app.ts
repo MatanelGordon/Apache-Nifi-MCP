@@ -54,6 +54,7 @@ export function openToOthersWarning({ host, port, mcp }: McpConfig): string | nu
 const handleError: ErrorRequestHandler = (error: unknown, _req, res, next) => {
 	if (res.headersSent) return next(error);
 
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Express errors may have a status property; its value is checked before use.
 	const status = (error as { readonly status?: unknown } | null)?.status;
 
 	if (typeof status === 'number' && status >= 400 && status < 500) {

@@ -226,6 +226,7 @@ function quoted(text: string): string {
 /** vLLM and OpenAI put the reason into `error.message` or `message`. */
 function errorMessage(text: string): string {
 	try {
+		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- This best-effort JSON boundary is inside a try/catch and only returns a message after a string check.
 		const body = JSON.parse(text) as { readonly error?: { readonly message?: unknown } | string; readonly message?: unknown };
 		const nested = typeof body.error === 'object' ? body.error.message : body.error;
 		const found = [nested, body.message].find(value => typeof value === 'string');
@@ -240,9 +241,9 @@ function errorMessage(text: string): string {
 function retryAfter(value: string | null): number | undefined {
 	if (!value) return undefined;
 
-	const seconds = Number(value);
+	const delaySeconds = Number(value);
 
-	if (Number.isFinite(seconds)) return Math.max(seconds * 1000, 0);
+	if (Number.isFinite(delaySeconds)) return Math.max(delaySeconds * 1000, 0);
 
 	const at = Date.parse(value);
 

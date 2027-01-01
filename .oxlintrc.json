@@ -127,6 +127,8 @@
 		"import/max-dependencies": "off",
 		"eslint/eqeqeq": "error",
 		"eslint/no-unused-vars": "error",
+		// The MCP SDK specifies this protocol field.
+		"eslint/no-underscore-dangle": ["error", { "allow": ["_meta"] }],
 		// Direct property access is clearer when reading a single member.
 		"eslint/prefer-destructuring": ["error", { "array": true, "object": false }],
 		// Single-line guard clauses are established; require braces for multi-line bodies.
@@ -142,7 +144,8 @@
 			"error",
 			{ "blankLine": "always", "prev": "*", "next": ["if", "for", "while", "do", "switch", "try", "function", "class", "block", "block-like", { "selector": ":matches(ExportNamedDeclaration, ExportDefaultDeclaration)[declaration.type=ClassDeclaration]" }, "return"] },
 			{ "blankLine": "always", "prev": ["if", "for", "while", "do", "switch", "try", "function", "class", "block", "block-like", { "selector": ":matches(ExportNamedDeclaration, ExportDefaultDeclaration)[declaration.type=ClassDeclaration]" }, "const", "let", "var", { "selector": "ExportNamedDeclaration[declaration.type=VariableDeclaration]" }], "next": "*" },
-			{ "blankLine": "any", "prev": ["const", "let", "var", { "selector": "ExportNamedDeclaration[declaration.type=VariableDeclaration]" }], "next": ["const", "let", "var", { "selector": "ExportNamedDeclaration[declaration.type=VariableDeclaration]" }] }
+			{ "blankLine": "any", "prev": ["const", "let", "var", { "selector": "ExportNamedDeclaration[declaration.type=VariableDeclaration]" }], "next": ["const", "let", "var", { "selector": "ExportNamedDeclaration[declaration.type=VariableDeclaration]" }] },
+			{ "blankLine": "never", "prev": { "selector": "SwitchCase[consequent.length=0]" }, "next": ["case", "default"] }
 		],
 		"@stylistic/padded-blocks": ["error", "never"],
 		"@stylistic/no-multiple-empty-lines": ["error", { "max": 1, "maxEOF": 0, "maxBOF": 0 }],

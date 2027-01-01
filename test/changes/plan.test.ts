@@ -386,7 +386,7 @@ describe('a plan of several steps', () => {
 		const { id } = nifi.flow.addProcessor({ name: 'Slow enrich', state: 'RUNNING' });
 
 		await step?.run(new Map());
-		expect([ids.slowId, id].map(it => nifi.flow.processors.get(it)?.state)).toEqual(['STOPPED', 'RUNNING']);
+		expect([ids.slowId, id].map(processorId => nifi.flow.processors.get(processorId)?.state)).toEqual(['STOPPED', 'RUNNING']);
 	});
 
 	it('never connects to another port than the one in the summary', async () => {

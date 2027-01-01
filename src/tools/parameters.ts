@@ -154,6 +154,7 @@ function valueText({ sensitive, hasValue, value, assets }: Parameter): string {
 
 /** As JSON, so that line breaks, quotes and an empty value can be seen. Invisible characters are written out, too. */
 function shownValue(value: string): string {
+	// oxlint-disable-next-line unicorn/prefer-code-point -- The existing JSON display writes a UTF-16 code unit; code points would change supplementary-character output.
 	const shown = JSON.stringify(value.slice(0, MAX_SHOWN_VALUE)).replaceAll(/[\p{Cf}\u2028\u2029]/gu, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
 	return value.length > MAX_SHOWN_VALUE ? `${shown}… (${value.length} characters)` : shown;
@@ -166,7 +167,7 @@ function usersText(parameters: readonly Parameter[]): string {
 	if (uses.length === 0) return 'No component uses these parameters.';
 
 	const lines = [...Map.groupBy(uses, use => use.component.id).values()].map(group => {
-		const { component } = group[0] as Use;
+		const { component } = group[0]!;
 
 		return `- ${componentText(component)}: ${component.state.toLowerCase()} · uses ${group.map(use => quoteName(use.parameter)).join(', ')}`;
 	});

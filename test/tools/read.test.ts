@@ -320,7 +320,7 @@ describe('tracing FlowFiles', () => {
 		const recent = await read('trace', { flowfile_uuid: FLOW_FILE, hours: 1 });
 
 		expect(recent.split('\n').length).toBeGreaterThan(0);
-		const asked = nifi.requests.filter(request => request.method === 'POST' && request.path === '/provenance').at(-1);
+		const asked = nifi.requests.findLast(request => request.method === 'POST' && request.path === '/provenance');
 
 		expect(JSON.stringify(asked?.body)).toContain('startDate');
 	});

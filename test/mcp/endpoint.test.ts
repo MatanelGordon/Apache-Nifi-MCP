@@ -71,7 +71,7 @@ describe('the MCP endpoint', () => {
 	});
 
 	it('stops the work when the client cancels the call', async () => {
-		const { vllm, connect, ask } = await setUp({}, [() => new Promise(resolve => setTimeout(() => resolve(OVERVIEW), 300))]);
+		const { vllm, connect, ask } = await setUp({}, [() => new Promise(resolve => { setTimeout(() => resolve(OVERVIEW), 300); })]);
 		const ai = await connect();
 		const stop = new AbortController();
 		const answer = ai.ask(ask, { signal: stop.signal });
@@ -79,7 +79,7 @@ describe('the MCP endpoint', () => {
 		await vi.waitFor(() => expect(vllm.requests).toHaveLength(1));
 		stop.abort();
 		await expect(answer).rejects.toThrow();
-		await new Promise(resolve => setTimeout(resolve, 600));
+		await new Promise(resolve => { setTimeout(resolve, 600); });
 		expect(vllm.requests).toHaveLength(1);
 	});
 

@@ -67,6 +67,7 @@ const ALLOWED = { canRead: true, canWrite: true };
 const DENIED = { canRead: false, canWrite: false };
 
 export function createFakeParameters(options: { readonly version?: string } = {}) {
+	// oxlint-disable-next-line unicorn/prefer-number-coercion -- parseInt reads the major version from a dotted version string.
 	const hasAssets = Number.parseInt(options.version ?? '1.28.0', 10) >= 2;
 	const contexts = new Map<string, FakeContext>();
 	const updates = new Map<string, FakeUpdate>();
@@ -199,9 +200,8 @@ export function createFakeParameters(options: { readonly version?: string } = {}
 	}
 
 	function apply(context: FakeContext, changes: readonly Change[]): void {
-		const running = usersOf(changes.map(change => change.name), family(context.id).flatMap(c => c.groups))
-			.map(component).filter(({ item }) => item.state === 'RUNNING' || item.state === 'ENABLED');
-		const [busy] = running;
+		const busy = usersOf(changes.map(change => change.name), family(context.id).flatMap(c => c.groups))
+			.map(component).find(({ item }) => item.state === 'RUNNING' || item.state === 'ENABLED');
 
 		if (busy) throw new Error(`Cannot update parameter '${changes[0]?.name}' because it is referenced by ${busy.item.name}, which is currently running`);
 
@@ -238,7 +238,7 @@ export function createFakeParameters(options: { readonly version?: string } = {}
 
 		const [value, sensitive, description] = ['value', 'sensitive', 'description'].map(key => at(entry, 'parameter', key));
 
-		if (value == null && sensitive == null && description == null) return { name, deleted: true };
+		if ([value, sensitive, description].every(item => item === null || item === undefined)) return { name, deleted: true };
 
 		const existing = context.parameters.find(parameter => parameter.name === name);
 		const newValue = typeof value === 'string' ? value : (at(entry, 'parameter', 'valueRemoved') === true ? null : existing?.value ?? null);

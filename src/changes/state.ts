@@ -8,6 +8,7 @@ import { groupReader, readRunnable, readService, runnableReading, serviceReading
 export type Action = 'start' | 'stop' | 'enable' | 'disable';
 
 /** Not possible in the state the component is in now. An earlier step of the same plan may change that. */
+// oxlint-disable-next-line unicorn/custom-error-definition -- StateError intentionally inherits the public ChangeError name.
 export class StateError extends ChangeError {}
 
 export interface StatePlan {

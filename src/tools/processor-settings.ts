@@ -302,10 +302,10 @@ function checkPeriod(strategy: string, period: string): void {
 function planEnds(before: ProcessorSettings, wanted: readonly string[] | undefined, text: string): Change[] {
 	if (!wanted) return [];
 
-	const ends = new Set(wanted.map(name => {
-		const found = before.relationships.find(r => r.name === name) ?? before.relationships.find(r => same(r.name, name));
+	const ends = new Set(wanted.map(relationship => {
+		const found = before.relationships.find(r => r.name === relationship) ?? before.relationships.find(r => same(r.name, relationship));
 
-		if (!found) throw new ChangeError(`${capital(text)} has no relationship ${quoteName(name)}. It has: ${before.relationships.map(r => quoteName(r.name)).join(', ') || 'none'}.`);
+		if (!found) throw new ChangeError(`${capital(text)} has no relationship ${quoteName(relationship)}. It has: ${before.relationships.map(r => quoteName(r.name)).join(', ') || 'none'}.`);
 
 		return found.name;
 	}));
@@ -320,7 +320,7 @@ async function refuseConnectedEnds(client: NiFiClient, found: Found, changes: re
 	if (ending.length === 0) return;
 
 	const { connections } = await getGroupFlow(client, found.groupId ?? 'root');
-	const connected = ending.filter(name => connections.some(c => c.source.id === found.id && c.relationships.includes(name)));
+	const connected = ending.filter(relationship => connections.some(c => c.source.id === found.id && c.relationships.includes(relationship)));
 
 	if (connected.length === 0) return;
 
@@ -350,7 +350,6 @@ function report(applied: Applied, changes: readonly Change[], reporting: Reporti
 		case 'not-stopped':
 			throw new ChangeError(`NiFi did not stop ${text}, so nothing was changed: ${applied.error}`);
 		case 'busy':
-
 		case 'not-sent': {
 			const { restart } = applied;
 			const what = applied.kind === 'not-sent'
@@ -428,7 +427,7 @@ function shows(change: Change, after: ProcessorSettings): string {
 			// A secret that was set already cannot show whether it is the new one.
 			if (now?.sensitive) return now.isSet ? `set${change.value === null ? '' : ', as before, and NiFi hides which value'}` : 'not set';
 
-			return now?.value == null ? 'no value' : quoteName(now.value);
+			return now?.value === null || now?.value === undefined ? 'no value' : quoteName(now.value);
 		}
 
 		case 'setting': {

@@ -115,7 +115,7 @@ export async function startRelay(resources: Resources, { url, token, budget }: R
 	const server = createServer((incoming, outgoing) => {
 		const chunks: Buffer[] = [];
 
-		incoming.on('data', (chunk: Buffer) => chunks.push(chunk));
+		incoming.on('data', (chunk: Buffer) => { chunks.push(chunk); });
 		incoming.on('end', () => void (async () => {
 			const text = Buffer.concat(chunks).toString('utf8');
 			const path = (incoming.url ?? '/').split('?')[0] ?? '/';
@@ -130,7 +130,7 @@ export async function startRelay(resources: Resources, { url, token, budget }: R
 		}));
 	});
 
-	await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+	await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve); });
 	resources.defer(() => new Promise<void>(resolve => {
 		server.closeAllConnections();
 		server.close(() => resolve());

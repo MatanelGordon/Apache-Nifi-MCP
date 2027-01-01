@@ -134,14 +134,14 @@ describe('the model server', () => {
 	it('gives up on an answer that takes too long', async () => {
 		const { vllm, llm } = await setUp({ model: 'm', timeoutMs: 100 });
 
-		vllm.script(() => new Promise(resolve => setTimeout(() => resolve({ text: 'late' }), 1000)));
+		vllm.script(() => new Promise(resolve => { setTimeout(() => resolve({ text: 'late' }), 1000); }));
 		expect((await failureOf(llm.chat(HELLO, [], NEVER))).message).toBe(`The model server at ${vllm.url} did not answer within 1 second.`);
 	});
 
 	it('stops at once when the call is cancelled', async () => {
 		const { vllm, llm } = await setUp({ model: 'm' });
 
-		vllm.script(() => new Promise(resolve => setTimeout(() => resolve({ text: 'late' }), 5000)));
+		vllm.script(() => new Promise(resolve => { setTimeout(() => resolve({ text: 'late' }), 5000); }));
 		const stop = new AbortController();
 		const answer = llm.chat(HELLO, [], stop.signal);
 

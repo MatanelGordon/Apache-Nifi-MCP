@@ -248,7 +248,7 @@ function problemsOf(processor: FakeProcessor, type: FakeProcessorType): readonly
 	return [...others, ...descriptors.flatMap(([name, descriptor]) => {
 		const label = descriptor.displayName ?? name;
 
-		if (descriptor.required && properties[name] == null && descriptor.defaultValue === undefined) return [`'${label}' is invalid because ${label} is required`];
+		if (descriptor.required && (properties[name] === null || properties[name] === undefined) && descriptor.defaultValue === undefined) return [`'${label}' is invalid because ${label} is required`];
 
 		if (descriptor.dynamic && !type.dynamicProperties) return [`'${name}' validated against '${properties[name] ?? ''}' is invalid because '${name}' is not a supported property or has no Validator associated with it`];
 

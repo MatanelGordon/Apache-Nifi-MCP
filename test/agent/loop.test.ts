@@ -177,7 +177,7 @@ describe('the agent', () => {
 
 		expect(await runAgent(run)).toBe('It is noon, but I ran out of steps.');
 		expect(vllm.requests).toHaveLength(3);
-		const last = vllm.requests[2];
+		const last = vllm.requests.at(2);
 
 		expect(toolsOffered(last)).toEqual([]);
 		expect(last?.messages.at(-1)).toEqual({ role: 'user', content: 'You have used all 2 steps, so no more tools can be called. Answer the request now with what you found, and say what is left undone.' });
@@ -191,7 +191,7 @@ describe('the agent', () => {
 
 	it('stops at once when the call is cancelled, without waiting for a tool that reads', async () => {
 		const stop = new AbortController();
-		const slow = defineTool({ name: 'slow', description: 'Slow.', input: {}, changesNiFi: false, run: () => new Promise<string>(resolve => setTimeout(() => resolve('late'), 5000)) });
+		const slow = defineTool({ name: 'slow', description: 'Slow.', input: {}, changesNiFi: false, run: () => new Promise<string>(resolve => { setTimeout(() => resolve('late'), 5000); }) });
 		const { vllm, run } = await setUp([{ calls: [{ name: 'slow' }, { name: 'clock' }] }], { tools: [slow, clock], signal: stop.signal, context: bareContext(stop.signal) });
 		const answer = runAgent(run);
 
@@ -206,7 +206,7 @@ describe('the agent', () => {
 			name: 'change', description: 'Changes.', input: {}, changesNiFi: true,
 			run: async (_, context) => {
 				stop.abort(new Error('Cancelled'));
-				await new Promise(resolve => setTimeout(resolve, 20));
+				await new Promise(resolve => { setTimeout(resolve, 20); });
 				context.changes.record('Started “A”.');
 
 				return 'Done.';

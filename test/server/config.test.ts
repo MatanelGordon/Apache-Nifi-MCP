@@ -86,6 +86,7 @@ describe('the settings', () => {
 	it('publish the port in Docker Compose to this computer only', () => {
 		const compose = readFileSync(path.join(PROJECT_ROOT, 'docker-compose.yml'), 'utf8');
 
+		// oxlint-disable-next-line eslint/no-template-curly-in-string -- This assertion checks the literal Docker Compose variable expression.
 		expect(compose).toContain('- "127.0.0.1:${NIFI_MCP_PORT:-3001}:3001"');
 	});
 

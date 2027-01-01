@@ -128,7 +128,7 @@ async function removeOwnGroup(own: OwnGroup): Promise<void> {
 		} catch (error) {
 			if (attempt >= REMOVE_TRIES || !String(error).includes('because Processor is running')) throw error;
 
-			await new Promise(resolve => setTimeout(resolve, REMOVE_PAUSE_MS));
+			await new Promise(resolve => { setTimeout(resolve, REMOVE_PAUSE_MS); });
 		}
 	}
 }

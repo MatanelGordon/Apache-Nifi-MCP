@@ -106,7 +106,7 @@ export async function callTool(tools: readonly AgentTool[], call: ToolCall, cont
 	} catch (error) {
 		if (context.signal.aborted) throw context.signal.reason;
 
-		if (isExpected(error)) return `Error: ${(error as Error).message}`;
+		if (isExpected(error)) return `Error: ${error.message}`;
 
 		console.error(`The tool ${tool.name} failed:`, error);
 
@@ -128,6 +128,7 @@ function parseArguments(text: string): Record<string, unknown> | undefined {
 		const value = JSON.parse(text) as unknown;
 		const unwrapped = typeof value === 'string' ? JSON.parse(value) as unknown : value;
 
+		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- The preceding checks establish a non-array object; property values stay unknown.
 		return typeof unwrapped === 'object' && unwrapped !== null && !Array.isArray(unwrapped) ? unwrapped as Record<string, unknown> : undefined;
 	} catch {
 		return undefined;
@@ -139,7 +140,7 @@ function fieldsOf(tool: AgentTool): string {
 
 	if (names.length === 0) return `${tool.name} takes no arguments: send {}.`;
 
-	const required = new Set(z.toJSONSchema(z.object(tool.input), { io: 'input' }).required ?? []);
+	const required = new Set(z.toJSONSchema(z.object(tool.input), { io: 'input' }).required);
 
 	return `Fields of ${tool.name}: ${names.map(name => required.has(name) ? `${name} (required)` : name).join(', ')}.`;
 }

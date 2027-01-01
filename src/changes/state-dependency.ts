@@ -84,5 +84,6 @@ async function isInside(readPath: PathReader, component: Located, group: Located
 }
 
 async function some<T>(items: readonly T[], test: (item: T) => boolean | Promise<boolean>): Promise<boolean> {
+	// oxlint-disable-next-line typescript/await-thenable -- Promise.all supports mixtures of immediate booleans and promises.
 	return (await Promise.all(items.map(test))).some(Boolean);
 }

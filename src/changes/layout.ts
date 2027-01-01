@@ -96,7 +96,9 @@ function loopBeside(box: Box): readonly Point[] {
 
 /** The middle between two boxes, or beside it: above and below a flat arrow, left and right of a steep one. */
 function between(a: Box, b: Box, lane = 0): Point {
-	const [from, to] = [a, b].map(box => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 })) as [Point, Point];
+	const centerOf = (box: Box): Point => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+	const from = centerOf(a);
+	const to = centerOf(b);
 	const middle = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
 	const isFlat = Math.abs(to.x - from.x) >= Math.abs(to.y - from.y);
 
