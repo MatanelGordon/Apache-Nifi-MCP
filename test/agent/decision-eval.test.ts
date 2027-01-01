@@ -51,9 +51,9 @@ describe('the report', () => {
 		const results = await judge(llmThat(async prompt => ({ yes: expected.get(prompt) ?? false, answer: 'so' })), cases);
 		expect(report(results, false)).toBe([
 			'Kind                     Right',
-			'correct               28 of 28', 'wrong component         7 of 7', 'opposite direction      7 of 7',
-			'extra parameter         7 of 7', 'extra action            7 of 7', '',
-			'Right:          56 of 56',
+			'correct               36 of 36', 'wrong component         9 of 9', 'opposite direction      9 of 9',
+			'extra parameter         9 of 9', 'extra action            9 of 9', '',
+			'Right:          72 of 72',
 			'False accepts:  0 (a wrong change would have been made)',
 			'False rejects:  0 (a right change would have been refused)',
 			'No Y or N:      0 (the request would have ended with an error)',
