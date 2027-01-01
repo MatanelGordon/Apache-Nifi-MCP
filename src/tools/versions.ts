@@ -55,6 +55,7 @@ export const versionTools: readonly AgentTool[] = [
 				.describe('The version to change to, as show_group_version lists it: a number, or a commit id with a Git registry on NiFi 2. The newest when left out.'),
 		},
 		changesNiFi: true,
+		decide: { describe: ({ version }) => version === undefined ? 'No version is given, so it takes the newest.' : '' },
 		targets: async ({ group }, { client }) => [await componentTarget(client, group, ['PROCESS_GROUP'])],
 		run: ({ group, version }, context) =>
 			withHeartbeat(context.progress, `Waiting for NiFi to change the version of group ${quoteName(group)}`, changeGroupVersion(context, group, version)),

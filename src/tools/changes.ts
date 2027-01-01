@@ -17,6 +17,7 @@ export const changeTools: readonly AgentTool[] = [
 		description: 'Starts, stops, enables or disables a processor, port, process group or controller service. On a group it acts on everything inside that can be changed, and says what it left out.',
 		input: setStateFields,
 		changesNiFi: true,
+		decide: true,
 		targets: async ({ component }, { client }) => [await componentTarget(client, component, STATE_KINDS)],
 		run: (fields, context) => change(context, { do: 'set_state', ...fields }),
 	}),
@@ -41,6 +42,7 @@ export const changeTools: readonly AgentTool[] = [
 		description: 'Adds a versioned flow from a NiFi Registry bucket as a new process group. Nothing in it is started.',
 		input: importFlowFields,
 		changesNiFi: true,
+		decide: { describe: ({ version }) => version === undefined ? 'No version is given, so it takes the latest.' : '' },
 		// What arrives is the flow, so at the top level the request must name the flow, not only the name the new group gets.
 		targets: async ({ parent, flow }, { client }) => [await placeTarget(client, parent, [flow])],
 		run: (fields, context) => change(context, { do: 'import_flow', ...fields }),
@@ -50,6 +52,7 @@ export const changeTools: readonly AgentTool[] = [
 		description: 'Connects two components on the same canvas: processors, process groups, ports or funnels. For a process group it picks the right port, or creates one when create_missing_ports is true.',
 		input: connectFields,
 		changesNiFi: true,
+		decide: true,
 		targets: async ({ from, to }, { client }) => [await componentTarget(client, from, CONNECT_KINDS), await componentTarget(client, to, CONNECT_KINDS)],
 		run: (fields, context) => change(context, { do: 'connect', ...fields }),
 	}),

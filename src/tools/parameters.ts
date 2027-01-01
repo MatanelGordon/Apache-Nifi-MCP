@@ -63,6 +63,7 @@ export const parameterTools: readonly AgentTool[] = [
 			parameters: z.array(parameterFields).min(1).max(50).describe('The parameters to set, 1 to 50.'),
 		},
 		changesNiFi: true,
+		decide: true,
 		targets: ({ context, parameters }, { client }) => parameterTargets(client, context, parameters),
 		run: ({ context, parameters }, toolContext) =>
 			withHeartbeat(toolContext.progress, `Waiting for NiFi to set parameters in context ${quoteName(context)}`, setParameters(toolContext, context, parameters)),

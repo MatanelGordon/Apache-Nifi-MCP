@@ -1,5 +1,6 @@
 import express, { type ErrorRequestHandler } from 'express';
 import type { App } from 'nifi-analyzer';
+import { decisionWarning } from '../agent/decision.js';
 import type { McpConfig } from '../config.js';
 import { createMcpEndpoint } from '../mcp/http.js';
 import { createServices } from '../mcp/services.js';
@@ -18,6 +19,8 @@ export function createApp(config: McpConfig): App {
 	if (warning) console.error(warning);
 	const services = createServices(config);
 	const mcp = createMcpEndpoint(services);
+	const closed = new AbortController();
+	if (config.mcp.decision) void decisionWarning(services.llm, closed.signal).then(problem => void (problem && console.error(problem)));
 	const app = express();
 	app.disable('x-powered-by');
 	// The proxy right in front of the app adds the real address and protocol of the client.
@@ -29,6 +32,7 @@ export function createApp(config: McpConfig): App {
 	return {
 		express: app,
 		close() {
+			closed.abort();
 			mcp.close();
 			services.close();
 		},

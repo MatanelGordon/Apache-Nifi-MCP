@@ -21,8 +21,16 @@ describe('the settings', () => {
 			nifi: { verifyTls: false, caFile: undefined },
 			vllm: { url: VLLM_URL, token: undefined, model: undefined },
 			agent: { maxSteps: 30, timeoutMs: 600_000 },
-			mcp: { authToken: undefined, readOnly: false, changeScope: 'named' },
+			mcp: { authToken: undefined, readOnly: false, changeScope: 'named', decision: undefined },
 		});
+	});
+
+	it('switch the decision layer on with three rounds, or as many as they say', () => {
+		const decision = (env: NodeJS.ProcessEnv) => loadConfig({ VLLM_URL, ...env }).mcp.decision;
+		expect(decision({ MCP_DECISION_LAYER: 'on' })).toEqual({ maxRounds: 3 });
+		expect(decision({ MCP_DECISION_LAYER: 'on', MCP_DECISION_MAX_ROUNDS: '1' })).toEqual({ maxRounds: 1 });
+		expect(decision({ MCP_DECISION_LAYER: 'on', MCP_DECISION_MAX_ROUNDS: '10' })).toEqual({ maxRounds: 10 });
+		expect(decision({ MCP_DECISION_LAYER: 'off', MCP_DECISION_MAX_ROUNDS: '5' })).toBeUndefined();
 	});
 
 	it('are those of the analyzer and its own', () => {
@@ -51,6 +59,10 @@ describe('the settings', () => {
 		['MCP_AUTH_TOKEN', 'short', 'must have at least 16 characters'],
 		['MCP_READ_ONLY', 'ture', ''],
 		['MCP_CHANGE_SCOPE', 'everything', 'must be named \\(the model changes only what the request names\\) or any'],
+		['MCP_DECISION_LAYER', 'maybe', ''],
+		['MCP_DECISION_MAX_ROUNDS', '0', ''],
+		['MCP_DECISION_MAX_ROUNDS', '11', ''],
+		['MCP_DECISION_MAX_ROUNDS', '2.5', ''],
 		['PORT', '70000', ''],
 		['NIFI_VERIFY_TLS', 'maybe', ''],
 	])('are refused with the name of the wrong one (%s=%s)', (name, value, message) => {
@@ -67,7 +79,7 @@ describe('the settings', () => {
 	});
 
 	// Docker Compose passes a variable that is not set as empty text.
-	it.each(['PORT', 'VLLM_TOKEN', 'VLLM_MODEL', 'AGENT_MAX_STEPS', 'MCP_AUTH_TOKEN', 'MCP_READ_ONLY', 'MCP_CHANGE_SCOPE', 'MCP_TOKEN'])('take an empty %s as not set', name => {
+	it.each(['PORT', 'VLLM_TOKEN', 'VLLM_MODEL', 'AGENT_MAX_STEPS', 'MCP_AUTH_TOKEN', 'MCP_READ_ONLY', 'MCP_CHANGE_SCOPE', 'MCP_DECISION_LAYER', 'MCP_DECISION_MAX_ROUNDS', 'MCP_TOKEN'])('take an empty %s as not set', name => {
 		expect(loadConfig({ VLLM_URL, [name]: ' ' })).toEqual(loadConfig({ VLLM_URL }));
 	});
 

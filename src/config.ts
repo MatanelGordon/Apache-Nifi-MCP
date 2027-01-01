@@ -2,6 +2,7 @@ import { findProjectRoot, flag, loadConfig as loadAnalyzerConfig, readSettings }
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import type { DecisionSettings } from './agent/decision.js';
 import { CHANGE_SCOPES, type ChangeScope } from './agent/scope.js';
 
 export const PROJECT_ROOT = findProjectRoot(import.meta.dirname);
@@ -32,6 +33,8 @@ const current = z.object({
 	MCP_AUTH_TOKEN: z.string().trim().min(MIN_TOKEN_LENGTH, `must have at least ${MIN_TOKEN_LENGTH} characters`).optional(),
 	MCP_READ_ONLY: flag.default(false),
 	MCP_CHANGE_SCOPE: z.enum(CHANGE_SCOPES, { error: 'must be named (the model changes only what the request names) or any' }).default('named'),
+	MCP_DECISION_LAYER: flag.default(false),
+	MCP_DECISION_MAX_ROUNDS: z.coerce.number().int().min(1).max(10).default(3),
 });
 
 const environment = current.extend({
@@ -59,7 +62,11 @@ export interface McpConfig {
 	readonly vllm: { readonly url: string; readonly token: string | undefined; readonly model: string | undefined };
 	readonly agent: { readonly maxSteps: number; readonly timeoutMs: number };
 	/** `changeScope`: whether a change must be named by the request (see `agent/scope.ts`). */
-	readonly mcp: { readonly authToken: string | undefined; readonly readOnly: boolean; readonly changeScope: ChangeScope };
+	readonly mcp: {
+		readonly authToken: string | undefined; readonly readOnly: boolean; readonly changeScope: ChangeScope;
+		/** Undefined when MCP_DECISION_LAYER is off. */
+		readonly decision: DecisionSettings | undefined;
+	};
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
@@ -77,6 +84,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
 		nifi: { verifyTls: base.nifi.verifyTls, caFile: base.nifi.caFile, localhostAddress: base.nifi.localhostAddress },
 		vllm: { url: own.VLLM_URL, token: own.VLLM_TOKEN, model: own.VLLM_MODEL },
 		agent: { maxSteps: own.AGENT_MAX_STEPS, timeoutMs: own.AGENT_TIMEOUT_SECONDS * 1000 },
-		mcp: { authToken: own.MCP_AUTH_TOKEN, readOnly: own.MCP_READ_ONLY, changeScope: own.MCP_CHANGE_SCOPE },
+		mcp: {
+			authToken: own.MCP_AUTH_TOKEN, readOnly: own.MCP_READ_ONLY, changeScope: own.MCP_CHANGE_SCOPE,
+			decision: own.MCP_DECISION_LAYER ? { maxRounds: own.MCP_DECISION_MAX_ROUNDS } : undefined,
+		},
 	};
 }

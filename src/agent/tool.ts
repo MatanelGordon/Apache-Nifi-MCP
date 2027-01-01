@@ -38,6 +38,12 @@ export interface AgentTool<Shape extends z.ZodRawShape = z.ZodRawShape> {
 	/** Only offered when the caller allowed changes, and never on a read-only server. */
 	readonly changesNiFi: boolean;
 	/**
+	 * With the decision layer on (see `decision.ts`), a call runs only when the model judged it to be
+	 * what the request asks. For changes that do harm when they are wrong. `describe` adds what the arguments
+	 * leave unsaid, in words of this server and never of NiFi.
+	 */
+	readonly decide?: true | { describe(args: z.output<z.ZodObject<Shape>>): string };
+	/**
 	 * What a call would change, found in NiFi without changing anything. A change tool needs it:
 	 * the model may only change what the request names (see `scope.ts`), and one without it is refused.
 	 */
