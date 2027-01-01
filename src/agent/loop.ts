@@ -4,7 +4,7 @@ import { compactHistory, estimateTokens, toolResult } from './context.js';
 import { ContextLengthError, LlmError, type ChatMessage, type Llm, type ToolCall, type ToolSpec } from './llm.js';
 import { checkCorrections, MALFORMED_STEP, prepareInScope, preview, ScopeError, type Draft } from './plans.js';
 import { outOfScope, type ChangeScope, type RequestScope } from './scope.js';
-import { isExpected, type AgentTool, type ToolContext } from './tool.js';
+import { errorDetail, isExpected, type AgentTool, type ToolContext } from './tool.js';
 import { count } from './words.js';
 
 export interface AgentRun {
@@ -64,7 +64,7 @@ export async function runAgent(run: AgentRun): Promise<string> {
 			return finalAnswer(run, messages, 'context', estimateTokens(messages));
 		}
 
-		const answer = reply.content?.trim();
+		const answer = (run.context.mask?.(reply.content ?? '') ?? reply.content ?? '').trim();
 
 		if (reply.toolCalls.length === 0 && answer) return answer;
 
@@ -152,7 +152,7 @@ async function finalAnswer(run: AgentRun, messages: readonly ChatMessage[], limi
 		return finalAnswer(run, messages, limit, estimateTokens(history));
 	}
 
-	return reply.content?.trim() || (limit === 'steps'
+	return (run.context.mask?.(reply.content ?? '') ?? reply.content ?? '').trim() || (limit === 'steps'
 		? `The model did not come to an answer within ${count(run.maxSteps, 'step')}.`
 		: 'The model ran out of context before it could answer. Ask for less at a time.');
 }
@@ -178,10 +178,11 @@ async function runTool(tools: readonly AgentTool[], call: ToolCall, context: Too
 	}
 
 	const before = context.changes.lines().length;
+	const mask = (text: string) => context.mask?.(text) ?? text;
 	const answer = (content: string, failed = false) => {
-		if (tool.changesNiFi) return toolResult(call, content, changeNotice(context.changes.lines().length > before, failed));
+		if (tool.changesNiFi) return toolResult(call, mask(content), changeNotice(context.changes.lines().length > before, failed));
 
-		return toolResult(call, content, failed ? 'Read failed. Check the call before trying again.' : undefined);
+		return toolResult(call, mask(content), failed ? 'Read failed. Check the call before trying again.' : undefined);
 	};
 	const wrongArguments = (problem: string) => {
 		if (plan && tool.changesNiFi) {
@@ -244,7 +245,7 @@ async function runTool(tools: readonly AgentTool[], call: ToolCall, context: Too
 
 		if (isExpected(error)) return answer(`Error: ${error.message}`, true);
 
-		console.error(`The tool ${tool.name} failed:`, error);
+		console.error(`The tool ${tool.name} failed:`, errorDetail(error, context.mask));
 
 		return answer(`Error: the tool ${tool.name} failed unexpectedly. Try another way, or say in your answer that this part could not be done.`, true);
 	}

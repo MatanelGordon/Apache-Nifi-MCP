@@ -20,6 +20,16 @@ describe('what AI clients see', () => {
 		expect(tool?.description?.length).toBeLessThan(800);
 	});
 
+	it('refuses a stale profile instead of using an explicit fallback for a change', async () => {
+		const { ai, nifi, input, vllm } = await setUp();
+		const answer = await ai.ask(input({ profile: 'prod', request: 'Create a group Archive', allow_changes: true }));
+
+		expect(answer.isError).toBe(true);
+		expect(answer.text).toContain('profile');
+		expect(nifi.requests).toEqual([]);
+		expect(vllm.calls).toEqual([]);
+	});
+
 	it.each(['true', 'false'])('lists the changes and their opt-in with MCP_REQUIRE_PLAN=%s', async required => {
 		const { ai } = await setUp({ MCP_REQUIRE_PLAN: required });
 		const { tools: [tool] } = await ai.client.listTools();

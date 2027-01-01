@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { CHANGE_SCOPES, type ChangeScope } from './agent/scope.js';
+import { loadProfiles, type Profile } from './profiles.js';
 
 export const PROJECT_ROOT = findProjectRoot(import.meta.dirname);
 // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- The project's own package.json has a string version.
@@ -38,6 +39,9 @@ const current = z.object({
 	AGENT_TIMEOUT_SECONDS: z.coerce.number().positive().max(MAX_TIMEOUT_SECONDS).default(600),
 	MCP_AUTH_TOKEN: z.string().trim().min(MIN_TOKEN_LENGTH, `must have at least ${MIN_TOKEN_LENGTH} characters`).optional(),
 	MCP_READ_ONLY: flag.default(false),
+	MCP_REQUIRE_PROFILES: flag.default(false),
+	MCP_ALLOW_PROFILES_WITHOUT_TOKEN: flag.default(false),
+	NIFI_PROFILES_FILE: z.string().trim().optional(),
 	MCP_REQUIRE_PLAN: flag.default(false),
 	MCP_PLAN_TTL_MINUTES: z.coerce.number().int().min(1).max(1440).default(15),
 	MCP_PLANS_PER_USER: z.coerce.number().int().min(1).max(MAX_PLANS, `must not exceed the limit of ${MAX_PLANS} plans per process`).default(DEFAULT_PLANS_PER_USER),
@@ -64,7 +68,8 @@ export interface McpConfig {
 	readonly maxParallelAnalyses: number;
 	/** Whether a proxy sits in front, whose X-Forwarded headers can be believed. */
 	readonly trustProxy: boolean;
-	/** How to reach every NiFi. Address and login come with each call. */
+	readonly profiles: ReadonlyMap<string, Profile>;
+	/** How to reach every NiFi, for profiles and for addresses given by the caller. */
 	readonly nifi: { readonly verifyTls: boolean; readonly caFile: string | undefined; readonly localhostAddress: string | undefined };
 	readonly vllm: { readonly url: string; readonly token: string | undefined; readonly model: string | undefined };
 	readonly agent: { readonly maxSteps: number; readonly contextTokens: number; readonly timeoutMs: number };
@@ -72,6 +77,8 @@ export interface McpConfig {
 	readonly mcp: {
 		readonly authToken: string | undefined;
 		readonly readOnly: boolean;
+		readonly requireProfiles: boolean;
+		readonly allowProfilesWithoutToken: boolean;
 		readonly changeScope: ChangeScope;
 		readonly requirePlan: boolean;
 		readonly planTtlMs: number;
@@ -81,6 +88,11 @@ export interface McpConfig {
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
 	const own = readSettings(environment, env);
+
+	if (own.MCP_REQUIRE_PROFILES && !own.NIFI_PROFILES_FILE) {
+		throw new Error('Invalid settings:\n  MCP_REQUIRE_PROFILES: set NIFI_PROFILES_FILE to say which profiles to use');
+	}
+
 	// Only the settings it shares with this server. The analyzer has others, such as NIFI_URL, that mean nothing here.
 	const shared = Object.fromEntries(ANALYZER_SETTINGS.map(name => [name, env[name]]));
 	const base = loadAnalyzerConfig({ ...shared, PORT: env.PORT?.trim() || DEFAULT_PORT, HOST: env.HOST?.trim() || DEFAULT_HOST });
@@ -92,12 +104,32 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
 		analysisTtlMs: base.analysisTtlMs,
 		maxParallelAnalyses: base.maxParallelAnalyses,
 		trustProxy: base.trustProxy,
+		profiles: own.NIFI_PROFILES_FILE ? loadProfiles(own.NIFI_PROFILES_FILE, env) : new Map(),
 		nifi: { verifyTls: base.nifi.verifyTls, caFile: base.nifi.caFile, localhostAddress: base.nifi.localhostAddress },
 		vllm: { url: own.VLLM_URL, token: own.VLLM_TOKEN, model: own.VLLM_MODEL },
 		agent: { maxSteps: own.AGENT_MAX_STEPS, contextTokens: own.AGENT_CONTEXT_TOKENS, timeoutMs: own.AGENT_TIMEOUT_SECONDS * 1000 },
 		mcp: {
-			authToken: own.MCP_AUTH_TOKEN, readOnly: own.MCP_READ_ONLY, changeScope: own.MCP_CHANGE_SCOPE,
-			requirePlan: own.MCP_REQUIRE_PLAN, planTtlMs: own.MCP_PLAN_TTL_MINUTES * 60_000, plansPerUser: own.MCP_PLANS_PER_USER,
+			authToken: own.MCP_AUTH_TOKEN,
+			readOnly: own.MCP_READ_ONLY,
+			requireProfiles: own.MCP_REQUIRE_PROFILES,
+			allowProfilesWithoutToken: own.MCP_ALLOW_PROFILES_WITHOUT_TOKEN,
+			changeScope: own.MCP_CHANGE_SCOPE,
+			requirePlan: own.MCP_REQUIRE_PLAN,
+			planTtlMs: own.MCP_PLAN_TTL_MINUTES * 60_000,
+			plansPerUser: own.MCP_PLANS_PER_USER,
 		},
 	};
+}
+
+export function loadHttpConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
+	const config = loadConfig(env);
+
+	// Use the same rule on loopback. Inside Docker the server always listens on 0.0.0.0,
+	// whatever port the host publishes, and a token costs little.
+	if (config.profiles.size > 0 && !config.mcp.authToken && !config.mcp.allowProfilesWithoutToken) {
+		throw new Error('Invalid settings:\n  MCP_AUTH_TOKEN: set MCP_AUTH_TOKEN to use NiFi profiles over HTTP. '
+			+ 'Set MCP_ALLOW_PROFILES_WITHOUT_TOKEN=true only if anyone who can reach the port may use every profile.');
+	}
+
+	return config;
 }
