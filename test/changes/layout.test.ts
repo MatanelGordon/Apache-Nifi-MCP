@@ -31,6 +31,25 @@ describe('the spot for a new component', () => {
 		}
 	});
 
+	it('puts processors on a grid of 400 by 200 pixels, left to right, four in a row', () => {
+		let flow: GroupFlow = aFlow();
+		for (let i = 0; i < 6; i++) flow = { ...flow, processors: [...flow.processors, aProcessor({ id: `p${i}`, position: freePosition(flow, 'processor') })] };
+		expect(flow.processors.map(({ position }) => [position.x, position.y])).toEqual([[0, 0], [400, 0], [800, 0], [1200, 0], [0, 200], [400, 200]]);
+	});
+
+	it('never lets a processor cover what somebody placed off the grid, such as a wide label', () => {
+		const label = { id: 'l', x: 350, y: 100, text: '', width: 300, height: 90, color: null };
+		const group = aGroup({ id: 'g', position: { x: 799, y: -10 } });
+		let flow: GroupFlow = aFlow({ groups: [group], labels: [label] });
+		for (let i = 0; i < 12; i++) {
+			const spot = freePosition(flow, 'processor');
+			expect(covers(spot, PROCESSOR, label, label)).toBe(false);
+			expect(covers(spot, PROCESSOR, group.position, GROUP)).toBe(false);
+			expect(flow.processors.some(processor => covers(spot, PROCESSOR, processor.position, PROCESSOR))).toBe(false);
+			flow = { ...flow, processors: [...flow.processors, aProcessor({ id: `p${i}`, position: spot })] };
+		}
+	});
+
 	it('also avoids ports, funnels, labels and remote groups', () => {
 		const occupied = { x: 0, y: 0 };
 		const flows: readonly GroupFlow[] = [
