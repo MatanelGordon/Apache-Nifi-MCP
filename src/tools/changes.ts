@@ -7,6 +7,12 @@ import { connectFields, createGroupFields, createPortFields, importFlowFields, s
 import { watchWrites } from '../nifi/writes.js';
 import { componentTarget, placeTarget } from './targets.js';
 
+/** The place at the top level is called the whole flow, which reads as if an import changed all of it. */
+const importNote = ({ version, parent }: { readonly version?: unknown; readonly parent: string }): string => [
+	parent === 'root' ? 'It adds one new group at the top level, which is right only when the request names no other place, and changes nothing that is there.' : 'It adds one new group in that place, and changes nothing that is there.',
+	version === undefined ? 'No version is given, so it takes the latest.' : '',
+].filter(Boolean).join(' ');
+
 /**
  * The tools that change NiFi. Each checks the change against the live flow first, refuses what
  * cannot work, then makes it at once and records it in the change log (ADR-0003).
@@ -42,7 +48,7 @@ export const changeTools: readonly AgentTool[] = [
 		description: 'Adds a versioned flow from a NiFi Registry bucket as a new process group. Nothing in it is started.',
 		input: importFlowFields,
 		changesNiFi: true,
-		decide: { describe: ({ version }) => version === undefined ? 'No version is given, so it takes the latest.' : '' },
+		decide: { describe: importNote },
 		// What arrives is the flow, so at the top level the request must name the flow, not only the name the new group gets.
 		targets: async ({ parent, flow }, { client }) => [await placeTarget(client, parent, [flow])],
 		run: (fields, context) => change(context, { do: 'import_flow', ...fields }),

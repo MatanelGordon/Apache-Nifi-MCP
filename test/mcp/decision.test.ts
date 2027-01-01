@@ -71,7 +71,7 @@ describe('the nifi tool with decisions', () => {
 			.mockResolvedValueOnce(call('c', 'Send orders', 'start'))
 			.mockResolvedValueOnce(call('d', 'Send orders', 'start'));
 		decide.mockResolvedValueOnce(YES);
-		expect(await ask()).toEqual({ isError: true, content: [{ type: 'text', text: `The command “${REQUEST}” failed: the decision layer refused it 3 times. The last reason: set_state on processor “Send orders” is not exactly what was asked, or does more. Nothing was changed for the refused calls.\n\nChanges made in NiFi:\n- Started “Read orders”.` }] });
+		expect(await ask()).toEqual({ isError: true, content: [{ type: 'text', text: `The command “${REQUEST}” failed: the decision layer refused it 3 times. The last reason: set_state on processor “Send orders” is not what was asked nor a step of it, or changes something else. Nothing was changed for the refused calls.\n\nChanges made in NiFi:\n- Started “Read orders”.` }] });
 		expect(chat).toHaveBeenCalledTimes(4);
 		expect(decide).toHaveBeenCalledTimes(4);
 		expect(run).toHaveBeenCalledOnce();
