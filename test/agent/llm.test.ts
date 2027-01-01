@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createLlm, LlmError, type LlmOptions } from '../../src/agent/llm.js';
+import { ContextLengthError, createLlm, LlmError, type LlmOptions } from '../../src/agent/llm.js';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import { startFakeVllm } from '../support/fake-vllm.js';
 
@@ -99,6 +99,17 @@ describe('the model server', () => {
 
 		expect(error.message).toContain(`The model server at ${vllm.url} ${message}`);
 		expect(vllm.requests).toHaveLength(1);
+	});
+
+	it('distinguishes an oversized prompt from a bad setting that mentions the model length', async () => {
+		const { vllm, llm } = await setUp({ model: 'm' });
+
+		vllm.fail(
+			{ status: 400, body: { error: { message: 'Unknown parameter max_model_len' } }, times: 1 },
+			{ status: 400, body: { error: { message: 'The prompt is longer than the maximum model length of 32768 tokens.' } } },
+		);
+		expect(await failureOf(llm.chat(HELLO, [], NEVER))).not.toBeInstanceOf(ContextLengthError);
+		expect(await failureOf(llm.chat(HELLO, [], NEVER))).toBeInstanceOf(ContextLengthError);
 	});
 
 	it('never names the token, also not when the server repeats it, nor a login in the address', async () => {
