@@ -31,11 +31,26 @@ export interface Llm {
 	readonly address: string;
 	/** Without tools, the model can only answer in words. */
 	chat(messages: readonly ChatMessage[], tools: readonly ToolSpec[], signal: AbortSignal): Promise<Reply>;
+	/** Asks one question that the prompt wants answered with Y or N. Throws `UnclearAnswer` when the model answers neither. */
+	decide(prompt: string, signal: AbortSignal): Promise<Decision>;
+}
+
+export interface Decision {
+	readonly yes: boolean;
+	/** What the model wrote, as it came. */
+	readonly answer: string;
 }
 
 /** The model server cannot be used. The message says why in plain words and names its address, never the token. */
 export class LlmError extends Error {
 	override readonly name = 'LlmError';
+}
+
+/** The model answered a question with neither Y nor N, twice. */
+export class UnclearAnswer extends LlmError {
+	constructor(message: string, readonly answer: string) {
+		super(message);
+	}
 }
 
 export interface LlmOptions {
@@ -57,6 +72,11 @@ const MAX_RETRY_AFTER_MS = 30_000;
 const MAX_QUOTED_ERROR = 300;
 const UNAUTHORIZED = new Set([401, 403]);
 const NEVER = new AbortController().signal;
+/**
+ * Room for the one letter of a decision, and for the second try. With a single token, a model that
+ * thinks first has nothing left for its answer, and the text comes back empty.
+ */
+const DECISION_TOKENS = [16, 64];
 
 const completion = z.object({
 	choices: z.array(z.object({
@@ -74,6 +94,16 @@ const completion = z.object({
 	})).min(1),
 });
 const modelList = z.object({ data: z.array(z.object({ id: z.string().min(1) })) });
+
+/** Y or N from the first word alone, so that “Yellow” is no Y, and a text that only mentions one is no answer. */
+export function parseYesNo(text: string): boolean | undefined {
+	const [first = ''] = text.trim().split(/\s+/u);
+	switch (first.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '').toLowerCase()) {
+		case 'y': case 'yes': return true;
+		case 'n': case 'no': return false;
+		default: return undefined;
+	}
+}
 
 type Attempt =
 	| { readonly kind: 'ok'; readonly body: unknown }
@@ -155,8 +185,29 @@ export function createLlm(options: LlmOptions): Llm {
 		return model;
 	}
 
+	async function complete(body: object, signal: AbortSignal) {
+		const parsed = completion.safeParse(await send('/chat/completions', body, signal));
+		if (!parsed.success) throw failure(`The model server at ${address} answered with something that is not a chat completion.`);
+		return parsed.data.choices[0]?.message;
+	}
+
 	return {
 		address,
+		async decide(prompt, signal) {
+			const name = await untilAborted(modelName(), signal);
+			let answer = '';
+			for (const maxTokens of DECISION_TOKENS) {
+				// Only the answer itself counts. What a model thinks first comes in a field of its own, and may mention both letters.
+				answer = (await complete({
+					model: name, messages: [{ role: 'user', content: prompt }], temperature: 0, max_tokens: maxTokens,
+					// For the chat templates that know it. vLLM and LM Studio ignore it for the others.
+					chat_template_kwargs: { enable_thinking: false },
+				}, signal))?.content ?? '';
+				const yes = parseYesNo(answer);
+				if (yes !== undefined) return { yes, answer };
+			}
+			throw new UnclearAnswer(`The model server at ${address} gave no usable Y or N, asked twice. If the model thinks before it answers, switch that off.`, answer);
+		},
 		async chat(messages, tools, signal) {
 			const body = {
 				model: await untilAborted(modelName(), signal),
@@ -164,9 +215,7 @@ export function createLlm(options: LlmOptions): Llm {
 				temperature: options.temperature ?? 0,
 				...(tools.length > 0 && { tools, tool_choice: 'auto' }),
 			};
-			const parsed = completion.safeParse(await send('/chat/completions', body, signal));
-			if (!parsed.success) throw failure(`The model server at ${address} answered with something that is not a chat completion.`);
-			const message = parsed.data.choices[0]?.message;
+			const message = await complete(body, signal);
 			return {
 				content: message?.content ?? null,
 				toolCalls: (message?.tool_calls ?? []).map(call => ({
