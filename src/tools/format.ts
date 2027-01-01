@@ -13,6 +13,7 @@ export function bytes(value: number): string {
 	const units = ['B', 'KB', 'MB', 'GB', 'TB'];
 	const power = value > 0 ? Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length - 1) : 0;
 	const scaled = value / 1024 ** power;
+
 	return `${power === 0 ? scaled : scaled.toFixed(1)} ${units[power]}`;
 }
 
@@ -32,6 +33,7 @@ export function groupOutline(flow: GroupFlow): string {
 		section('Remote process groups', flow.remoteGroups, r => `${r.name}: ${r.targetUri}, ${r.transmitting ? 'transmitting' : 'not transmitting'}`),
 	];
 	const isEmpty = sections.slice(1).every(text => text === '');
+
 	return isEmpty ? `${sections[0]}\n\nThis group is empty.` : sections.filter(Boolean).join('\n\n');
 }
 
@@ -39,10 +41,12 @@ export function groupOutline(flow: GroupFlow): string {
 export function arrow(c: Connection, groups: ReadonlyMap<string, string>): string {
 	const nameOf = (end: Endpoint): string => {
 		const group = end.groupId === c.groupId ? undefined : groups.get(end.groupId);
+
 		return group ? `${group} / ${end.name}` : end.name;
 	};
 	const via = c.relationships.length > 0 ? ` --${c.relationships.join(', ')}-->` : ' -->';
 	const queue = c.queuedCount > 0 ? ` · ${c.queuedCount} queued (${bytes(c.queuedBytes)}, ${c.percentUsed}% of the limit)` : '';
+
 	return `${nameOf(c.source)}${via} ${nameOf(c.destination)}${queue}`;
 }
 
@@ -55,6 +59,7 @@ export function processorDetails(p: Processor, path: string, flow: GroupFlow): s
 	const properties = Object.entries(p.properties).filter(([, value]) => value !== null);
 	const incoming = flow.connections.filter(c => c.destination.id === p.id);
 	const outgoing = flow.connections.filter(c => c.source.id === p.id);
+
 	return [
 		`# ${p.name} (${p.type})\nin ${path} · id ${p.id}`,
 		`Status: ${p.status}`,
@@ -63,7 +68,8 @@ export function processorDetails(p: Processor, path: string, flow: GroupFlow): s
 		`Last 5 minutes: in ${p.throughput.inCount} (${bytes(p.throughput.inBytes)}), out ${p.throughput.outCount} (${bytes(p.throughput.outBytes)}), ${p.throughput.taskCount} tasks taking ${(p.throughput.taskNanos / 1e9).toFixed(1)} s, ${p.throughput.activeThreads} threads active`,
 		section('Relationships', p.relationships, r => {
 			const targets = outgoing.filter(c => c.relationships.includes(r.name)).map(c => c.destination.name);
-			return `${r.name}: ${targets.length > 0 ? `to ${targets.join(', ')}` : r.autoTerminated ? 'auto-terminated' : 'not connected'}`;
+
+			return `${r.name}: ${targets.length > 0 ? `to ${targets.join(', ')}` : (r.autoTerminated ? 'auto-terminated' : 'not connected')}`;
 		}),
 		section('Receives from', incoming, c => arrow(c, groups)),
 		section('Properties', properties, ([name, value]) => `${name} = ${cell(value)}`),
@@ -77,6 +83,7 @@ export function connectionDetails(c: Connection, flow: GroupFlow): string {
 	const balancing = c.loadBalance && c.loadBalance.strategy !== 'DO_NOT_LOAD_BALANCE'
 		? [c.loadBalance.strategy, c.loadBalance.partitionAttribute && `by ${c.loadBalance.partitionAttribute}`, c.loadBalance.status].filter(Boolean).join(', ')
 		: 'off';
+
 	return [
 		`# Connection ${arrow({ ...c, queuedCount: 0 }, groupNames(flow))}\nin ${pathOf(flow)} · id ${c.id}`,
 		[
@@ -105,6 +112,7 @@ export function eventLine(e: ProvenanceEvent): string {
 		e.childUuids.length > 0 ? `children ${e.childUuids.slice(0, 5).join(', ')}${e.childUuids.length > 5 ? ', …' : ''}` : null,
 		e.parentUuids.length > 0 ? `parents ${e.parentUuids.slice(0, 5).join(', ')}${e.parentUuids.length > 5 ? ', …' : ''}` : null,
 	];
+
 	return parts.filter(Boolean).join(' · ');
 }
 
@@ -123,6 +131,7 @@ export function report(analysisId: string, r: AnalysisReport): string {
 		? 'No problems found.'
 		: r.findings.map((f, i) => `${i + 1}. [${f.severity}] ${f.title}\n   ${f.detail}\n   Try: ${f.advice}\n   ${f.component.groupPath} · id ${f.component.id}`).join('\n');
 	const busiest = r.processors.filter(p => p.load > 0).slice(0, 10);
+
 	return [
 		`# Analysis of ${r.info.group_name ?? 'the flow'}\nanalysis_id ${analysisId}`,
 		findings,
@@ -137,23 +146,29 @@ export function report(analysisId: string, r: AnalysisReport): string {
 
 export function sqlTable(result: SqlResult): string {
 	if (result.rows.length === 0) return 'The query returned no rows.';
+
 	const note = result.truncated ? `\n\nOnly the first ${result.rows.length} rows are shown. Aggregate or add a LIMIT.` : '';
+
 	return `${table(result.columns, result.rows)}${note}`;
 }
 
 function section<T>(title: string, items: readonly T[], line: (item: T) => string): string {
 	if (items.length === 0) return '';
+
 	const shown = items.slice(0, MAX_LISTED).map(item => `- ${line(item)}`);
 	const hidden = items.length - shown.length;
+
 	return `## ${title}\n${shown.join('\n')}${hidden > 0 ? `\n- and ${hidden} more` : ''}`;
 }
 
-export function table(columns: readonly string[], rows: ReadonlyArray<ReadonlyArray<string | number | null>>): string {
-	const line = (cells: ReadonlyArray<string | number | null>): string => `| ${cells.map(value => cell(value)).join(' | ')} |`;
+export function table(columns: readonly string[], rows: readonly (readonly (string | number | null)[])[]): string {
+	const line = (cells: readonly (string | number | null)[]): string => `| ${cells.map(value => cell(value)).join(' | ')} |`;
+
 	return [line(columns), `|${columns.map(() => '---').join('|')}|`, ...rows.map(line)].join('\n');
 }
 
 function cell(value: string | number | null, max = MAX_TABLE_CELL): string {
-	const text = String(value ?? '').replaceAll('\n', ' ').replaceAll('|', '\\|');
+	const text = String(value ?? '').replaceAll('\n', ' ').replaceAll('|', String.raw`\|`);
+
 	return text.length > max ? `${text.slice(0, max)}…` : text;
 }

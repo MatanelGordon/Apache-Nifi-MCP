@@ -27,9 +27,9 @@ const IDLE_MS = 60 * 60_000;
 const SWEEP_INTERVAL_MS = 5 * 60_000;
 const MAX_SESSIONS = 100;
 /** JSON-RPC codes for errors outside a tool call. */
-const UNAUTHORIZED = -32001;
-const SESSION_NOT_FOUND = -32001;
-const BAD_REQUEST = -32000;
+const UNAUTHORIZED = -32_001;
+const SESSION_NOT_FOUND = -32_001;
+const BAD_REQUEST = -32_000;
 
 /** The MCP endpoint (Streamable HTTP). With MCP_AUTH_TOKEN, every request needs it, not just the first. */
 export function createMcpEndpoint(services: Services): McpEndpoint {
@@ -42,6 +42,7 @@ export function createMcpEndpoint(services: Services): McpEndpoint {
 	};
 	const end = (id: string): void => {
 		const session = sessions.get(id);
+
 		sessions.delete(id);
 		void session?.server.close();
 	};
@@ -52,6 +53,7 @@ export function createMcpEndpoint(services: Services): McpEndpoint {
 			else if (Date.now() - session.lastUsedAt > IDLE_MS) end(id);
 		}
 	}, SWEEP_INTERVAL_MS);
+
 	sweeper.unref();
 
 	/**
@@ -61,7 +63,9 @@ export function createMcpEndpoint(services: Services): McpEndpoint {
 	 */
 	function makeRoom(): void {
 		if (sessions.size < MAX_SESSIONS) return;
+
 		const idle = [...sessions].find(([, session]) => !session.isBusy());
+
 		if (idle) end(idle[0]);
 	}
 
@@ -71,6 +75,7 @@ export function createMcpEndpoint(services: Services): McpEndpoint {
 		const server = createMcpServer(services, {
 			async aroundCall(call) {
 				calls += 1;
+
 				try {
 					return await call();
 				} finally {
@@ -83,7 +88,9 @@ export function createMcpEndpoint(services: Services): McpEndpoint {
 			onsessioninitialized: id => touch(id, { server, transport, lastUsedAt: Date.now(), isBusy: () => calls > 0 }),
 			onsessionclosed: id => end(id),
 		});
-		await server.connect(transport as Parameters<McpServer['connect']>[0]);
+
+		await server.connect(transport);
+
 		return transport;
 	}
 
@@ -91,23 +98,33 @@ export function createMcpEndpoint(services: Services): McpEndpoint {
 		async handler(req, res) {
 			if (authToken && !isSame(bearerToken(req), authToken)) {
 				res.setHeader('WWW-Authenticate', 'Bearer');
+
 				return fail(res, 401, UNAUTHORIZED, 'Send the token of MCP_AUTH_TOKEN as: Authorization: Bearer <token>.');
 			}
+
 			// AI clients are not browsers. A page in a browser could otherwise reach a server on this computer.
 			if (req.header('origin')) return fail(res, 403, BAD_REQUEST, 'Browsers may not call this endpoint.');
+
 			const id = req.header('mcp-session-id');
+
 			if (!id) {
 				if (req.method !== 'POST' || !isInitializeRequest(req.body)) return fail(res, 400, BAD_REQUEST, 'Start with an initialize request.');
+
 				return (await open()).handleRequest(req, res, req.body);
 			}
+
 			const session = sessions.get(id);
+
 			// 404 tells the client to start over, for example after a restart of this server.
 			if (!session) return fail(res, 404, SESSION_NOT_FOUND, 'Session not found.');
+
 			touch(id, session);
+
 			return session.transport.handleRequest(req, res, req.body);
 		},
 		close() {
 			clearInterval(sweeper);
+
 			for (const id of [...sessions.keys()]) end(id);
 		},
 	};
@@ -120,6 +137,7 @@ function bearerToken(req: Request): string {
 /** Compared by hashes of the same length, in constant time, so the answer time tells nothing about the token. */
 function isSame(given: string, expected: string): boolean {
 	const digest = (value: string): Buffer => createHash('sha256').update(value).digest();
+
 	return timingSafeEqual(digest(given), digest(expected));
 }
 

@@ -9,6 +9,7 @@ import { connectDirectly } from './mcp.js';
 /** Calls the tool once, then answers with what it returned. */
 export const lookUp = (call: ScriptedCall): Turn => (request: ChatBody) => {
 	const last = request.messages.at(-1);
+
 	return last?.role === 'tool' ? { text: `Found: ${last.content ?? ''}` } : { calls: [call] };
 };
 
@@ -22,5 +23,6 @@ export async function setUpCall(resources: Resources, env: Readonly<Record<strin
 	const inputFor = (target: FakeNiFi, more: Readonly<Record<string, unknown>> = {}) => ({
 		nifi: `${target.url}/nifi`, user: LOGIN.username, password: LOGIN.password, request: 'What is in the flow?', ...more,
 	});
+
 	return { nifi, ids, vllm, ai, inputFor, input: (more: Readonly<Record<string, unknown>> = {}) => inputFor(nifi, more) };
 }

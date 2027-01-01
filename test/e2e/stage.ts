@@ -56,7 +56,9 @@ export const PARAMETER = { name: 'greeting', value: GREETING } as const;
 async function signIn(resources: Resources, target: Target): Promise<{ readonly client: NiFiClient; readonly owner: string; readonly jobs: ToolContext['jobs'] }> {
 	const { client, owner } = await openConnection({ url: target.url, username: target.username ?? '', password: target.password ?? '', verifyTls: false }, {});
 	const jobs = createJobManager({ dataDir: resources.tempDir(), ttlMs: ANALYSIS_TTL_MS, maxParallel: 2 });
+
 	resources.defer(jobs.close);
+
 	return { client, owner, jobs };
 }
 
@@ -68,13 +70,16 @@ export async function openStage(resources: Resources, target: Target): Promise<S
 	const http = await waitUntilReady(target);
 	const contextName = `e2e parameters ${target.name} ${Date.now()}`;
 	const contextId = await createParameterContext(http, contextName, [PARAMETER]);
+
 	resources.defer(() => deleteParameterContext(http, contextId));
 	const own = await openOwnGroup(target);
+
 	resources.defer(() => removeOwnGroup(own));
 
 	await bindContext(own, contextId);
 	const greeterId = await addGreeter(own);
 	const serviceId = await addService(own);
+
 	resources.defer(() => disableService(http, serviceId));
 	await publishNextVersion(own.seeded.bucketId, own.seeded.flowId, 'Second version');
 
@@ -84,12 +89,14 @@ export async function openStage(resources: Resources, target: Target): Promise<S
 		schemaDoc: async () => '# The guide',
 		changes: createChangeLog(),
 		signal: new AbortController().signal,
-		progress: () => undefined,
+		progress: () => {},
 	});
 	const call = async (tool: string, args: Args = {}): Promise<Called> => {
 		const context = contextFor();
+
 		return { text: await runTool(toolNamed(tool), args, context), changes: context.changes.lines() };
 	};
+
 	return {
 		target, own, http: own.http,
 		extras: { contextId, contextName, greeterId, serviceId },
@@ -101,7 +108,9 @@ export async function openStage(resources: Resources, target: Target): Promise<S
 				text => { throw new Error(`${tool} did not refuse, it answered: ${text}`); },
 				(error: unknown) => error,
 			);
+
 			if (!isExpected(outcome)) throw outcome;
+
 			return { text: (outcome as Error).message, changes: context.changes.lines() };
 		},
 	};
@@ -117,7 +126,8 @@ async function removeOwnGroup(own: OwnGroup): Promise<void> {
 		try {
 			return await own.remove();
 		} catch (error) {
-			if (attempt >= REMOVE_TRIES || !/because Processor is running/.test(String(error))) throw error;
+			if (attempt >= REMOVE_TRIES || !String(error).includes('because Processor is running')) throw error;
+
 			await new Promise(resolve => setTimeout(resolve, REMOVE_PAUSE_MS));
 		}
 	}
@@ -125,6 +135,7 @@ async function removeOwnGroup(own: OwnGroup): Promise<void> {
 
 async function bindContext({ http, id }: OwnGroup, contextId: string): Promise<void> {
 	const { revision } = (await http.get(`/process-groups/${id}`)).data;
+
 	await http.put(`/process-groups/${id}`, { revision, component: { id, parameterContext: { id: contextId } } });
 }
 
@@ -138,9 +149,12 @@ async function addGreeter({ http, id, seeded }: OwnGroup): Promise<string> {
 			config: { schedulingPeriod: GREETER_PERIOD, properties: { [PARAMETER.name]: `#{${PARAMETER.name}}` }, autoTerminatedRelationships: ['success'] },
 		},
 	});
+
 	await eventually('the greeter is valid', async () => (await http.get(`/processors/${greeter.id}`)).data.status.runStatus === 'Stopped');
 	const { revision } = (await http.get(`/processors/${greeter.id}`)).data;
+
 	await http.put(`/processors/${greeter.id}/run-status`, { revision, state: 'RUNNING' });
+
 	return greeter.id as string;
 }
 
@@ -148,18 +162,20 @@ async function addService({ http, id }: OwnGroup): Promise<string> {
 	const { data } = await http.post(`/process-groups/${id}/controller-services`, {
 		revision: { version: 0 }, component: { type: 'org.apache.nifi.json.JsonTreeReader', name: 'Order reader' },
 	});
+
 	return data.id as string;
 }
 
 /** Everything the run made, inside the own group and outside it, is gone. Call after the clean-up. */
 export async function findLeftovers({ http, own, extras }: Stage): Promise<readonly string[]> {
-	const { registries } = (await http.get('/flow/registries')).data as { registries: ReadonlyArray<{ component?: { name: string }; registry?: { name: string } }> };
-	const checks: ReadonlyArray<readonly [string, () => Promise<boolean>]> = [
+	const { registries } = (await http.get('/flow/registries')).data as { registries: readonly { component?: { name: string }; registry?: { name: string } }[] };
+	const checks: readonly (readonly [string, () => Promise<boolean>])[] = [
 		[`process group ${own.name}`, () => isGone(() => http.get(`/process-groups/${own.id}`))],
 		[`parameter context ${extras.contextName}`, () => isGone(() => http.get(`/parameter-contexts/${extras.contextId}`))],
 		[`registry client ${own.registryName}`, async () => !registries.some(client => (client.component ?? client.registry)?.name === own.registryName)],
 		[`bucket ${own.seeded.bucketId}`, () => isGone(() => registry(`${REGISTRY_URL}/nifi-registry-api/buckets/${own.seeded.bucketId}`))],
 	];
 	const left = await Promise.all(checks.map(async ([what, isClean]) => (await isClean() ? [] : [what])));
+
 	return left.flat();
 }

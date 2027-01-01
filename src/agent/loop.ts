@@ -31,23 +31,30 @@ export async function runAgent(run: AgentRun): Promise<string> {
 	const specs = run.tools.map(toSpec);
 	const scope: RequestScope = { request: run.request, mode: run.changeScope ?? 'named' };
 	let messages: readonly ChatMessage[] = [{ role: 'system', content: run.system }, { role: 'user', content: run.request }];
+
 	for (let step = 1; step <= run.maxSteps; step++) {
 		run.signal.throwIfAborted();
 		const reply = await run.llm.chat(messages, specs, run.signal);
 		const answer = reply.content?.trim();
+
 		if (reply.toolCalls.length === 0 && answer) return answer;
+
 		if (reply.toolCalls.length === 0) {
 			messages = [...messages, { role: 'assistant', content: reply.content ?? '' }, { role: 'user', content: EMPTY_ANSWER }];
 			continue;
 		}
+
 		messages = [...messages, { role: 'assistant', content: reply.content, tool_calls: reply.toolCalls }];
+
 		for (const call of reply.toolCalls) {
 			run.signal.throwIfAborted();
 			run.onProgress?.(`Step ${step}: ${call.function.name}`);
 			const content = await callTool(run.tools, call, run.context, scope);
+
 			messages = [...messages, { role: 'tool', tool_call_id: call.id, name: call.function.name, content }];
 		}
 	}
+
 	return finalAnswer(run, messages);
 }
 
@@ -59,6 +66,7 @@ async function finalAnswer(run: AgentRun, messages: readonly ChatMessage[]): Pro
 		content: `You have used all ${count(run.maxSteps, 'step')}, so no more tools can be called. Answer the request now with what you found, and say what is left undone.`,
 	};
 	const reply = await run.llm.chat([...messages, last], [], run.signal);
+
 	return reply.content?.trim() || `The model did not come to an answer within ${count(run.maxSteps, 'step')}.`;
 }
 
@@ -69,41 +77,57 @@ async function finalAnswer(run: AgentRun, messages: readonly ChatMessage[]): Pro
  */
 export async function callTool(tools: readonly AgentTool[], call: ToolCall, context: ToolContext, scope: RequestScope): Promise<string> {
 	const tool = tools.find(candidate => candidate.name === call.function.name);
+
 	if (!tool) return `Error: there is no tool called “${call.function.name}”. The tools are: ${tools.map(candidate => candidate.name).join(', ')}.`;
+
 	const args = parseArguments(call.function.arguments);
+
 	if (args === undefined) return `Error: the arguments of ${tool.name} are not a JSON object. ${fieldsOf(tool)}`;
+
 	const parsed = z.object(tool.input).safeParse(args);
+
 	if (!parsed.success) {
 		const problems = parsed.error.issues.map(issue => `${issue.path.join('.') || 'arguments'}: ${issue.message}`);
 		const unknown = Object.keys(args).filter(key => !(key in tool.input));
 		const extra = unknown.length > 0 ? ` Unknown fields: ${unknown.join(', ')}.` : '';
+
 		return `Error: wrong arguments for ${tool.name}. ${problems.join('; ')}.${extra} ${fieldsOf(tool)}`;
 	}
+
 	try {
 		const refusal = await outOfScope(tool, parsed.data, context, scope);
+
 		if (refusal) return refusal;
+
 		const work = tool.run(parsed.data, context);
+
 		// A change runs to its end, so that the log says what it did. Anything else can be left behind.
 		return cut(await (tool.changesNiFi ? work : untilAborted(work, context.signal)));
 	} catch (error) {
 		if (context.signal.aborted) throw context.signal.reason;
+
 		if (isExpected(error)) return `Error: ${(error as Error).message}`;
+
 		console.error(`The tool ${tool.name} failed:`, error);
+
 		return `Error: the tool ${tool.name} failed unexpectedly. Try another way, or say in your answer that this part could not be done.`;
 	}
 }
 
 export function toSpec(tool: AgentTool): ToolSpec {
 	const { $schema: _, ...parameters } = z.toJSONSchema(z.object(tool.input), { io: 'input' });
+
 	return { type: 'function', function: { name: tool.name, description: tool.description, parameters } };
 }
 
 /** Small models send no arguments as an empty text, and some wrap the object in a second layer of JSON. */
 function parseArguments(text: string): Record<string, unknown> | undefined {
 	if (!text.trim()) return {};
+
 	try {
 		const value = JSON.parse(text) as unknown;
 		const unwrapped = typeof value === 'string' ? JSON.parse(value) as unknown : value;
+
 		return typeof unwrapped === 'object' && unwrapped !== null && !Array.isArray(unwrapped) ? unwrapped as Record<string, unknown> : undefined;
 	} catch {
 		return undefined;
@@ -112,12 +136,16 @@ function parseArguments(text: string): Record<string, unknown> | undefined {
 
 function fieldsOf(tool: AgentTool): string {
 	const names = Object.keys(tool.input);
+
 	if (names.length === 0) return `${tool.name} takes no arguments: send {}.`;
+
 	const required = new Set(z.toJSONSchema(z.object(tool.input), { io: 'input' }).required ?? []);
+
 	return `Fields of ${tool.name}: ${names.map(name => required.has(name) ? `${name} (required)` : name).join(', ')}.`;
 }
 
 function cut(text: string): string {
 	if (text.length <= MAX_RESULT_CHARS) return text;
+
 	return `${text.slice(0, MAX_RESULT_CHARS)}\n\n[Cut: the result has ${text.length} characters and only the first ${MAX_RESULT_CHARS} are shown. Ask for less, such as a smaller group, a narrower search or fewer rows.]`;
 }

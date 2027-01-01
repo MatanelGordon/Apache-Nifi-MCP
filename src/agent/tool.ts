@@ -48,7 +48,7 @@ export interface AgentTool<Shape extends z.ZodRawShape = z.ZodRawShape> {
 
 /** Keeps the type of the arguments for `run`, and gives a tool that fits in any list of tools. */
 export function defineTool<Shape extends z.ZodRawShape>(tool: AgentTool<Shape>): AgentTool {
-	return tool as unknown as AgentTool;
+	return tool;
 }
 
 /** Problems the model can act on, such as a name that fits nothing. Anything else is a bug. */

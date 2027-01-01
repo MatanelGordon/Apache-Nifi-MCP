@@ -16,6 +16,7 @@ async function setUp(version = '1.28.0') {
 	const nifi = await startFakeNiFiPlus(resources, { version, routes: [parameters.routes] });
 	const ids = addSampleFlow(nifi);
 	const { base, prod } = addSampleContexts(nifi, parameters, ids);
+
 	return { nifi, ids, parameters, client: clientFor(nifi), base, prod };
 }
 
@@ -24,8 +25,10 @@ const url = (value: string | null): ParameterChange => ({ name: 'db.url', value,
 describe('reading parameter contexts', () => {
 	it('lists each context with its own parameters, what it inherits and the groups bound to it', async () => {
 		const { client, ids, base, prod, parameters } = await setUp();
+
 		parameters.addContext({ name: 'Vault', provider: 'HashiCorp Vault', parameters: [{ name: 'api.key', sensitive: true, provided: true }] });
 		const hidden = parameters.addContext({ name: 'Hidden', readable: false });
+
 		expect(await listParameterContexts(client)).toEqual([
 			{ id: base.id, name: 'Base', description: '', parameterCount: 1, inheritsFrom: [], boundGroups: [{ id: ids.billingId, name: 'Billing' }], provider: null },
 			{
@@ -40,6 +43,7 @@ describe('reading parameter contexts', () => {
 	it('shows inherited parameters with the context that defines them, and never the value of a sensitive one', async () => {
 		const { client, ids, base, prod } = await setUp();
 		const context = await getParameterContext(client, prod.id);
+
 		expect(context.revision).toBe(0);
 		expect(context.parameters).toEqual([
 			{
@@ -59,12 +63,14 @@ describe('reading parameter contexts', () => {
 	it('shows the assets a parameter points to on NiFi 2', async () => {
 		const { client, prod } = await setUp('2.2.0');
 		const { parameters } = await getParameterContext(client, prod.id);
+
 		expect(parameters.find(parameter => parameter.name === 'model')).toMatchObject({ value: null, assets: ['model.bin'] });
 	});
 
 	it('survive answers that leave everything out', async () => {
 		const { nifi, client } = await setUp();
 		const json = (path: RegExp, body: unknown) => nifi.fail({ path, times: 1, status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+
 		json(/^\/flow\/parameter-contexts$/, {});
 		expect(await listParameterContexts(client)).toEqual([]);
 		json(/^\/flow\/parameter-contexts$/, { parameterContexts: [{}, {
@@ -90,6 +96,7 @@ describe('reading parameter contexts', () => {
 	it('let NiFi’s refusal through when the user may not see a context', async () => {
 		const { client, parameters } = await setUp();
 		const hidden = parameters.addContext({ name: 'Hidden', readable: false });
+
 		expect(await failureOf(getParameterContext(client, hidden.id))).toMatchObject({ kind: 'forbidden', message: expect.stringContaining('Unable to view Parameter Context') });
 	});
 });
@@ -99,8 +106,10 @@ describe('changing parameters', () => {
 		const { nifi, client, ids, prod, base, parameters } = await setUp();
 		const before = await getParameterContext(client, prod.id);
 		const outcome = await updateParameters(client, before, [url('jdbc:postgresql://db/next'), { name: 'db.password', value: null, sensitive: true, description: null }], FAST);
+
 		expect(outcome).toEqual({ state: 'complete', restarted: 2, notRemoved: null });
-		const [post] = nifi.requests.filter(request => request.method === 'POST' && /update-requests$/.test(request.path));
+		const [post] = nifi.requests.filter(request => request.method === 'POST' && request.path.endsWith('update-requests'));
+
 		expect(post?.body).toEqual({
 			id: prod.id,
 			revision: { version: 0, clientId: CLIENT_ID },
@@ -117,6 +126,7 @@ describe('changing parameters', () => {
 		expect(nifi.count('DELETE', /update-requests\//)).toBe(1);
 		expect(parameters.openRequests).toBe(0);
 		const after = parameters.context(prod.id);
+
 		expect(after.revision).toBe(1);
 		expect(after.parameters.map(({ name, value }) => [name, value])).toEqual([['model', null], ['db.url', 'jdbc:postgresql://db/next'], ['db.password', null]]);
 		expect(nifi.flow.processors.get(ids.tagId)?.state).toBe('RUNNING');
@@ -126,12 +136,14 @@ describe('changing parameters', () => {
 	it('works the same on NiFi 2, and counts nothing as restarted when nothing used the parameter', async () => {
 		const { client, prod, parameters } = await setUp('2.2.0');
 		const outcome = await updateParameters(client, await getParameterContext(client, prod.id), [{ name: 'fresh', value: 'x', sensitive: false, description: null }], FAST);
+
 		expect(outcome).toEqual({ state: 'complete', restarted: 0, notRemoved: null });
 		expect(parameters.context(prod.id).parameters.find(parameter => parameter.name === 'fresh')?.value).toBe('x');
 	});
 
 	it('does not wait when NiFi is done at once', async () => {
 		const { nifi, client, prod, parameters } = await setUp();
+
 		parameters.script({ looks: 0 });
 		expect(await updateParameters(client, await getParameterContext(client, prod.id), [url('a')], FAST)).toMatchObject({ state: 'complete' });
 		expect(nifi.count('GET', /update-requests\//)).toBe(0);
@@ -140,8 +152,10 @@ describe('changing parameters', () => {
 
 	it('reports a failure of NiFi, and still removes the request', async () => {
 		const { nifi, client, prod, parameters } = await setUp();
+
 		parameters.script({ failure: 'Failed to update Parameter Context due to java.lang.IllegalStateException: no' });
 		const outcome = await updateParameters(client, await getParameterContext(client, prod.id), [url('a')], FAST);
+
 		expect(outcome).toEqual({ state: 'failed', reason: 'Failed to update Parameter Context due to java.lang.IllegalStateException: no', restarted: 2, notRemoved: null });
 		expect(nifi.count('DELETE', /update-requests\//)).toBe(1);
 		expect(parameters.context(prod.id).revision).toBe(0);
@@ -149,8 +163,10 @@ describe('changing parameters', () => {
 
 	it('gives up after its time, and cancels the request, which leaves stopped what NiFi stopped', async () => {
 		const { nifi, client, ids, prod, parameters } = await setUp();
+
 		parameters.script({ looks: Infinity });
 		const outcome = await updateParameters(client, await getParameterContext(client, prod.id), [url('a')], { timeoutMs: 60, maxPollMs: 10 });
+
 		expect(outcome).toEqual({ state: 'unfinished', reason: 'NiFi did not finish within 1 s', notRemoved: null });
 		expect(parameters.openRequests).toBe(0);
 		expect(parameters.context(prod.id).revision).toBe(0);
@@ -159,16 +175,20 @@ describe('changing parameters', () => {
 
 	it('stops following when NiFi no longer answers about the request', async () => {
 		const { nifi, client, prod } = await setUp();
+
 		nifi.fail({ method: 'GET', path: /update-requests\//, status: 404, body: 'Could not find request' });
 		const outcome = await updateParameters(client, await getParameterContext(client, prod.id), [url('a')], FAST);
+
 		expect(outcome).toEqual({ state: 'unfinished', reason: 'NiFi stopped answering about it: Could not find request', notRemoved: null });
 		expect(nifi.count('DELETE', /update-requests\//)).toBe(1);
 	});
 
 	it('says why the request could not be removed', async () => {
 		const { nifi, client, prod, parameters } = await setUp();
+
 		nifi.fail({ method: 'DELETE', path: /update-requests\//, status: 403, body: 'Not yours' });
 		const outcome = await updateParameters(client, await getParameterContext(client, prod.id), [url('a')], FAST);
+
 		expect(outcome).toEqual({ state: 'complete', restarted: 2, notRemoved: 'Not yours' });
 		expect(parameters.openRequests).toBe(1);
 	});
@@ -176,35 +196,42 @@ describe('changing parameters', () => {
 	it('lets a refusal through when the revision is stale, and starts nothing', async () => {
 		const { client, prod, parameters } = await setUp();
 		const before = await getParameterContext(client, prod.id);
+
 		parameters.edit(prod.id, {});
 		const error = await failureOf(updateParameters(client, before, [url('a')], FAST));
+
 		expect(error).toMatchObject({ kind: 'conflict', message: expect.stringContaining('is not the most up-to-date revision') });
 		expect(parameters.openRequests).toBe(0);
 	});
 
 	it('warns that a change whose answer got lost may have happened', async () => {
 		const { nifi, client, prod } = await setUp();
+
 		nifi.fail({ method: 'POST', path: /update-requests$/, reset: true });
 		const error = await failureOf(updateParameters(client, await getParameterContext(client, prod.id), [url('a')], FAST));
+
 		expect(error.message).toContain('NiFi may have made this change all the same');
 	});
 
 	it('refuses an answer that gives no request to follow', async () => {
 		const { nifi, client, prod } = await setUp();
+
 		nifi.fail({ method: 'POST', path: /update-requests$/, status: 200, contentType: 'application/json', body: '{}' });
 		const error = await failureOf(updateParameters(client, await getParameterContext(client, prod.id), [url('a')], FAST));
+
 		expect(error).toMatchObject({ kind: 'server', message: expect.stringContaining('gave no request to follow it by') });
 	});
 
 	it('does not hide a bug behind a failed look at the request', async () => {
 		const stub: NiFiClient = {
-			url: 'http://stub', username: '', login: async () => undefined,
+			url: 'http://stub', username: '', login: async () => {},
 			post: async <T>() => ({ request: { requestId: 'r' } }) as T,
 			get: async () => { throw new TypeError('x is undefined'); },
 			put: async () => { throw new Error('not used'); },
 			delete: async <T>() => ({}) as T,
 		};
 		const context = { id: 'c', name: 'C', description: '', parameterCount: 0, inheritsFrom: [], boundGroups: [], provider: null, revision: 0, parameters: [] };
+
 		await expect(updateParameters(stub, context, [url('a')], FAST)).rejects.toThrow(TypeError);
 	});
 
@@ -212,6 +239,7 @@ describe('changing parameters', () => {
 		const { nifi, client, prod } = await setUp();
 		const post = (body: object) => failureOf(client.post(`/parameter-contexts/${prod.id}/update-requests`, body));
 		const revision = { version: 0, clientId: CLIENT_ID };
+
 		expect((await post({ revision, component: { id: 'other' } })).message).toContain('does not match');
 		expect((await post({ revision, component: { id: prod.id } })).message).toContain('must be specified');
 		expect((await post({ revision, component: { id: prod.id, parameters: [{ parameter: { name: 'bad/name', value: 'x' } }] } })).message).toContain('not a valid Parameter Name');

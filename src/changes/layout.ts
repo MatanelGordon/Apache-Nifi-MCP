@@ -33,16 +33,20 @@ export function freePosition(flow: GroupFlow, kind: 'group' | 'port'): Point {
 		...flow.funnels.map(c => ({ ...c.position, ...SIZES.funnel })),
 		...flow.labels.map(({ x, y, width, height }) => ({ x, y, width, height })),
 	];
+
 	if (boxes.length === 0) return { x: 0, y: 0 };
 
 	const left = Math.min(...boxes.map(box => box.x));
 	const top = Math.min(...boxes.map(box => box.y));
+
 	for (let row = 0; row < MAX_ROWS; row++) {
 		for (let column = 0; column < COLUMNS; column++) {
 			const spot = { x: left + column * (SIZES.group.width + GAP_X), y: top + row * (size.height + GAP_Y) };
+
 			if (!boxes.some(box => overlaps(box, { ...spot, ...size }))) return spot;
 		}
 	}
+
 	return { x: left, y: Math.max(...boxes.map(box => box.y + box.height)) + GAP_Y };
 }
 
@@ -58,21 +62,25 @@ export function bendsFor(flow: GroupFlow, source: ArrowEnd, destination: ArrowEn
 		[from, to].map(end => [end.id, end.groupId].find(id => boxes.has(id)));
 	const [from, to] = pairOf(source, destination);
 	const [start, end] = [boxes.get(from ?? ''), boxes.get(to ?? '')];
+
 	if (!start || !end) return [];
+
 	if (start === end) return loopBeside(start);
 
-	const key = [from, to].sort().join();
+	const key = [from, to].sort().join(',');
 	const taken = flow.connections
-		.filter(other => [...pairOf(other.source, other.destination)].sort().join() === key)
+		.filter(other => [...pairOf(other.source, other.destination)].sort().join(',') === key)
 		.map(other => other.bends[Math.floor((other.bends.length - 1) / 2)] ?? between(start, end));
 	const lanes = Array.from({ length: taken.length + 1 }, (_, index) => Math.ceil(index / 2) * (index % 2 === 1 ? 1 : -1));
 	const free = lanes.find(lane => !taken.some(point => isNear(point, between(start, end, lane)))) ?? 0;
+
 	return free === 0 ? [] : [between(start, end, free)];
 }
 
 function boxesById(flow: GroupFlow): ReadonlyMap<string, Box> {
-	const sized = (components: ReadonlyArray<{ readonly id: string; readonly position: Point }>, size: Size) =>
+	const sized = (components: readonly { readonly id: string; readonly position: Point }[], size: Size) =>
 		components.map(({ id, position }) => [id, { ...position, ...size }] as const);
+
 	return new Map([
 		...sized(flow.groups, SIZES.group), ...sized(flow.remoteGroups, SIZES.group), ...sized(flow.processors, SIZES.processor),
 		...sized(flow.ports, SIZES.port), ...sized(flow.funnels, SIZES.funnel),
@@ -82,6 +90,7 @@ function boxesById(flow: GroupFlow): ReadonlyMap<string, Box> {
 function loopBeside(box: Box): readonly Point[] {
 	const x = box.x + box.width + LOOP_X;
 	const middle = box.y + box.height / 2;
+
 	return [{ x, y: middle - LOOP_Y }, { x, y: middle + LOOP_Y }];
 }
 
@@ -90,6 +99,7 @@ function between(a: Box, b: Box, lane = 0): Point {
 	const [from, to] = [a, b].map(box => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 })) as [Point, Point];
 	const middle = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
 	const isFlat = Math.abs(to.x - from.x) >= Math.abs(to.y - from.y);
+
 	return isFlat ? { ...middle, y: middle.y + lane * LANE.height } : { ...middle, x: middle.x + lane * LANE.width };
 }
 

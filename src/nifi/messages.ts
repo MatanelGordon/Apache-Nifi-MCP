@@ -10,5 +10,6 @@ export async function getBulletinsWithin(client: NiFiClient, groupId: string, li
 	const isInside = await mapLimit(places, MAX_PARALLEL_READS, async place =>
 		place === groupId || (await getGroupFlow(client, place).catch(() => null))?.path.some(crumb => crumb.id === groupId) === true);
 	const inside = new Set(places.filter((_, i) => isInside[i]));
+
 	return all.filter(bulletin => bulletin.groupId !== null && inside.has(bulletin.groupId)).slice(-limit);
 }

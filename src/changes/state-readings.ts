@@ -27,11 +27,13 @@ type RunnableEntity = Entity & ProcessorEntityDto & PortEntityDto;
 
 function runnableNow(kind: RunnableKind, entity: RunnableEntity, groupId: string): RunnableNow {
 	const { id, name, status, validationErrors, throughput } = kind === 'PROCESSOR' ? toProcessor(entity, groupId) : toPort(entity, kind, groupId);
+
 	return { id, name, status, threads: throughput.activeThreads, problems: validationErrors, revision: entity.revision?.version ?? 0 };
 }
 
 export async function readRunnable(client: NiFiClient, kind: RunnableKind, id: string): Promise<{ readonly now: RunnableNow; readonly basis: object }> {
 	const entity = await client.get<RunnableEntity>(`/${RESOURCE[kind]}/${id}`);
+
 	return { now: runnableNow(kind, entity, ''), basis: entityBasis(kind, id, entity) };
 }
 
@@ -42,19 +44,28 @@ export function runnableProgress(target: Target, { status, threads, problems }: 
 	switch (target) {
 		case 'RUNNING':
 			if (status === 'Running') return THERE;
+
 			// NiFi takes the start, but only carries it out once the settings are valid.
 			if (problems.length > 0) return { kind: 'stuck', why: listProblems(problems) };
+
 			if (status === 'Disabled') return { kind: 'stuck', why: 'it is disabled' };
+
 			if (threads > 0) return threadsLeft(threads);
+
 			if (status === 'Validating') return { kind: 'underway', why: 'NiFi is still checking its settings' };
+
 			return stillReports(status);
 		case 'STOPPED':
 			if (status === 'Running' || status === 'Unknown') return stillReports(status);
+
 			return threads > 0 ? threadsLeft(threads) : THERE;
 		case 'DISABLED':
 			if (status === 'Disabled') return THERE;
+
 			if (threads > 0) return threadsLeft(threads);
+
 			if (status === 'Running') return { kind: 'stuck', why: 'it is running, and NiFi only disables what is stopped' };
+
 			return stillReports(status);
 		case 'ENABLED':
 			return status === 'Disabled' || status === 'Unknown' ? stillReports(status) : THERE;
@@ -85,6 +96,7 @@ interface Level { readonly id: string; readonly items: readonly RunnableNow[]; r
 async function readLevel(client: NiFiClient, id: string): Promise<Level> {
 	const { processGroupFlow } = await client.get<FlowAnswer>(`/flow/process-groups/${id}`);
 	const { processGroups = [], processors = [], inputPorts = [], outputPorts = [] } = processGroupFlow?.flow ?? {};
+
 	return {
 		id,
 		items: [
@@ -98,7 +110,9 @@ async function readLevel(client: NiFiClient, id: string): Promise<Level> {
 
 async function readTree(client: NiFiClient, ids: readonly string[]): Promise<readonly Level[]> {
 	if (ids.length === 0) return [];
+
 	const levels = await mapLimit(ids, MAX_PARALLEL_READS, id => readLevel(client, id));
+
 	return [...levels, ...await readTree(client, levels.flatMap(level => level.children))];
 }
 
@@ -107,19 +121,23 @@ async function readTree(client: NiFiClient, ids: readonly string[]): Promise<rea
  * one request each; after that only the levels that hold what is not there yet.
  */
 export function groupReader(
-	client: NiFiClient, rootId: string, target: Target, planned: ReadonlyArray<{ readonly id: string; readonly name: string }>
+	client: NiFiClient, rootId: string, target: Target, planned: readonly { readonly id: string; readonly name: string }[]
 ): (ids: readonly string[]) => Promise<readonly Reading[]> {
 	const names = new Map(planned.map(({ id, name }) => [id, name]));
 	let homes: ReadonlyMap<string, string> | null = null;
+
 	return async ids => {
 		const known = homes;
 		const levels = known
 			? await mapLimit([...new Set(ids.map(id => known.get(id) ?? rootId))], MAX_PARALLEL_READS, id => readLevel(client, id))
 			: await readTree(client, [rootId]);
+
 		homes ??= new Map(levels.flatMap(level => level.items.map(item => [item.id, level.id] as const)));
 		const found = new Map(levels.flatMap(level => level.items).map(item => [item.id, item]));
+
 		return ids.map(id => {
 			const now = found.get(id);
+
 			return now ? runnableReading(now, target) : gone(id, names.get(id) ?? id);
 		});
 	};
@@ -132,24 +150,31 @@ const gone = (id: string, name: string): Reading =>
 
 export interface ServiceDto extends Entity {
 	readonly component?: Entity['component'] & {
-		readonly referencingComponents?: ReadonlyArray<{ readonly component?: { readonly name?: string; readonly state?: string } }>;
+		readonly referencingComponents?: readonly { readonly component?: { readonly name?: string; readonly state?: string } }[];
 	};
-	readonly bulletins?: ReadonlyArray<{ readonly bulletin?: { readonly message?: string } }>;
+	readonly bulletins?: readonly { readonly bulletin?: { readonly message?: string } }[];
 }
 
 export const readService = (client: NiFiClient, id: string): Promise<ServiceDto> => client.get<ServiceDto>(`/controller-services/${id}`);
 
 export function serviceProgress(target: 'ENABLED' | 'DISABLED', { component, bulletins = [] }: ServiceDto): Progress {
 	const state = component?.state ?? 'UNKNOWN';
+
 	if (state === target) return THERE;
+
 	const passing = target === 'ENABLED' ? 'ENABLING' : 'DISABLING';
+
 	if (state !== passing) return { kind: 'behind', why: `NiFi still reports it as ${state.toLowerCase()}` };
+
 	const still = `it is still ${passing.toLowerCase()}`;
 	// NiFi keeps trying to enable an invalid service, but that only helps once somebody fixes it.
 	const problems = component?.validationErrors ?? [];
+
 	if (target === 'ENABLED' && problems.length > 0) return { kind: 'stuck', why: `${still}, but it is invalid: ${listProblems(problems)}` };
+
 	// Why a service does not get enabled, such as a database that cannot be reached, NiFi only tells in a bulletin.
 	const bulletin = bulletins.map(entity => entity.bulletin?.message ?? '').filter(Boolean).at(-1);
+
 	return { kind: 'underway', why: bulletin ? `${still}. Its last bulletin: ${quoteName(bulletin)}` : still };
 }
 

@@ -62,6 +62,7 @@ describe('what happened, in words', () => {
 	it('names at most five components that did not get there, and counts the rest', () => {
 		const readings = [reading('ok', { kind: 'there' }), ...['1', '2', '3', '4', '5', '6', '7'].map(id => reading(id, { kind: 'underway', why: 'it is busy.' }))];
 		const text = groupResult('process group “G”', 'STOPPED', { readings, tries: 1 });
+
 		expect(text).toMatch(/^Stopped 1 of 8 components in process group “G”\. “Component 1” did not stop: it is busy\. .* “Component 5” did not stop: it is busy\. 2 more did not stop\.$/);
 	});
 
@@ -77,7 +78,12 @@ describe('what happened, in words', () => {
 describe('the rounds of reading back', () => {
 	it('end at once when nothing can get there any more', async () => {
 		let reads = 0;
-		const stuck: Confirmation = { read: async ids => { reads++; return ids.map(id => reading(id, { kind: 'stuck', why: 'invalid' })); }, resend: async () => undefined };
+		const stuck: Confirmation = { read: async ids => {
+			reads++;
+
+			return ids.map(id => reading(id, { kind: 'stuck', why: 'invalid' }));
+		}, resend: async () => {} };
+
 		expect(await confirm(['a', 'b'], stuck, FAST)).toMatchObject({ tries: 1, readings: [{ id: 'a' }, { id: 'b' }] });
 		expect(reads).toBe(1);
 	});
@@ -89,17 +95,20 @@ describe('the rounds of reading back', () => {
 			read: async ids => ids.map(id => reading(id, ++reads < 4 ? { kind: 'underway', why: 'busy' } : { kind: 'there' })),
 			resend: async () => { sent++; },
 		};
+
 		expect(await confirm(['a'], slow, FAST)).toMatchObject({ tries: 1, readings: [{ progress: { kind: 'there' } }] });
 		expect(sent).toBe(0);
 	});
 
 	it('pass on what is not a refusal of NiFi', async () => {
 		const broken: Confirmation = { read: async ids => ids.map(id => reading(id, { kind: 'behind', why: 'old' })), resend: () => Promise.reject(new TypeError('a bug')) };
+
 		expect(await failureOf(confirm(['a'], broken, FAST))).toBeInstanceOf(TypeError);
 	});
 
 	it('fail when NiFi cannot be read', async () => {
-		const unreadable: Confirmation = { read: () => Promise.reject(new NiFiError('server', 'busy', 503)), resend: async () => undefined };
+		const unreadable: Confirmation = { read: () => Promise.reject(new NiFiError('server', 'busy', 503)), resend: async () => {} };
+
 		expect((await failureOf(confirm(['a'], unreadable, FAST))).message).toBe('busy');
 	});
 });

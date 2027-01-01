@@ -41,7 +41,7 @@ const failing = (error: unknown): AgentTool => defineTool({
 function bareContext(signal: AbortSignal = new AbortController().signal): ToolContext {
 	return {
 		client: {} as NiFiClient, owner: 'test', jobs: {} as JobManager,
-		schemaDoc: async () => '', changes: createChangeLog(), signal, progress: () => undefined,
+		schemaDoc: async () => '', changes: createChangeLog(), signal, progress: () => {},
 	};
 }
 
@@ -59,6 +59,7 @@ async function setUp(turns: readonly Turn[], options: Partial<AgentRun> = {}) {
 		onProgress: message => { progress = [...progress, message]; },
 		...options,
 	};
+
 	return { vllm, run, progress: () => progress };
 }
 
@@ -69,9 +70,11 @@ describe('the agent', () => {
 			{ calls: [{ name: 'echo', arguments: { text: 'again' } }] },
 			{ text: '  Hello at noon.  ' },
 		]);
+
 		expect(await runAgent(run)).toBe('Hello at noon.');
 		expect(progress()).toEqual(['Step 1: echo', 'Step 1: clock', 'Step 2: echo']);
 		const [first, second, third] = vllm.requests;
+
 		expect(first?.messages).toEqual([{ role: 'system', content: 'You are a test.' }, { role: 'user', content: 'Say hello.' }]);
 		expect(toolsOffered(first)).toEqual(['echo', 'clock']);
 		expect(first?.tools?.[0]?.function.parameters).toEqual({
@@ -103,6 +106,7 @@ describe('the agent', () => {
 			] },
 			{ text: 'Done.' },
 		]);
+
 		expect(await runAgent(run)).toBe('Done.');
 		expect(toolResults(vllm.requests[1])).toEqual([
 			'Error: there is no tool called “delete_everything”. The tools are: echo, clock.',
@@ -119,6 +123,7 @@ describe('the agent', () => {
 	it('names the fields of a tool whose fields are all optional', async () => {
 		const optional = defineTool({ name: 'list', description: 'Lists.', input: { limit: z.number().optional() }, changesNiFi: false, run: async () => 'none' });
 		const { vllm, run } = await setUp([{ calls: [{ name: 'list', arguments: { limit: 'ten' } }] }, { text: 'Done.' }], { tools: [optional] });
+
 		await runAgent(run);
 		expect(toolResults(vllm.requests[1])).toEqual(['Error: wrong arguments for list. limit: Invalid input: expected number, received string. Fields of list: limit.']);
 	});
@@ -130,13 +135,15 @@ describe('the agent', () => {
 		['too many analyses', new TooManyAnalyses('Two analyses run already.'), 'Error: Two analyses run already.'],
 	])('passes %s on to the model', async (_, error, result) => {
 		const { vllm, run } = await setUp([{ calls: [{ name: 'fail' }] }, { text: 'It failed.' }], { tools: [failing(error)] });
+
 		expect(await runAgent(run)).toBe('It failed.');
 		expect(toolResults(vllm.requests[1])).toEqual([result]);
 	});
 
 	it('keeps the details of an unexpected failure in the log, not in the result', async () => {
-		const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
 		const { vllm, run } = await setUp([{ calls: [{ name: 'fail' }] }, { text: 'It failed.' }], { tools: [failing(new TypeError('x is undefined'))] });
+
 		await runAgent(run);
 		expect(toolResults(vllm.requests[1])).toEqual(['Error: the tool fail failed unexpectedly. Try another way, or say in your answer that this part could not be done.']);
 		expect(logged).toHaveBeenCalledWith('The tool fail failed:', expect.any(TypeError));
@@ -144,14 +151,17 @@ describe('the agent', () => {
 
 	it('cuts a long result and says so', async () => {
 		const { vllm, run } = await setUp([{ calls: [{ name: 'echo', arguments: { text: 'x', times: MAX_RESULT_CHARS + 1 } }, { name: 'echo', arguments: { text: 'y', times: MAX_RESULT_CHARS } }] }, { text: 'Long.' }]);
+
 		await runAgent(run);
 		const [long, exact] = toolResults(vllm.requests[1]);
+
 		expect(long).toBe(`${'x'.repeat(MAX_RESULT_CHARS)}\n\n[Cut: the result has ${MAX_RESULT_CHARS + 1} characters and only the first ${MAX_RESULT_CHARS} are shown. Ask for less, such as a smaller group, a narrower search or fewer rows.]`);
 		expect(exact).toBe('y'.repeat(MAX_RESULT_CHARS));
 	});
 
 	it('asks again after an empty answer', async () => {
 		const { vllm, run } = await setUp([{ text: '   ' }, { text: null }, { text: 'Hello.' }]);
+
 		expect(await runAgent(run)).toBe('Hello.');
 		expect(vllm.requests[2]?.messages.slice(2)).toEqual([
 			{ role: 'assistant', content: '   ' },
@@ -164,15 +174,18 @@ describe('the agent', () => {
 	it('asks for an answer without tools once the steps are used up', async () => {
 		const forever: Turn = { calls: [{ name: 'clock' }] };
 		const { vllm, run } = await setUp([forever, forever, { text: 'It is noon, but I ran out of steps.' }], { maxSteps: 2 });
+
 		expect(await runAgent(run)).toBe('It is noon, but I ran out of steps.');
 		expect(vllm.requests).toHaveLength(3);
 		const last = vllm.requests[2];
+
 		expect(toolsOffered(last)).toEqual([]);
 		expect(last?.messages.at(-1)).toEqual({ role: 'user', content: 'You have used all 2 steps, so no more tools can be called. Answer the request now with what you found, and say what is left undone.' });
 	});
 
 	it('says so when even then no answer comes', async () => {
 		const { run } = await setUp([{ calls: [{ name: 'clock' }] }, { text: '' }], { maxSteps: 1 });
+
 		expect(await runAgent(run)).toBe('The model did not come to an answer within 1 step.');
 	});
 
@@ -181,6 +194,7 @@ describe('the agent', () => {
 		const slow = defineTool({ name: 'slow', description: 'Slow.', input: {}, changesNiFi: false, run: () => new Promise<string>(resolve => setTimeout(() => resolve('late'), 5000)) });
 		const { vllm, run } = await setUp([{ calls: [{ name: 'slow' }, { name: 'clock' }] }], { tools: [slow, clock], signal: stop.signal, context: bareContext(stop.signal) });
 		const answer = runAgent(run);
+
 		setTimeout(() => stop.abort(new Error('Cancelled')), 50);
 		await expect(answer).rejects.toThrow('Cancelled');
 		expect(vllm.requests).toHaveLength(1);
@@ -194,18 +208,22 @@ describe('the agent', () => {
 				stop.abort(new Error('Cancelled'));
 				await new Promise(resolve => setTimeout(resolve, 20));
 				context.changes.record('Started “A”.');
+
 				return 'Done.';
 			},
 		});
 		const { run } = await setUp([{ calls: [{ name: 'change' }, { name: 'change' }] }], { tools: [change], signal: stop.signal, context: bareContext(stop.signal), changeScope: 'any' });
+
 		await expect(runAgent(run)).rejects.toThrow('Cancelled');
 		expect(run.context.changes.lines()).toEqual(['Started “A”.']);
 	});
 
 	it('does not start after the call was cancelled', async () => {
 		const stop = new AbortController();
+
 		stop.abort(new Error('Cancelled'));
 		const { vllm, run } = await setUp([], { signal: stop.signal });
+
 		await expect(runAgent(run)).rejects.toThrow('Cancelled');
 		expect(vllm.calls).toEqual([]);
 	});
@@ -220,13 +238,19 @@ describe('the agent', () => {
 			},
 		});
 		const { run } = await setUp([{ calls: [{ name: 'change' }] }], { tools: [change], signal: stop.signal, context: bareContext(stop.signal), changeScope: 'any' });
+
 		await expect(runAgent(run)).rejects.toThrow('Cancelled');
 	});
 
 	it('runs out of steps after cancellation without asking the model', async () => {
 		const stop = new AbortController();
-		const last = defineTool({ name: 'last', description: 'Last.', input: {}, changesNiFi: true, run: async () => { stop.abort(new Error('Cancelled')); return 'ok'; } });
+		const last = defineTool({ name: 'last', description: 'Last.', input: {}, changesNiFi: true, run: async () => {
+			stop.abort(new Error('Cancelled'));
+
+			return 'ok';
+		} });
 		const { vllm, run } = await setUp([{ calls: [{ name: 'last' }] }], { tools: [last], maxSteps: 1, signal: stop.signal, context: bareContext(stop.signal), changeScope: 'any' });
+
 		await expect(runAgent(run)).rejects.toThrow('Cancelled');
 		expect(vllm.requests).toHaveLength(1);
 	});

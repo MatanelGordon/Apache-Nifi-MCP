@@ -97,6 +97,7 @@ export function createLlm(options: LlmOptions): Llm {
 	async function attempt(path: string, body: object | undefined, signal: AbortSignal): Promise<Attempt> {
 		const timeUp = AbortSignal.timeout(timeoutMs);
 		let response: Response;
+
 		try {
 			response = await fetch(`${address}${path}`, {
 				method: body ? 'POST' : 'GET', headers, signal: AbortSignal.any([signal, timeUp]),
@@ -104,10 +105,14 @@ export function createLlm(options: LlmOptions): Llm {
 			});
 		} catch (error) {
 			if (signal.aborted) throw signal.reason;
+
 			if (timeUp.aborted) return { kind: 'fail', error: failure(`The model server at ${address} did not answer within ${seconds(timeoutMs)}.`) };
+
 			return { kind: 'retry', error: failure(`Could not reach the model server at ${address}: ${reasonOf(error)}.`), retryAfterMs: undefined };
 		}
+
 		const text = await response.text().catch(() => '');
+
 		if (response.ok) {
 			try {
 				return { kind: 'ok', body: JSON.parse(text) as unknown };
@@ -115,16 +120,21 @@ export function createLlm(options: LlmOptions): Llm {
 				return { kind: 'fail', error: failure(`The model server at ${address} answered with something that is not JSON.`) };
 			}
 		}
+
 		const said = quoted(text);
+
 		if (response.status === 429 || response.status >= 500) {
 			return { kind: 'retry', error: failure(`The model server at ${address} answered HTTP ${response.status}${said}.`), retryAfterMs: retryAfter(response.headers.get('retry-after')) };
 		}
+
 		if (UNAUTHORIZED.has(response.status)) {
 			return { kind: 'fail', error: failure(`The model server at ${address} refused access (HTTP ${response.status}). Check VLLM_TOKEN.`) };
 		}
+
 		if (response.status === 404) {
 			return { kind: 'fail', error: failure(`The model server at ${address} has no ${path} (HTTP 404)${said}. VLLM_URL usually ends in /v1, such as http://vllm:8000/v1.`) };
 		}
+
 		return { kind: 'fail', error: failure(`The model server at ${address} refused the request (HTTP ${response.status})${said}.`) };
 	}
 
@@ -132,26 +142,36 @@ export function createLlm(options: LlmOptions): Llm {
 	async function send(path: string, body: object | undefined, signal: AbortSignal): Promise<unknown> {
 		for (let tries = 0; ; tries++) {
 			const outcome = await attempt(path, body, signal);
+
 			if (outcome.kind === 'ok') return outcome.body;
+
 			const delay = retryDelays[tries];
+
 			if (outcome.kind === 'fail' || delay === undefined) throw outcome.error;
+
 			await sleep(Math.min(Math.max(outcome.retryAfterMs ?? delay, delay), MAX_RETRY_AFTER_MS), undefined, { signal });
 		}
 	}
 
 	let model: Promise<string> | null = options.model ? Promise.resolve(options.model) : null;
+
 	/** Looked up once. Not with the signal of one call, because other calls may wait for it too: a call that ends only stops waiting. */
 	function modelName(): Promise<string> {
 		model ??= send('/models', undefined, NEVER).then(body => {
 			const parsed = modelList.safeParse(body);
+
 			if (!parsed.success) throw failure(`The model server at ${address} did not list its models. Set VLLM_MODEL.`);
+
 			const [first] = parsed.data.data;
+
 			if (!first) throw failure(`The model server at ${address} serves no model.`);
+
 			return first.id;
 		}).catch((error: unknown) => {
 			model = null;
 			throw error;
 		});
+
 		return model;
 	}
 
@@ -165,8 +185,11 @@ export function createLlm(options: LlmOptions): Llm {
 				...(tools.length > 0 && { tools, tool_choice: 'auto' }),
 			};
 			const parsed = completion.safeParse(await send('/chat/completions', body, signal));
+
 			if (!parsed.success) throw failure(`The model server at ${address} answered with something that is not a chat completion.`);
+
 			const message = parsed.data.choices[0]?.message;
+
 			return {
 				content: message?.content ?? null,
 				toolCalls: (message?.tool_calls ?? []).map(call => ({
@@ -185,6 +208,7 @@ export function createLlm(options: LlmOptions): Llm {
 function withoutLogin(base: string): string {
 	try {
 		const url = new URL(base);
+
 		return `${url.protocol}//${url.host}${url.pathname}`.replace(/\/+$/, '');
 	} catch {
 		return base;
@@ -192,8 +216,10 @@ function withoutLogin(base: string): string {
 }
 
 function quoted(text: string): string {
-	const message = errorMessage(text).replace(/\s+/g, ' ').trim();
+	const message = errorMessage(text).replaceAll(/\s+/g, ' ').trim();
+
 	if (!message) return '';
+
 	return `: ${message.length > MAX_QUOTED_ERROR ? `${message.slice(0, MAX_QUOTED_ERROR)}…` : message}`;
 }
 
@@ -203,6 +229,7 @@ function errorMessage(text: string): string {
 		const body = JSON.parse(text) as { readonly error?: { readonly message?: unknown } | string; readonly message?: unknown };
 		const nested = typeof body.error === 'object' ? body.error.message : body.error;
 		const found = [nested, body.message].find(value => typeof value === 'string');
+
 		return typeof found === 'string' ? found : text;
 	} catch {
 		return text;
@@ -212,13 +239,18 @@ function errorMessage(text: string): string {
 /** Seconds, or a date. */
 function retryAfter(value: string | null): number | undefined {
 	if (!value) return undefined;
+
 	const seconds = Number(value);
+
 	if (Number.isFinite(seconds)) return Math.max(seconds * 1000, 0);
+
 	const at = Date.parse(value);
+
 	return Number.isNaN(at) ? undefined : Math.max(at - Date.now(), 0);
 }
 
 function reasonOf(error: unknown): string {
 	const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
+
 	return cause instanceof Error ? cause.message : String(cause);
 }

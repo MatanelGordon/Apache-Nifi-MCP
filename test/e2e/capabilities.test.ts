@@ -26,6 +26,7 @@ import { wholeCallTests } from './whole-call.js';
 
 describe.each(Object.values(TARGETS) as readonly Target[])('NiFi $name', target => {
 	let current: Stage | undefined;
+
 	// Registered before the resources, so that it runs after their clean-up.
 	afterAll(async () => {
 		if (current) expect(await findLeftovers(current)).toEqual([]);
@@ -33,6 +34,7 @@ describe.each(Object.values(TARGETS) as readonly Target[])('NiFi $name', target 
 	const resources = useResources('all');
 	const stage = (): Stage => {
 		if (!current) throw new Error(`The stage of ${target.name} was not set up.`);
+
 		return current;
 	};
 

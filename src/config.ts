@@ -67,6 +67,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
 	// Only the settings it shares with this server. The analyzer has others, such as NIFI_URL, that mean nothing here.
 	const shared = Object.fromEntries(ANALYZER_SETTINGS.map(name => [name, env[name]]));
 	const base = loadAnalyzerConfig({ ...shared, PORT: env.PORT?.trim() || DEFAULT_PORT, HOST: env.HOST?.trim() || DEFAULT_HOST });
+
 	return {
 		port: base.port,
 		host: base.host,

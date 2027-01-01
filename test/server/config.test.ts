@@ -11,6 +11,7 @@ const problem = (env: NodeJS.ProcessEnv): string => {
 	} catch (error) {
 		return (error as Error).message;
 	}
+
 	return 'no problem';
 };
 
@@ -50,15 +51,16 @@ describe('the settings', () => {
 		['AGENT_TIMEOUT_SECONDS', '-1', ''],
 		['MCP_AUTH_TOKEN', 'short', 'must have at least 16 characters'],
 		['MCP_READ_ONLY', 'ture', ''],
-		['MCP_CHANGE_SCOPE', 'everything', 'must be named \\(the model changes only what the request names\\) or any'],
+		['MCP_CHANGE_SCOPE', 'everything', String.raw`must be named \(the model changes only what the request names\) or any`],
 		['PORT', '70000', ''],
 		['NIFI_VERIFY_TLS', 'maybe', ''],
 	])('are refused with the name of the wrong one (%s=%s)', (name, value, message) => {
-		expect(problem({ VLLM_URL, [name]: value })).toMatch(new RegExp(`^Invalid settings:\n  ${name}: ${message.replaceAll('.', '\\.')}`));
+		expect(problem({ VLLM_URL, [name]: value })).toMatch(new RegExp(`^Invalid settings:\n  ${name}: ${message.replaceAll('.', String.raw`\.`)}`));
 	});
 
 	it('refuse the token of earlier versions, instead of leaving the server open', () => {
 		const said = problem({ VLLM_URL, MCP_TOKEN: 'something-long-enough' });
+
 		expect(said).toBe('Invalid settings:\n  MCP_TOKEN: is no longer used. Set MCP_AUTH_TOKEN instead.');
 	});
 
@@ -75,6 +77,7 @@ describe('the settings', () => {
 		const compose = readFileSync(path.join(PROJECT_ROOT, 'docker-compose.yml'), 'utf8');
 		const dockerfile = readFileSync(path.join(PROJECT_ROOT, 'Dockerfile'), 'utf8');
 		const setByImage = ['PORT', 'HOST', 'DATA_DIR'];
+
 		expect(setByImage.every(name => dockerfile.includes(` ${name}=`))).toBe(true);
 		expect(SETTING_NAMES.filter(name => !setByImage.includes(name) && !compose.includes(`${name}: \${${name}:-`))).toEqual([]);
 		expect(SETTING_NAMES).toEqual(expect.arrayContaining(['VLLM_URL', 'MCP_AUTH_TOKEN', 'MCP_READ_ONLY']));
@@ -82,6 +85,7 @@ describe('the settings', () => {
 
 	it('publish the port in Docker Compose to this computer only', () => {
 		const compose = readFileSync(path.join(PROJECT_ROOT, 'docker-compose.yml'), 'utf8');
+
 		expect(compose).toContain('- "127.0.0.1:${NIFI_MCP_PORT:-3001}:3001"');
 	});
 
