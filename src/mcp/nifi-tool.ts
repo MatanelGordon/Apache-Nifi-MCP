@@ -85,6 +85,7 @@ export async function answerCall(services: Services, input: NifiInput, extra: Ex
 			request: input.request,
 			changeScope: config.mcp.changeScope,
 			maxSteps: config.agent.maxSteps,
+			contextTokens: config.agent.contextTokens,
 			signal,
 			onProgress: progress,
 		});

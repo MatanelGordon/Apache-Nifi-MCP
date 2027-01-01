@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import { digest } from '../../src/changes/basis.js';
+import { estimateTokens } from '../../src/agent/context.js';
+import { systemPrompt } from '../../src/agent/prompt.js';
 import { MAX_REQUEST_LENGTH } from '../../src/mcp/nifi-tool.js';
 import { toolResults, toolsOffered, type Turn } from '../support/fake-vllm.js';
 import { lookUp, setUpCall } from '../support/nifi-call.js';
@@ -39,6 +41,46 @@ describe('the nifi tool', () => {
 		expect((await ai.ask(input({ allow_changes: true }))).text).toBe('I created five groups.\n\nNothing was changed in NiFi.');
 	});
 
+	it('keeps the change log when the final answer has no room for the tool round', async () => {
+		const request = `Create a group Archive. ${  '文'.repeat(2400)}`;
+		const tokens = estimateTokens([{ role: 'system', content: systemPrompt('allowed') }, { role: 'user', content: request }]) + 250;
+		const { nifi, vllm, ai, input } = await setUp({ AGENT_CONTEXT_TOKENS: String(tokens) }, [
+			{ calls: [{ name: 'create_group', id: 'a'.repeat(500), arguments: { name: 'Archive' } }] },
+			{ text: 'Finished.', calls: [{ name: 'create_group', arguments: { name: 'Archive' } }] },
+		]);
+		const progress: string[] = [];
+		const answer = await ai.ask(input({ request, allow_changes: true }), { onprogress: p => { progress.push(p.message ?? ''); } });
+
+		expect(answer.isError).toBe(false);
+		expect(answer.text).toMatch(/^Finished\.\n\nChanges made in NiFi:\n- Created process group “Archive”/);
+		expect(nifi.changes).toHaveLength(1);
+		expect(vllm.requests).toHaveLength(2);
+		expect(toolsOffered(vllm.requests[1])).toEqual([]);
+		expect(vllm.requests[1]?.messages.some(message => message.role === 'tool')).toBe(false);
+		expect(vllm.requests[1]?.messages.at(-1)?.content).toContain('1 earlier step');
+		expect(vllm.requests[1]?.messages.at(-1)?.content).toContain('Do not claim that nothing changed');
+		expect(progress).toEqual(['Step 1: create_group', expect.stringContaining('Shortened')]);
+	});
+
+	it('does not repeat a change after the model refuses the context length', async () => {
+		const create = { name: 'create_group', arguments: { name: 'Archive' } };
+		const { nifi, vllm, ai, input } = await setUp({}, [
+			() => {
+				vllm.fail({ status: 400, body: { error: { code: 'context_length_exceeded' } }, times: 1 });
+
+				return { calls: [create] };
+			},
+			{ text: 'Finished.', calls: [create] },
+		]);
+		const answer = await ai.ask(input({ request: 'Create a group Archive', allow_changes: true }));
+
+		expect(answer.isError).toBe(false);
+		expect(answer.text).toContain('Changes made in NiFi:\n- Created process group “Archive”');
+		expect(nifi.changes).toHaveLength(1);
+		expect(vllm.requests).toHaveLength(3);
+		expect(toolsOffered(vllm.requests[2])).toEqual([]);
+	});
+
 	it('tells about progress when the client asks for it', async () => {
 		const { ai, input } = await setUp({}, [lookUp({ name: 'overview' }), lookUp({ name: 'overview' })]);
 		let messages: readonly string[] = [];
@@ -56,6 +98,29 @@ describe('the nifi tool', () => {
 	});
 
 	describe('fails in plain words', () => {
+		it('when even the request does not fit, without sending it to the model', async () => {
+			const { vllm, ai, input } = await setUp({ AGENT_CONTEXT_TOKENS: '4096' });
+			const answer = await ai.ask(input({ request: '文'.repeat(MAX_REQUEST_LENGTH) }));
+
+			expect(answer.isError).toBe(true);
+			expect(answer.text).toContain('Shorten the request or raise AGENT_CONTEXT_TOKENS.');
+			expect(vllm.requests).toEqual([]);
+		});
+
+		it('before a change when the request fits but the final instruction cannot', async () => {
+			const request = `Create a group Archive. ${  '文'.repeat(2400)}`;
+			const tokens = estimateTokens([{ role: 'system', content: systemPrompt('allowed') }, { role: 'user', content: request }]);
+			const { nifi, vllm, ai, input } = await setUp({ AGENT_CONTEXT_TOKENS: String(tokens) }, [
+				{ calls: [{ name: 'create_group', arguments: { name: 'Archive' } }] },
+			]);
+			const answer = await ai.ask(input({ request, allow_changes: true }));
+
+			expect(answer.isError).toBe(true);
+			expect(answer.text).toContain('Shorten the request or raise AGENT_CONTEXT_TOKENS.');
+			expect(nifi.changes).toEqual([]);
+			expect(vllm.calls).toEqual([]);
+		});
+
 		it('when the password is wrong, without asking the model', async () => {
 			const { nifi, vllm, ai, input } = await setUp();
 			const answer = await ai.ask(input({ password: 'wrong' }));
@@ -132,9 +197,9 @@ describe('the nifi tool', () => {
 	});
 
 	it('takes a request of the longest length', async () => {
-		const { ai, input } = await setUp({}, [{ text: 'Long.' }]);
+		const { ai, input } = await setUp({ AGENT_CONTEXT_TOKENS: '4096' }, [{ text: 'Long.' }]);
 
-		expect((await ai.ask(input({ request: 'x'.repeat(MAX_REQUEST_LENGTH) }))).isError).toBe(false);
+		expect((await ai.ask(input({ request: 'x'.repeat(MAX_REQUEST_LENGTH), allow_changes: true }))).isError).toBe(false);
 	});
 
 	it('stops working when the client cancels the call', async () => {
