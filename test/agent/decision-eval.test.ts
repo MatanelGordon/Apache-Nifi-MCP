@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { judge, promptOf, readCases, report } from '../../scripts/decision-eval.js';
+import { judge, probe, promptOf, readCases, report } from '../../scripts/decision-eval.js';
 import { LlmError, UnclearAnswer, type Llm } from '../../src/agent/llm.js';
 import { PROJECT_ROOT } from '../../src/config.js';
 
@@ -20,6 +20,27 @@ describe('the cases for a real model', () => {
 		const prompts = cases.map(promptOf);
 		expect(new Set(prompts).size).toBe(cases.length);
 		for (const prompt of prompts) expect(prompt.length).toBeLessThan(1500);
+	});
+});
+
+describe('the probe', () => {
+	const Y = { yes: true, answer: 'Y', tries: 1, tokens: 2, fields: ['max_tokens', 'temperature'] };
+
+	it('says what the server takes and what a decision costs', async () => {
+		const answers = [Y, { ...Y, yes: false, answer: 'N', tries: 3, tokens: 381 }, Y];
+		const { text, isUsable } = await probe(llmThat(async () => answers.shift()!));
+		expect(isUsable).toBe(true);
+		expect(text).toMatch(/^right {3}Is 2 more than 1\? {2}\d+ ms, 2 tokens, asked 1 time, answered "Y"\nright {3}Is 10 less than 3\? {2}\d+ ms, 381 tokens, asked 3 times, answered "N"\n/);
+		expect(text).toContain('The server takes max_tokens, temperature.\n\nThe decision layer works with this model.');
+	});
+
+	it('says when a model is wrong or gives no answer', async () => {
+		expect(await probe(llmThat(async () => Y))).toMatchObject({ isUsable: false, text: expect.stringContaining('WRONG   Is 10 less than 3?') });
+		const { text, isUsable } = await probe(llmThat(async () => { throw new UnclearAnswer('The model thinks.', ''); }));
+		expect(isUsable).toBe(false);
+		expect(text).toMatch(/FAILED {2}Is snow cold\? {2}\d+ ms {2}The model thinks\./);
+		expect(text).toContain('does not work with this model yet');
+		await expect(probe(llmThat(async () => { throw new LlmError('Could not reach it.'); }))).rejects.toThrow('Could not reach it.');
 	});
 });
 

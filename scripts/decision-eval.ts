@@ -5,6 +5,7 @@
  *
  *   VLLM_URL=http://localhost:8000/v1 VLLM_MODEL=qwen/qwen3.5-9b pnpm eval:decision --verbose
  *
+ * `--probe` asks three easy questions instead, to see in seconds how a server has to be asked.
  * `--verbose` also prints every case with the answer as the model wrote it. A path to another JSON
  * file replaces `decision-cases.json`.
  */
@@ -16,6 +17,7 @@ import { z } from 'zod';
 import { decisionPrompt } from '../src/agent/decision.js';
 import { createLlm, UnclearAnswer, type Llm } from '../src/agent/llm.js';
 import { ALL_TOOLS } from '../src/agent/registry.js';
+import { count } from '../src/agent/words.js';
 import { loadConfig } from '../src/config.js';
 
 const KINDS = ['correct', 'wrong component', 'opposite direction', 'extra parameter', 'extra action'] as const;
@@ -76,11 +78,47 @@ export function report(results: readonly Result[], verbose: boolean): string {
 	].join('\n');
 }
 
+const EASY = [['Is 2 more than 1?', true], ['Is 10 less than 3?', false], ['Is snow cold?', true]] as const;
+
+/** Whether this server and model can decide at all, and what one decision costs. */
+export async function probe(llm: Llm): Promise<{ readonly text: string; readonly isUsable: boolean }> {
+	const lines: string[] = [];
+	let fields: readonly string[] = [];
+	let isUsable = true;
+	// One after the other, so that each time is that of one question. The first also finds out what the server takes.
+	for (const [question, expected] of EASY) {
+		const started = performance.now();
+		const outcome = await llm.decide(`${question} Answer with a single letter, Y or N.`, NEVER).catch((error: unknown) => {
+			if (error instanceof UnclearAnswer) return error;
+			throw error;
+		});
+		const time = `${Math.round(performance.now() - started)} ms`;
+		if (outcome instanceof UnclearAnswer) {
+			isUsable = false;
+			lines.push(`FAILED  ${question}  ${time}  ${outcome.message}`);
+			continue;
+		}
+		const isCorrect = outcome.yes === expected;
+		isUsable &&= isCorrect;
+		fields = outcome.fields ?? [];
+		lines.push(`${isCorrect ? 'right ' : 'WRONG '}  ${question}  ${time}, ${outcome.tokens ?? 'unknown'} tokens, asked ${count(outcome.tries ?? 1, 'time')}, answered ${JSON.stringify(outcome.answer.slice(-40))}`);
+	}
+	if (fields.length > 0) lines.push('', `The server takes ${fields.join(', ')}.`);
+	lines.push('', isUsable ? 'The decision layer works with this model.' : 'The decision layer does not work with this model yet. See “Which server needs what” in README.md.');
+	return { text: lines.join('\n'), isUsable };
+}
+
 async function main(args: readonly string[]): Promise<void> {
 	const { vllm } = loadConfig();
 	const file = args.find(arg => !arg.startsWith('--')) ?? path.join(import.meta.dirname, 'decision-cases.json');
 	const llm = createLlm(vllm);
 	console.log(`Asking ${vllm.model ?? 'the first model'} at ${llm.address}\n`);
+	if (args.includes('--probe')) {
+		const { text, isUsable } = await probe(llm);
+		console.log(text);
+		if (!isUsable) process.exitCode = 1;
+		return;
+	}
 	console.log(report(await judge(llm, readCases(file)), args.includes('--verbose')));
 }
 
