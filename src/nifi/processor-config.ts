@@ -193,7 +193,7 @@ function toSettings(entity: ProcessorDto, id: string): ProcessorSettings {
 }
 
 /** Declared properties first, in NiFi's order, then values without a descriptor. */
-function toProperties(config: NonNullable<NonNullable<ProcessorDto['component']>['config']>): Property[] {
+export function toProperties(config: NonNullable<NonNullable<ProcessorDto['component']>['config']>): Property[] {
 	const values = config.properties ?? {};
 	const descriptors = config.descriptors ?? {};
 	const sensitiveDynamic = new Set(config.sensitiveDynamicPropertyNames ?? []);
@@ -349,7 +349,7 @@ async function startAgain(client: NiFiClient, id: string, timing: Timing): Promi
 	}
 }
 
-async function waitFor(read: () => Promise<ProcessorSettings>, isDone: (now: ProcessorSettings) => boolean, timeoutMs: number, pollMs: number): Promise<ProcessorSettings> {
+export async function waitFor<T>(read: () => Promise<T>, isDone: (now: T) => boolean, timeoutMs: number, pollMs: number): Promise<T> {
 	const deadline = Date.now() + timeoutMs;
 	let now = await read();
 	while (!isDone(now) && Date.now() < deadline) {
