@@ -49,12 +49,13 @@ const THOUGHTS_OPEN = /^\s*<(?:think|thinking|reasoning)>/i;
 const FENCE = /```[\w-]*\r?\n/g;
 
 /** The text without thoughts. Without a reasoning parser, vLLM, SGLang and llama.cpp leave them in it. */
-const withoutThoughts = (content: string): string => content.replace(THOUGHTS, '').replace(THOUGHTS_BEFORE, '').trim();
+const withoutThoughts = (content: string): string => content.replaceAll(THOUGHTS, '').replace(THOUGHTS_BEFORE, '').trim();
 
 /** Y or N from the first word alone, so that “Yellow” is no Y, and a text that only mentions one is no answer. */
 export function parseYesNo(content: string): boolean | undefined {
-	const text = withoutThoughts(content).replace(FENCE, '').replace(/^[^\p{L}\p{N}]+/u, '');
+	const text = withoutThoughts(content).replaceAll(FENCE, '').replace(/^[^\p{L}\p{N}]+/u, '');
 	const [first = ''] = text.split(/\s/u);
+
 	switch (first.replace(/[^\p{L}\p{N}]+$/u, '').toLowerCase()) {
 		case 'y': case 'yes': return true;
 		case 'n': case 'no': return false;
@@ -103,11 +104,13 @@ function giveUp(givenUp: GivenUp, fixed: Readonly<Record<string, unknown>>, { te
 	// “Unsupported parameter: 'max_tokens'… Use 'max_completion_tokens'”: what is wrong comes first.
 	const named = left.map(field => ({ field, at: text.search(NAMED[field]) })).filter(({ at }) => at >= 0).sort((a, b) => a.at - b.at)[0]?.field;
 	const field = byParam ?? named ?? left[0];
+
 	return field ? new Set([...givenUp, field]) : null;
 }
 
-function fieldsFor(givenUp: GivenUp, maxTokens: number, fixed: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
-	const own = Object.entries(FIELDS).filter(([field]) => !givenUp.has(field as Field));
+function fieldsFor(givenUp: ReadonlySet<string>, maxTokens: number, fixed: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
+	const own = Object.entries(FIELDS).filter(([field]) => !givenUp.has(field));
+
 	return { [givenUp.has('max_tokens') ? 'max_completion_tokens' : 'max_tokens']: maxTokens, ...Object.fromEntries(own), ...fixed };
 }
 
@@ -122,30 +125,44 @@ export function createDecisionRequest(settings: DecisionRequestSettings, post: (
 			const fields = fieldsFor(givenUp, room, settings.body);
 			const posted = await post(fields, prompt, signal);
 			const ranOut = posted.kind === 'refused' && RAN_OUT.test(posted.text);
+
 			if (posted.kind === 'answer' || ranOut) {
 				// Only now: a request that is refused to the end has another problem, which says nothing about the fields.
 				known = givenUp;
 				const names = Object.keys(fields);
-				if (logged !== names.join()) console.error(`The decision layer asks the model with ${names.join(', ')}.`);
-				logged = names.join();
+
+				if (logged !== names.join(',')) console.error(`The decision layer asks the model with ${names.join(', ')}.`);
+
+				logged = names.join(',');
+
 				return { names, ...(posted.kind === 'answer' ? posted : { content: '', isCut: true, tokens: undefined }) };
 			}
+
 			const next = giveUp(givenUp, settings.body, posted);
+
 			if (!next) throw posted.error;
+
 			givenUp = next;
 		}
 	}
 
 	return async (prompt: string, signal: AbortSignal): Promise<Answered> => {
 		let tokens: number | undefined;
+
 		for (const [index, room] of rooms.entries()) {
 			const { content, isCut, names, tokens: used } = await askOnce(prompt, room, signal);
+
 			if (used !== undefined) tokens = (tokens ?? 0) + used;
+
 			const yes = settled({ content, isCut });
+
 			if (yes === undefined && index < rooms.length - 1) continue;
+
 			const isThinking = yes === undefined && (isCut || !withoutThoughts(content) || THOUGHTS_OPEN.test(content));
+
 			return { yes, answer: content, isThinking, tries: index + 1, tokens, fields: names };
 		}
+
 		throw new Error('There is always one try.');
 	};
 }

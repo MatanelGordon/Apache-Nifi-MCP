@@ -10,18 +10,21 @@ const PROMPT = 'Is the call right? Answer Y or N.';
 const THINKS = /The model thinks and the server cannot switch it off: set MCP_DECISION_REQUEST_BODY/;
 
 let log = vi.spyOn(console, 'error');
-beforeEach(() => { log = vi.spyOn(console, 'error').mockImplementation(() => undefined); });
+
+beforeEach(() => { log = vi.spyOn(console, 'error').mockImplementation(() => {}); });
 afterEach(() => void vi.restoreAllMocks());
 
 async function setUp(server: Turn, options: Partial<LlmOptions> = {}) {
 	const vllm = await startFakeVllm(resources, { otherwise: server });
 	const llm = createLlm({ url: vllm.url, model: 'test-model', retryDelaysMs: [], ...options });
+
 	return { vllm, decide: () => llm.decide(PROMPT, NEVER) };
 }
 
 /** What was sent besides the model and the question, such as `max_tokens=16 temperature`. */
-const sent = (requests: readonly ChatBody[]): readonly string[] => requests.map(({ model: _, messages: __, ...fields }) =>
-	Object.entries(fields).map(([name, value]) => name.startsWith('max_') ? `${name}=${String(value)}` : name).join(' '));
+const sent = (requests: readonly ChatBody[]): readonly string[] => requests.map(request =>
+	Object.entries(request).filter(([name]) => name !== 'model' && name !== 'messages')
+		.map(([name, value]) => name.startsWith('max_') ? `${name}=${JSON.stringify(value)}` : name).join(' '));
 const ALL = 'temperature reasoning_effort chat_template_kwargs';
 
 describe('a decision of a model that thinks', () => {
@@ -31,6 +34,7 @@ describe('a decision of a model that thinks', () => {
 		['Ollama', ollama({ answer: 'N' }, { canStop: true })],
 	])('needs one short request on %s, which is told not to think', async (_name, server) => {
 		const { vllm, decide } = await setUp(server);
+
 		expect(await decide()).toEqual({ yes: false, answer: 'N', tries: 1, tokens: 1, fields: ['max_tokens', ...ALL.split(' ')] });
 		expect(sent(vllm.requests)).toEqual([`max_tokens=16 ${ALL}`]);
 	});
@@ -43,6 +47,7 @@ describe('a decision of a model that thinks', () => {
 	])('gets more room on %s, and its thoughts are never the answer', async (_name, server, ending) => {
 		const { vllm, decide } = await setUp(server);
 		const decision = await decide();
+
 		expect(decision).toMatchObject({ yes: false, tries: 3, tokens: 16 + 64 + 301 });
 		expect(decision.answer.endsWith(ending)).toBe(true);
 		expect(sent(vllm.requests)).toEqual([16, 64, 1024].map(tokens => `max_tokens=${tokens} ${ALL}`));
@@ -54,6 +59,7 @@ describe('a decision of a model that thinks', () => {
 		['in the text without their beginning', vllmWithoutParser({ answer: 'Y', thinks: 5000 }, { opened: true })],
 	])('cannot be made when the thoughts never end, %s', async (_name, server) => {
 		const { vllm, decide } = await setUp(server);
+
 		await expect(decide()).rejects.toThrow(THINKS);
 		expect(vllm.requests).toHaveLength(3);
 	});
@@ -62,6 +68,7 @@ describe('a decision of a model that thinks', () => {
 describe('a server that refuses a field', () => {
 	it('loses exactly that field, as OpenAI names one after the other', async () => {
 		const { vllm, decide } = await setUp(openAi({ answer: 'Y', thinks: 40 }));
+
 		expect(await decide()).toMatchObject({ yes: true, tries: 2, fields: ['max_completion_tokens'] });
 		expect(sent(vllm.requests)).toEqual([
 			`max_tokens=16 ${ALL}`, 'max_tokens=16 temperature reasoning_effort', 'max_completion_tokens=16 temperature reasoning_effort',
@@ -75,6 +82,7 @@ describe('a server that refuses a field', () => {
 		['names the field', { status: 400, names: true }], ['names the field with HTTP 422', { status: 422, names: true }], ['does not name it', { status: 400, names: false }],
 	])('is remembered, and logged once, when it %s', async (_name, how) => {
 		const { vllm, decide } = await setUp(strict({ answer: 'Y' }, how));
+
 		expect(await decide()).toMatchObject({ yes: true, tries: 1, fields: ['max_tokens', 'temperature'] });
 		expect(vllm.requests).toHaveLength(3);
 		await decide();
@@ -90,6 +98,7 @@ describe('a server that refuses a field', () => {
 		['the template', 'enable_thinking is not supported by this chat template', 'max_tokens=16 temperature reasoning_effort'],
 	])('is understood from the words alone: %s', async (_name, message, after) => {
 		const { vllm, decide } = await setUp({ text: 'Y' });
+
 		vllm.fail({ status: 400, times: 1, body: { error: { message } } });
 		await decide();
 		expect(sent(vllm.requests)[1]).toBe(after);
@@ -97,6 +106,7 @@ describe('a server that refuses a field', () => {
 
 	it('is asked five times at most, and nothing is learned when it refuses the question itself', async () => {
 		const { vllm, decide } = await setUp({ text: 'Y' });
+
 		vllm.fail({ status: 400, times: 5, body: { error: { message: 'The prompt is too long.' } } });
 		await expect(decide()).rejects.toThrow('refused the request (HTTP 400): The prompt is too long.');
 		expect(vllm.requests).toHaveLength(5);
@@ -106,6 +116,7 @@ describe('a server that refuses a field', () => {
 
 	it('is not one that fails in another way', async () => {
 		const { vllm, decide } = await setUp({ text: 'Y' });
+
 		vllm.fail({ status: 401 });
 		await expect(decide()).rejects.toThrow('refused access (HTTP 401)');
 		expect(vllm.requests).toHaveLength(1);
@@ -115,6 +126,7 @@ describe('a server that refuses a field', () => {
 describe('the fields of the operator', () => {
 	it('are sent with every decision, in place of ours, and nothing takes them away', async () => {
 		const { vllm, decide } = await setUp(openAi({ answer: 'Y', thinks: 5 }), { decisions: { maxTokens: 1024, body: { reasoning_effort: 'low', think: false } } });
+
 		expect(await decide()).toMatchObject({ yes: true, tries: 1 });
 		expect(vllm.requests.every(request => 'think' in request && (request as { reasoning_effort?: unknown }).reasoning_effort === 'low')).toBe(true);
 		expect(sent(vllm.requests).at(-1)).toBe('max_completion_tokens=16 reasoning_effort think');
@@ -122,6 +134,7 @@ describe('the fields of the operator', () => {
 
 	it('do not reach the other requests', async () => {
 		const vllm = await startFakeVllm(resources);
+
 		await createLlm({ url: vllm.url, decisions: { maxTokens: 64, body: { think: false } } }).chat([{ role: 'user', content: 'Hello' }], [], NEVER);
 		expect(vllm.requests[0]).not.toHaveProperty('think');
 	});
@@ -129,6 +142,8 @@ describe('the fields of the operator', () => {
 
 it('never streams a decision, and never sends tools with it', async () => {
 	const { vllm, decide } = await setUp(openAi({ answer: 'Y' }));
+
 	await decide();
+
 	for (const request of vllm.requests) for (const field of ['stream', 'tools', 'tool_choice', 'logprobs']) expect(request).not.toHaveProperty(field);
 });

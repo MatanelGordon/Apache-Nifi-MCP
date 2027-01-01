@@ -27,14 +27,14 @@ export interface ChatMessageBody {
 	readonly content: string | null;
 	readonly name?: string;
 	readonly tool_call_id?: string;
-	readonly tool_calls?: ReadonlyArray<{ readonly id: string; readonly function: { readonly name: string; readonly arguments: string } }>;
+	readonly tool_calls?: readonly { readonly id: string; readonly function: { readonly name: string; readonly arguments: string } }[];
 }
 
 export interface ChatBody {
 	readonly max_tokens?: number;
 	readonly model: string;
 	readonly messages: readonly ChatMessageBody[];
-	readonly tools?: ReadonlyArray<{ readonly type: string; readonly function: { readonly name: string; readonly description: string; readonly parameters: Record<string, unknown> } }>;
+	readonly tools?: readonly { readonly type: string; readonly function: { readonly name: string; readonly description: string; readonly parameters: Record<string, unknown> } }[];
 	readonly tool_choice?: string;
 	readonly temperature?: number;
 }
@@ -69,25 +69,32 @@ export async function startFakeVllm(resources: Resources, options: FakeVllmOptio
 	const models = options.models ?? ['test-model'];
 	let turns: readonly Turn[] = options.turns ?? [];
 	let calls: readonly VllmCall[] = [];
-	let faults: ReadonlyArray<VllmFault & { readonly left: number }> = [];
+	let faults: readonly (VllmFault & { readonly left: number })[] = [];
 	let served = 0;
 
 	function takeFault(path: string): VllmFault | undefined {
 		const index = faults.findIndex(fault => fault.left > 0 && (fault.path ?? CHAT) === path);
+
 		faults = faults.map((fault, i) => i === index ? { ...fault, left: fault.left - 1 } : fault);
+
 		return faults[index];
 	}
 
 	async function nextTurn(body: ChatBody): Promise<Turn> {
 		const [turn = options.otherwise ?? { text: 'The script has ended.' }, ...rest] = turns;
+
 		turns = rest;
+
 		return typeof turn === 'function' ? turn(body) : turn;
 	}
 
 	async function answer(body: ChatBody): Promise<{ readonly status: number; readonly body: unknown }> {
 		let turn = await nextTurn(body);
+
 		while (typeof turn === 'function') turn = await turn(body);
+
 		if ('raw' in turn) return { status: 'status' in turn ? turn.status : 200, body: turn.raw };
+
 		served += 1;
 		const toolCalls = 'calls' in turn
 			? turn.calls.map((call, i) => ({
@@ -95,6 +102,7 @@ export async function startFakeVllm(resources: Resources, options: FakeVllmOptio
 				function: { name: call.name, arguments: typeof call.arguments === 'string' ? call.arguments : JSON.stringify(call.arguments ?? {}) },
 			}))
 			: undefined;
+
 		return { status: 200, body: {
 			id: `chat-${served}`, object: 'chat.completion', created: Math.floor(Date.now() / 1000), model: body.model,
 			choices: [{
@@ -107,31 +115,43 @@ export async function startFakeVllm(resources: Resources, options: FakeVllmOptio
 
 	const server = createServer((incoming, outgoing) => {
 		const chunks: Buffer[] = [];
-		incoming.on('data', (chunk: Buffer) => chunks.push(chunk));
+
+		incoming.on('data', (chunk: Buffer) => { chunks.push(chunk); });
 		incoming.on('end', () => void (async () => {
 			const text = Buffer.concat(chunks).toString('utf8');
 			const path = (incoming.url ?? '/').replace(/^\/v1/, '').split('?')[0] ?? '/';
+
 			calls = [...calls, { method: incoming.method ?? 'GET', path, headers: incoming.headers, text }];
+
 			const send = (status: number, body: unknown, headers: Readonly<Record<string, string>> = {}): void => {
 				if (outgoing.destroyed) return;
+
 				outgoing.writeHead(status, { 'content-type': typeof body === 'string' ? 'text/plain' : 'application/json', ...headers });
 				outgoing.end(typeof body === 'string' ? body : JSON.stringify(body));
 			};
 			const fault = takeFault(path);
+
 			if (fault?.delayMs) await sleep(fault.delayMs);
+
 			if (fault?.reset) return void incoming.socket.destroy();
+
 			if (fault) return send(fault.status ?? 500, fault.body ?? { error: { message: 'Scripted failure' } }, fault.headers);
+
 			if (incoming.method === 'GET' && path === '/models') return send(200, { object: 'list', data: models.map(id => ({ id, object: 'model' })) });
+
 			if (incoming.method === 'POST' && path === CHAT) {
 				const { status, body } = await answer(JSON.parse(text) as ChatBody);
+
 				return send(status, body);
 			}
+
 			send(404, { error: { message: `No endpoint for ${incoming.method} ${path}` } });
 		})().catch((error: unknown) => {
 			if (!outgoing.destroyed) outgoing.writeHead(500).end(String(error));
 		}));
 	});
-	await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+
+	await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve); });
 	resources.defer(() => new Promise<void>(resolve => {
 		server.closeAllConnections();
 		server.close(() => resolve());

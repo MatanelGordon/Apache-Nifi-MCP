@@ -1,5 +1,4 @@
-import type { JobManager, NiFiClient } from 'nifi-analyzer';
-import { NiFiError, SqlError, TooManyAnalyses } from 'nifi-analyzer';
+import { NiFiError, SqlError, TooManyAnalyses, type JobManager, type NiFiClient } from 'nifi-analyzer';
 import type { z } from 'zod';
 import { ChangeError } from '../changes/resolve.js';
 import type { ChangeLog } from './change-log.js';
@@ -54,10 +53,10 @@ export interface AgentTool<Shape extends z.ZodRawShape = z.ZodRawShape> {
 
 /** Keeps the type of the arguments for `run`, and gives a tool that fits in any list of tools. */
 export function defineTool<Shape extends z.ZodRawShape>(tool: AgentTool<Shape>): AgentTool {
-	return tool as unknown as AgentTool;
+	return tool;
 }
 
 /** Problems the model can act on, such as a name that fits nothing. Anything else is a bug. */
-export function isExpected(error: unknown): boolean {
+export function isExpected(error: unknown): error is ChangeError | NiFiError | SqlError | TooManyAnalyses {
 	return error instanceof ChangeError || error instanceof NiFiError || error instanceof SqlError || error instanceof TooManyAnalyses;
 }

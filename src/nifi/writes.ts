@@ -17,13 +17,16 @@ export function watchWrites(client: NiFiClient): WatchedClient {
 	const write = async <T>(work: Promise<T>): Promise<T> => {
 		try {
 			const result = await work;
+
 			hasWritten = true;
+
 			return result;
 		} catch (error) {
 			hasWritten ||= mayHaveHappened(error);
 			throw error;
 		}
 	};
+
 	return {
 		client: {
 			url: client.url,

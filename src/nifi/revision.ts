@@ -17,6 +17,7 @@ export interface RevisionedEntity { readonly id?: string; readonly revision?: { 
 /** NiFi rejects a change that does not carry the latest revision, so it is read right before. */
 export async function currentRevision(client: NiFiClient, path: string): Promise<Revision> {
 	const { revision } = await client.get<RevisionedEntity>(path);
+
 	return { version: revision?.version ?? 0, clientId: CLIENT_ID };
 }
 
@@ -26,6 +27,7 @@ export async function change<T>(work: Promise<T>): Promise<T> {
 		return await work;
 	} catch (error) {
 		if (!(error instanceof NiFiError) || !mayHaveHappened(error)) throw error;
+
 		throw new NiFiError(error.kind, `${error.message} NiFi may have made this change all the same. Look in NiFi before you repeat it.`, error.status, { cause: error });
 	}
 }
@@ -33,5 +35,6 @@ export async function change<T>(work: Promise<T>): Promise<T> {
 /** Reads the latest revision of `path` and sends `body` with it, for an edit of one component. */
 export async function putWithRevision<T>(client: NiFiClient, path: string, body: object, target = path): Promise<T> {
 	const revision = await currentRevision(client, path);
+
 	return change(client.put<T>(target, { ...body, revision }));
 }

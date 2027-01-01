@@ -75,7 +75,9 @@ async function planAndRun(client: ToolContext['client'], changes: ToolContext['c
 	const outcome = await runSteps(planned, ran => {
 		if (ran.state === 'done' || watched.mayHaveChanged()) changes.record(logLine(ran));
 	});
+
 	if (outcome.state === 'failed') throw new ChangeError(outcome.error);
+
 	return outcome.steps.map(done => [`Done: ${done.result}`, ...done.warnings.map(warning => `Note: ${warning}`)].join('\n')).join('\n');
 }
 

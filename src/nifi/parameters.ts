@@ -91,14 +91,14 @@ interface AffectedDto {
 interface ParameterDto {
 	readonly name?: string; readonly description?: string | null; readonly sensitive?: boolean; readonly value?: string | null;
 	readonly provided?: boolean; readonly inherited?: boolean; readonly parameterContext?: ReferenceDto;
-	readonly referencingComponents?: readonly AffectedDto[]; readonly referencedAssets?: ReadonlyArray<{ readonly name?: string }>;
+	readonly referencingComponents?: readonly AffectedDto[]; readonly referencedAssets?: readonly { readonly name?: string }[];
 }
 interface ContextEntity {
 	readonly id?: string;
 	readonly revision?: { readonly version?: number };
 	readonly component?: {
 		readonly id?: string; readonly name?: string; readonly description?: string | null;
-		readonly parameters?: ReadonlyArray<{ readonly parameter?: ParameterDto }>;
+		readonly parameters?: readonly { readonly parameter?: ParameterDto }[];
 		readonly boundProcessGroups?: readonly ReferenceDto[];
 		readonly inheritedParameterContexts?: readonly ReferenceDto[];
 		readonly parameterProviderConfiguration?: { readonly component?: { readonly parameterProviderName?: string; readonly parameterProviderId?: string } };
@@ -113,7 +113,7 @@ interface UpdateRequestEntity {
 
 const segment = encodeURIComponent;
 const DEFAULT_TIMEOUT_MS = 120_000;
-const DEFAULT_MAX_POLL_MS = 1_000;
+const DEFAULT_MAX_POLL_MS = 1000;
 const FIRST_POLL_MS = 100;
 /** Removing the request is cleaning up, so it may not hold up the answer for long. */
 const REMOVE_TIMEOUT_MS = 15_000;
@@ -125,12 +125,14 @@ export const isActive = (state: string): boolean => ACTIVE_STATES.has(state.toUp
 
 export async function listParameterContexts(client: NiFiClient): Promise<ParameterContextSummary[]> {
 	const { parameterContexts = [] } = await client.get<{ parameterContexts?: readonly ContextEntity[] }>('/flow/parameter-contexts');
+
 	return parameterContexts.map(toSummary);
 }
 
 /** With the inherited parameters, each marked with the context that defines it. */
 export async function getParameterContext(client: NiFiClient, id: string): Promise<ParameterContext> {
 	const entity = await client.get<ContextEntity>(`/parameter-contexts/${segment(id)}`, { query: { includeInheritedParameters: true } });
+
 	return {
 		...toSummary(entity),
 		revision: entity.revision?.version ?? 0,
@@ -157,9 +159,12 @@ export async function updateParameters(
 		},
 	}));
 	const requestId = submitted.request?.requestId;
+
 	if (!requestId) throw new NiFiError('server', 'NiFi took the update of the parameters, but gave no request to follow it by. Look in NiFi whether it happened.');
+
 	const requestPath = `${path}/${segment(requestId)}`;
 	const ending = await follow(client, requestPath, submitted, options);
+
 	return { ...ending, notRemoved: await remove(client, requestPath) };
 }
 
@@ -167,20 +172,27 @@ async function follow(client: NiFiClient, path: string, first: UpdateRequestEnti
 	const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 	const deadline = Date.now() + timeoutMs;
 	let latest = first;
+
 	for (let look = 0; !latest.request?.complete; look++) {
 		const left = deadline - Date.now();
+
 		if (left <= 0) return { state: 'unfinished', reason: `NiFi did not finish within ${Math.ceil(timeoutMs / 1000)} s` };
+
 		await sleep(Math.min(FIRST_POLL_MS * 2 ** look, options.maxPollMs ?? DEFAULT_MAX_POLL_MS, left));
+
 		try {
 			latest = await client.get<UpdateRequestEntity>(path);
 		} catch (error) {
 			if (!(error instanceof NiFiError)) throw error;
+
 			return { state: 'unfinished', reason: `NiFi stopped answering about it: ${error.message}` };
 		}
 	}
+
 	const { failureReason, referencingComponents = [] } = latest.request;
 	// What uses the parameters and runs now was stopped and started again by NiFi: it starts only what it stopped.
 	const restarted = referencingComponents.filter(component => isActive(component.component?.state ?? '')).length;
+
 	return failureReason ? { state: 'failed', reason: failureReason, restarted } : { state: 'complete', restarted };
 }
 
@@ -188,6 +200,7 @@ async function follow(client: NiFiClient, path: string, first: UpdateRequestEnti
 async function remove(client: NiFiClient, path: string): Promise<string | null> {
 	try {
 		await client.delete(path, { retry: true, timeoutMs: REMOVE_TIMEOUT_MS });
+
 		return null;
 	} catch (error) {
 		return describeError(error);
@@ -202,6 +215,7 @@ function toParameterEntity({ name, value, sensitive, description }: ParameterCha
 function toSummary(entity: ContextEntity): ParameterContextSummary {
 	const { component } = entity;
 	const provider = component?.parameterProviderConfiguration?.component;
+
 	return {
 		id: entity.id ?? component?.id ?? '',
 		name: component?.name ?? null,
@@ -215,6 +229,7 @@ function toSummary(entity: ContextEntity): ParameterContextSummary {
 
 function toParameter(dto: ParameterDto): Parameter {
 	const sensitive = dto.sensitive === true;
+
 	return {
 		name: dto.name ?? '',
 		description: dto.description ?? '',
@@ -232,6 +247,7 @@ const toReference = (dto: ReferenceDto): ContextReference => ({ id: dto.id ?? dt
 
 function toReferencing(dto: AffectedDto): ReferencingComponent {
 	const { component } = dto;
+
 	return {
 		id: dto.id ?? component?.id ?? '',
 		kind: component?.referenceType ?? dto.referenceType ?? 'COMPONENT',

@@ -7,7 +7,10 @@ import { DEFAULT_DECISION_REQUEST, RESERVED_FIELDS, type DecisionRequestSettings
 import { CHANGE_SCOPES, type ChangeScope } from './agent/scope.js';
 
 export const PROJECT_ROOT = findProjectRoot(import.meta.dirname);
-export const APP_VERSION: string = JSON.parse(readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8')).version;
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- The project's own package.json has a string version.
+const manifest = JSON.parse(readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8')) as { readonly version: string };
+
+export const APP_VERSION = manifest.version;
 
 /** Next to the analyzer, which uses 3000. */
 const DEFAULT_PORT = '3001';
@@ -24,11 +27,15 @@ const retired = (message: string) => z.never({ error: message }).optional();
 const requestBody = z.string().transform((text, context): Readonly<Record<string, unknown>> => {
 	const refuse = (message: string): never => {
 		context.addIssue({ code: 'custom', message });
+
 		return z.NEVER;
 	};
 	const parsed = z.record(z.string(), z.unknown()).safeParse(parseJson(text));
+
 	if (!parsed.success) return refuse('must be a JSON object, such as {"reasoning_effort":"low"}');
+
 	const reserved = Object.keys(parsed.data).filter(field => RESERVED_FIELDS.includes(field));
+
 	return reserved.length > 0 ? refuse(`must not contain ${reserved.join(', ')}. The server sets that itself, and MCP_DECISION_MAX_TOKENS the number of tokens`) : parsed.data;
 });
 
@@ -101,6 +108,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
 	// Only the settings it shares with this server. The analyzer has others, such as NIFI_URL, that mean nothing here.
 	const shared = Object.fromEntries(ANALYZER_SETTINGS.map(name => [name, env[name]]));
 	const base = loadAnalyzerConfig({ ...shared, PORT: env.PORT?.trim() || DEFAULT_PORT, HOST: env.HOST?.trim() || DEFAULT_HOST });
+
 	return {
 		port: base.port,
 		host: base.host,

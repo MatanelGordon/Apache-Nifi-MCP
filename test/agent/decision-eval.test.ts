@@ -11,14 +11,18 @@ const llmThat = (decide: Llm['decide']): Llm => ({ address: 'http://model/v1', c
 describe('the cases for a real model', () => {
 	it('are half right and half wrong, in all four ways', () => {
 		const count = (kind: string): number => cases.filter(each => each.kind === kind).length;
+
 		expect(cases.length).toBeGreaterThanOrEqual(48);
 		expect(count('correct')).toBe(cases.length / 2);
+
 		for (const kind of ['wrong component', 'opposite direction', 'extra parameter', 'extra action']) expect(count(kind)).toBe(cases.length / 8);
 	});
 
 	it('are calls that the server would check, each of them different', () => {
 		const prompts = cases.map(promptOf);
+
 		expect(new Set(prompts).size).toBe(cases.length);
+
 		for (const prompt of prompts) expect(prompt.length).toBeLessThan(1500);
 	});
 });
@@ -29,6 +33,7 @@ describe('the probe', () => {
 	it('says what the server takes and what a decision costs', async () => {
 		const answers = [Y, { ...Y, yes: false, answer: 'N', tries: 3, tokens: 381 }, Y];
 		const { text, isUsable } = await probe(llmThat(async () => answers.shift()!));
+
 		expect(isUsable).toBe(true);
 		expect(text).toMatch(/^right {3}Is 2 more than 1\? {2}\d+ ms, 2 tokens, asked 1 time, answered "Y"\nright {3}Is 10 less than 3\? {2}\d+ ms, 381 tokens, asked 3 times, answered "N"\n/);
 		expect(text).toContain('The server takes max_tokens, temperature.\n\nThe decision layer works with this model.');
@@ -37,6 +42,7 @@ describe('the probe', () => {
 	it('says when a model is wrong or gives no answer', async () => {
 		expect(await probe(llmThat(async () => Y))).toMatchObject({ isUsable: false, text: expect.stringContaining('WRONG   Is 10 less than 3?') });
 		const { text, isUsable } = await probe(llmThat(async () => { throw new UnclearAnswer('The model thinks.', ''); }));
+
 		expect(isUsable).toBe(false);
 		expect(text).toMatch(/FAILED {2}Is snow cold\? {2}\d+ ms {2}The model thinks\./);
 		expect(text).toContain('does not work with this model yet');
@@ -49,6 +55,7 @@ describe('the report', () => {
 
 	it('counts a model that is always right', async () => {
 		const results = await judge(llmThat(async prompt => ({ yes: expected.get(prompt) ?? false, answer: 'so' })), cases);
+
 		expect(report(results, false)).toBe([
 			'Kind                     Right',
 			'correct               36 of 36', 'wrong component         9 of 9', 'opposite direction      9 of 9',
@@ -65,10 +72,13 @@ describe('the report', () => {
 		const answers = [false, true];
 		const results = await judge(llmThat(async () => {
 			const yes = answers.shift();
+
 			if (yes === undefined) throw new UnclearAnswer('Unclear.', 'Hmm');
+
 			return { yes, answer: yes ? 'Y' : 'N' };
 		}), some);
 		const text = report(results, true);
+
 		expect(text).toContain('Right:          0 of 3');
 		expect(text).toContain('False accepts:  1 ');
 		expect(text).toContain('False rejects:  1 ');

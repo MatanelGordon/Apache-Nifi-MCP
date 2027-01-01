@@ -7,5 +7,6 @@ import { testConfig } from './mcp.js';
 export async function startApp(resources: Resources, env: Readonly<Record<string, string>>): Promise<Pick<RunningApp, 'url' | 'dataDir'>> {
 	const config = testConfig(resources, env);
 	const { url } = await run(resources, createApp(config));
+
 	return { url, dataDir: config.dataDir };
 }

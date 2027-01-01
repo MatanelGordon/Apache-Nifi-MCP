@@ -9,6 +9,7 @@ export const steps = (...written: readonly object[]): Step[] => written.map(step
 /** What a plan says it will do. */
 export async function preview(client: NiFiClient, ...written: readonly object[]): Promise<{ readonly summaries: readonly string[]; readonly warnings: readonly string[] }> {
 	const planned = await planSteps(client, steps(...written));
+
 	return { summaries: planned.map(step => step.summary), warnings: planned.flatMap(step => step.warnings) };
 }
 

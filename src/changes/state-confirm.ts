@@ -67,14 +67,18 @@ export async function confirm(ids: readonly string[], confirmation: Confirmation
 	let refused: ReadonlyMap<string, string> = new Map();
 	let readings = await watch(ids, confirmation.read, refused, timing);
 	let tries = 1;
+
 	for (let round = 2; round <= timing.rounds && readings.some(isWaitedFor); round++) {
 		const behind = readings.filter(reading => reading.progress.kind === 'behind');
+
 		if (behind.length > 0) {
 			refused = new Map([...refused, ...await resendAll(behind, confirmation.resend)]);
 			tries++;
 		}
+
 		readings = merge(readings, await watch(pendingIds(readings), confirmation.read, refused, timing));
 	}
+
 	return { readings, tries };
 }
 
@@ -83,6 +87,7 @@ const pendingIds = (readings: readonly Reading[]): readonly string[] => readings
 
 function merge(all: readonly Reading[], fresh: readonly Reading[]): readonly Reading[] {
 	const byId = new Map(fresh.map(reading => [reading.id, reading]));
+
 	return all.map(reading => byId.get(reading.id) ?? reading);
 }
 
@@ -91,16 +96,19 @@ async function watch(ids: readonly string[], read: Confirmation['read'], refused
 	const deadline = Date.now() + timing.roundMs;
 	const readNow = async (some: readonly string[]): Promise<readonly Reading[]> => (await read(some)).map(reading => withRefusal(reading, refused));
 	let readings = await readNow(ids);
+
 	while (readings.some(isWaitedFor) && Date.now() < deadline) {
 		await sleep(timing.intervalMs);
 		readings = merge(readings, await readNow(pendingIds(readings)));
 	}
+
 	return readings;
 }
 
 /** NiFi said no to asking again, so asking once more would not help either. */
 function withRefusal(reading: Reading, refused: ReadonlyMap<string, string>): Reading {
 	const why = refused.get(reading.id);
+
 	return why !== undefined && reading.progress.kind === 'behind' ? { ...reading, progress: { kind: 'stuck', why } } : reading;
 }
 
@@ -109,12 +117,15 @@ async function resendAll(behind: readonly Reading[], resend: Confirmation['resen
 	const refusals = await mapLimit(behind, MAX_PARALLEL_SENDS, async reading => {
 		try {
 			await resend(reading);
+
 			return [];
 		} catch (error) {
 			if (!(error instanceof NiFiError)) throw error;
+
 			return [[reading.id, refusal(error)] as const];
 		}
 	});
+
 	return new Map(refusals.flat());
 }
 
@@ -146,6 +157,7 @@ const whyOf = ({ progress }: Reading): string => progress.kind === 'there' ? '' 
 /** The validation errors of NiFi, each on one line and in quotes that a name cannot close. */
 export function listProblems(problems: readonly string[]): string {
 	const shown = problems.slice(0, MAX_PROBLEMS).map(shownName);
+
 	return [...shown, ...(problems.length > MAX_PROBLEMS ? [`and ${problems.length - MAX_PROBLEMS} more`] : [])].join('; ');
 }
 
@@ -155,8 +167,11 @@ export function listProblems(problems: readonly string[]): string {
  */
 export function oneResult(subject: string, target: Target, { readings, tries }: Confirmed): string {
 	const [reading] = readings;
+
 	if (!reading) throw new Error('Nothing was read back.');
+
 	if (reading.progress.kind === 'there') return `${subject} is now ${reading.state}${tookTries(tries)}`;
+
 	throw new ChangeError(`${subject} ${WORDS[target].missed}${afterTries(tries)}: ${sentence(whyOf(reading))}`);
 }
 
@@ -169,10 +184,14 @@ export function groupResult(place: string, target: Target, { readings, tries }: 
 	const missed = readings.filter(reading => reading.progress.kind !== 'there');
 	const total = amount(readings.length, 'component');
 	const head = `${done} ${missed.length === 0 ? total : `${readings.length - missed.length} of ${total}`} in ${place}`;
+
 	if (missed.length === 0) return `${head}${tookTries(tries)}`;
+
 	const named = missed.slice(0, MAX_EXPLAINED).map(reading => `${quoteName(reading.name)} ${didNot}: ${sentence(whyOf(reading))}`);
 	const more = missed.length > MAX_EXPLAINED ? [`${missed.length - MAX_EXPLAINED} more ${didNot}.`] : [];
 	const text = [`${head}${afterTries(tries)}.`, ...named, ...more].join(' ');
+
 	if (missed.length === readings.length) throw new ChangeError(text);
+
 	return text;
 }

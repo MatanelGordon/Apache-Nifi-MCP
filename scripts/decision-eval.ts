@@ -11,7 +11,6 @@
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { describeError, mapLimit } from 'nifi-analyzer';
 import { z } from 'zod';
 import { decisionPrompt } from '../src/agent/decision.js';
@@ -36,14 +35,21 @@ const caseSchema = z.strictObject({
 }).refine(({ kind, expected }) => (kind === 'correct') === (expected === 'accept'), 'only a call of the kind “correct” is expected to be accepted');
 
 export type Case = z.output<typeof caseSchema>;
-export interface Result { readonly asked: Case; /** Undefined when it was neither Y nor N. */ readonly accepted: boolean | undefined; readonly answer: string }
+export interface Result {
+	readonly asked: Case;
+	/** Undefined when it was neither Y nor N. */
+	readonly accepted: boolean | undefined;
+	readonly answer: string;
+}
 
 export const readCases = (file: string): readonly Case[] => z.array(caseSchema).min(1).parse(JSON.parse(readFileSync(file, 'utf8')));
 
 /** The question of the server, with the arguments as its loop would pass them on. */
 export function promptOf({ request, tool: name, args, targets }: Case): string {
 	const tool = ALL_TOOLS.find(candidate => candidate.name === name);
+
 	if (!tool?.decide) throw new Error(`The decision layer checks no tool called ${name}.`);
+
 	return decisionPrompt(request, tool, z.strictObject(tool.input).parse(args), targets.map(label => ({ label, names: [] })));
 }
 
@@ -51,9 +57,11 @@ export function judge(llm: Llm, cases: readonly Case[]): Promise<readonly Result
 	return mapLimit(cases, PARALLEL, async asked => {
 		try {
 			const { yes, answer } = await llm.decide(promptOf(asked), NEVER);
+
 			return { asked, accepted: yes, answer };
 		} catch (error) {
 			if (!(error instanceof UnclearAnswer)) throw error;
+
 			return { asked, accepted: undefined, answer: error.answer };
 		}
 	});
@@ -66,8 +74,10 @@ export function report(results: readonly Result[], verbose: boolean): string {
 	const cases = results.map(result => `${isRight(result) ? 'right' : 'WRONG'}  ${result.asked.kind}, should ${result.asked.expected}, answered ${JSON.stringify(result.answer)}\n       ${result.asked.request}\n       ${result.asked.tool} ${JSON.stringify(result.asked.args)}`);
 	const kinds = KINDS.map(kind => {
 		const ofKind = results.filter(({ asked }) => asked.kind === kind);
+
 		return `${kind.padEnd(20)}${`${ofKind.filter(isRight).length} of ${ofKind.length}`.padStart(10)}`;
 	});
+
 	return [
 		...(verbose ? [...cases, ''] : []),
 		`${'Kind'.padEnd(20)}${'Right'.padStart(10)}`, ...kinds, '',
@@ -85,26 +95,34 @@ export async function probe(llm: Llm): Promise<{ readonly text: string; readonly
 	const lines: string[] = [];
 	let fields: readonly string[] = [];
 	let isUsable = true;
+
 	// One after the other, so that each time is that of one question. The first also finds out what the server takes.
 	for (const [question, expected] of EASY) {
 		const started = performance.now();
 		const outcome = await llm.decide(`${question} Answer with a single letter, Y or N.`, NEVER).catch((error: unknown) => {
 			if (error instanceof UnclearAnswer) return error;
+
 			throw error;
 		});
 		const time = `${Math.round(performance.now() - started)} ms`;
+
 		if (outcome instanceof UnclearAnswer) {
 			isUsable = false;
 			lines.push(`FAILED  ${question}  ${time}  ${outcome.message}`);
 			continue;
 		}
+
 		const isCorrect = outcome.yes === expected;
+
 		isUsable &&= isCorrect;
 		fields = outcome.fields ?? [];
 		lines.push(`${isCorrect ? 'right ' : 'WRONG '}  ${question}  ${time}, ${outcome.tokens ?? 'unknown'} tokens, asked ${count(outcome.tries ?? 1, 'time')}, answered ${JSON.stringify(outcome.answer.slice(-40))}`);
 	}
+
 	if (fields.length > 0) lines.push('', `The server takes ${fields.join(', ')}.`);
+
 	lines.push('', isUsable ? 'The decision layer works with this model.' : 'The decision layer does not work with this model yet. See “Which server needs what” in README.md.');
+
 	return { text: lines.join('\n'), isUsable };
 }
 
@@ -112,19 +130,27 @@ async function main(args: readonly string[]): Promise<void> {
 	const { vllm } = loadConfig();
 	const file = args.find(arg => !arg.startsWith('--')) ?? path.join(import.meta.dirname, 'decision-cases.json');
 	const llm = createLlm(vllm);
-	console.log(`Asking ${vllm.model ?? 'the first model'} at ${llm.address}\n`);
+
+	process.stdout.write(`Asking ${vllm.model ?? 'the first model'} at ${llm.address}\n\n`);
+
 	if (args.includes('--probe')) {
 		const { text, isUsable } = await probe(llm);
-		console.log(text);
+
+		process.stdout.write(`${text}\n`);
+
 		if (!isUsable) process.exitCode = 1;
+
 		return;
 	}
-	console.log(report(await judge(llm, readCases(file)), args.includes('--verbose')));
+
+	process.stdout.write(`${report(await judge(llm, readCases(file)), args.includes('--verbose'))}\n`);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-	main(process.argv.slice(2)).catch((error: unknown) => {
+if (process.argv[1] === import.meta.filename) {
+	try {
+		await main(process.argv.slice(2));
+	} catch (error) {
 		console.error(describeError(error));
 		process.exitCode = 1;
-	});
+	}
 }
