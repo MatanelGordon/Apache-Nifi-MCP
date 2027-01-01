@@ -21,15 +21,21 @@ export async function dryRun(resources: Resources, { target }: Stage, request: s
 	const login = target.password ? { user: target.username ?? '', password: target.password } : STAND_IN;
 	const input = { nifi: `${target.url}/nifi`, ...login, request, allow_changes: true };
 	const answer = await ai.ask({ ...input, dry_run: true });
+
 	expect(answer.text).toContain('Nothing was changed in NiFi.');
+
 	return {
 		answer,
 		async confirm() {
 			const id = /^plan_id: ([0-9a-f-]{36})$/m.exec(answer.text)?.[1];
+
 			if (!id) throw new Error(`No plan to confirm: ${answer.text}`);
+
 			const turns = vllm.requests.length;
 			const result = await ai.ask({ ...input, confirm_plan_id: id });
+
 			expect(vllm.requests).toHaveLength(turns);
+
 			return result;
 		},
 	};
@@ -54,14 +60,17 @@ export function wholeCallTests(stage: () => Stage): void {
 		const login = target.password ? { user: target.username ?? '', password: target.password } : STAND_IN;
 
 		const answer = await ai.ask({ nifi: `${target.url}/nifi`, ...login, request: 'Stop the processor Audit log in Deliver.', allow_changes: true });
+
 		expect(answer.isError).toBe(false);
 		expect(answer.text).toMatch(/^Audit log was running; it is stopped now\.\n\nChanges made in NiFi:\n- Processor “Audit log” in .*Deliver is now stopped\.?$/);
 		expect(await stateOf(http, auditId)).toBe('STOPPED');
 
 		const [, second, last] = vllm.requests;
+
 		expect(toolResults(second)[0]).toContain(`id ${auditId}`);
 		expect(toolResults(last)[1]).toMatch(/^Done: Processor “Audit log” .* is now stopped/);
 		expect(vllm.turnsLeft).toBe(0);
+
 		for (const call of vllm.calls) expect(JSON.stringify(call)).not.toContain(login.password);
 
 		await startByHand(http, auditId);
@@ -78,18 +87,23 @@ export function wholeCallTests(stage: () => Stage): void {
 			...groups.map(name => ({ name: 'create_group', arguments: { name, parent: path() } })),
 			{ name: 'create_port', arguments: { name: port, group: path(), direction: 'input' } },
 		]);
+
 		expect(answer.isError).toBe(false);
 		expect(answer.text).toContain('4. Create input port');
 		const before = await flowOf(http, own.id);
+
 		expect(before.processGroups.some(group => groups.includes(group.component.name))).toBe(false);
 		expect((before.inputPorts ?? []).some(item => item.component.name === port)).toBe(false);
 		expect(await stateOf(http, auditId)).toBe('RUNNING');
 
 		try {
 			const result = await confirm();
-			expect(result.isError, result.text).toBe(false);
+
+			expect(result).toMatchObject({ isError: false });
 			const after = await flowOf(http, own.id);
+
 			for (const name of groups) named(after.processGroups, name);
+
 			named(after.inputPorts, port);
 			expect(await stateOf(http, auditId)).toBe('STOPPED');
 		} finally {
@@ -105,11 +119,13 @@ export function wholeCallTests(stage: () => Stage): void {
 			{ name: 'create_port', arguments: { group, direction: 'input', name: 'incoming' } },
 			{ name: 'set_state', arguments: { component: group, action: 'stop' } },
 		]);
+
 		expect(answer.isError).toBe(true);
 		expect(answer.text).toContain('Two steps would change the same thing.');
 		expect(answer.text).not.toContain('plan_id');
-		const { inputPorts = [] } = await flowOf(http, own.seeded.ingestId);
-		expect(inputPorts.some(item => item.component.name === 'incoming')).toBe(false);
+		const { inputPorts } = await flowOf(http, own.seeded.ingestId);
+
+		expect((inputPorts ?? []).some(item => item.component.name === 'incoming')).toBe(false);
 		expect(await stateOf(http, own.seeded.generateId)).toBe('RUNNING');
 	});
 
@@ -118,11 +134,13 @@ export function wholeCallTests(stage: () => Stage): void {
 		const { http, extras, path } = current;
 		const greeting = async () => (await parametersOf(current)).get(PARAMETER.name)?.value;
 		const before = await greeting();
+
 		expect(before).not.toBe('hi there');
 		const { answer } = await dryRun(resources, current, 'Set greeting to hi there and stop Greeter', [
 			{ name: 'set_parameters', arguments: { context: extras.contextName, parameters: [{ name: PARAMETER.name, value: 'hi there' }] } },
 			{ name: 'set_state', arguments: { component: path('Greeter'), action: 'stop' } },
 		]);
+
 		expect(answer.isError).toBe(true);
 		expect(answer.text).toContain('Two steps would change the same thing.');
 		expect(answer.text).not.toContain('plan_id');

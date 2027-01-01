@@ -9,8 +9,10 @@ describe('what AI clients see', () => {
 	it('is the only tool, with seven fields, and says that it may change NiFi', async () => {
 		const { ai } = await setUp();
 		const { tools } = await ai.client.listTools();
+
 		expect(tools.map(tool => tool.name)).toEqual(['nifi']);
 		const [tool] = tools;
+
 		expect(Object.keys(tool?.inputSchema.properties ?? {})).toEqual(['nifi', 'user', 'password', 'request', 'allow_changes', 'dry_run', 'confirm_plan_id']);
 		expect(tool?.inputSchema.required).toEqual(['nifi', 'request']);
 		expect(tool?.annotations).toEqual({ title: 'NiFi', readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false });
@@ -21,6 +23,7 @@ describe('what AI clients see', () => {
 	it.each(['true', 'false'])('lists the changes and their opt-in with MCP_REQUIRE_PLAN=%s', async required => {
 		const { ai } = await setUp({ MCP_REQUIRE_PLAN: required });
 		const { tools: [tool] } = await ai.client.listTools();
+
 		expect(tool?.description).toContain('start, stop, enable or disable components');
 		expect(tool?.description).toContain('create groups, ports or connections');
 		expect(tool?.description).toContain("import a flow or change a group's version");
@@ -32,14 +35,15 @@ describe('what AI clients see', () => {
 	it('tells the caller when a dry run is required', async () => {
 		const { ai } = await setUp({ MCP_REQUIRE_PLAN: 'true' });
 		const { tools: [tool] } = await ai.client.listTools();
+
 		expect(tool?.description).toContain('A dry run is required');
 	});
 
 	it('says so in its description on a read-only server', async () => {
 		const { ai } = await setUp({ MCP_READ_ONLY: 'true' });
 		const { tools: [tool] } = await ai.client.listTools();
+
 		expect(tool?.description).toContain('This server is read-only: it never changes NiFi.');
 		expect(tool?.description).not.toContain('allow_changes');
 	});
-
 });

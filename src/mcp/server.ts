@@ -12,6 +12,7 @@ export interface McpServerOptions {
 /** One tool, `nifi`. The many tools behind it are for the model of this server only (ADR-0004). */
 export function createMcpServer(services: Services, { aroundCall = call => call() }: McpServerOptions = {}): McpServer {
 	const server = new McpServer({ name: 'nifi-mcp', title: 'NiFi MCP', version: APP_VERSION });
+
 	server.registerTool('nifi', {
 		title: 'NiFi',
 		description: nifiDescription(services.config.mcp.readOnly, services.config.mcp.requirePlan),
@@ -19,5 +20,6 @@ export function createMcpServer(services: Services, { aroundCall = call => call(
 		// It can change NiFi, and the client's own prompt to allow it is the human check (ADR-0003).
 		annotations: { title: 'NiFi', readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
 	}, (input, extra) => aroundCall(() => answerCall(services, input, extra)));
+
 	return server;
 }

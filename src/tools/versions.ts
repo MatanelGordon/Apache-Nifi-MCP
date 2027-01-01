@@ -72,9 +72,12 @@ async function listVersionedGroups(client: NiFiClient, reference: string): Promi
 		scan.isCut ? `Stopped after reading ${scan.groupsRead} groups, so groups further down were not looked at. Ask about one of the groups inside to see them.` : '',
 		scan.hidden > 0 ? `${count(scan.hidden, 'group')} could not be looked into: this NiFi user may not view ${scan.hidden === 1 ? 'it' : 'them'}.` : '',
 	].filter(Boolean);
+
 	if (groups.length === 0) return [`No process group in ${quoteName(path)} is under version control.`, ...notes].join('\n');
+
 	const lines = groups.map(({ id, path: where, control }) =>
 		`- ${shownPath(where)}: ${flowOf(control)}, version ${shown(control.version)}, ${stateOf(control)}${newest.get(flowKey(control)) ?? ''} · id ${id}`);
+
 	return [`${count(groups.length, 'process group')} under version control in ${quoteName(path)}:`, ...lines, ...notes].join('\n');
 }
 
@@ -83,18 +86,25 @@ async function newestOfStale(client: NiFiClient, controls: readonly VersionContr
 	const stale = [...new Map(controls.filter(control => STALE.has(control.state)).map(control => [flowKey(control), control])).values()];
 	const entries = await mapLimit(stale, MAX_PARALLEL_READS, async control => {
 		const versions = await orProblem(listVersionsOf(client, control));
+
 		if (typeof versions === 'string') return [flowKey(control), `, newest version unknown: ${text(versions)}`] as const;
+
 		const [first] = versions;
+
 		return [flowKey(control), first ? `, newest ${shown(first.version)}` : ''] as const;
 	});
+
 	return new Map(entries);
 }
 
 async function showGroupVersion(client: NiFiClient, reference: string): Promise<string> {
 	const found = await findComponent(client, reference, ['PROCESS_GROUP']);
 	const { control } = await readVersioning(client, found.id);
+
 	if (!control) return `${quoteName(found.name)} is not under version control. list_versioned_groups finds the groups inside it that are.`;
+
 	const [changes, versions] = await Promise.all([orProblem(listLocalChanges(client, found.id)), orProblem(listVersionsOf(client, control))]);
+
 	return [
 		`# Version control of ${quoteName(found.name)}\n${shownPath(pathOf(found))} · id ${found.id}`,
 		`${capitalized(flowOf(control))}\nVersion ${shown(control.version)}, ${stateOf(control)}.`,
@@ -105,15 +115,19 @@ async function showGroupVersion(client: NiFiClient, reference: string): Promise<
 
 function localChangesText(changes: readonly ComponentChanges[] | string, control: VersionControl): string {
 	if (typeof changes === 'string') return `## Local changes\nCould not be read: ${text(changes)}`;
+
 	if (changes.length === 0) return `## Local changes\nNone: the group is as version ${shown(control.version)} in the registry.`;
+
 	const lines = changes.slice(0, MAX_COMPONENTS_SHOWN).map(component => {
 		const differences = component.differences.slice(0, MAX_DIFFERENCES_SHOWN).map(d => `  - ${text(d.type)}: ${text(d.text)}`);
 		const more = component.differences.length - differences.length;
 		const name = component.componentName ? ` ${quoteName(component.componentName)}` : '';
 		const id = component.componentId ? ` (id ${component.componentId})` : '';
+
 		return [`- ${text(component.componentType)}${name}${id}`, ...differences, ...(more > 0 ? [`  - and ${more} more`] : [])].join('\n');
 	});
 	const more = changes.length - lines.length;
+
 	return [
 		`## Local changes: ${count(differencesIn(changes), 'difference')} in ${count(changes.length, 'component')}`,
 		...lines,
@@ -123,7 +137,9 @@ function localChangesText(changes: readonly ComponentChanges[] | string, control
 
 function versionsText(versions: readonly FlowVersionInfo[] | string, control: VersionControl): string {
 	if (typeof versions === 'string') return `## Versions in the registry\nCould not be read: ${text(versions)}`;
+
 	if (versions.length === 0) return '## Versions in the registry\nNone are listed.';
+
 	const isCurrent = (info: FlowVersionInfo): boolean => sameVersion(info.version, control.version);
 	const older = versions.slice(MAX_VERSIONS_SHOWN);
 	// The current version is always shown, even when it is old.
@@ -131,9 +147,11 @@ function versionsText(versions: readonly FlowVersionInfo[] | string, control: Ve
 	const line = (info: FlowVersionInfo): string => {
 		const date = info.createdAt > 0 ? `${new Date(info.createdAt).toISOString().slice(0, 16).replace('T', ' ')} UTC` : 'date unknown';
 		const comment = info.comments ? text(info.comments) : 'no comment';
+
 		return `- ${shown(info.version)}${isCurrent(info) ? ' (current)' : ''}, ${date}, by ${info.author ? shownName(info.author) : 'unknown'}: ${comment}`;
 	};
 	const hidden = versions.length - shownVersions.length;
+
 	return ['## Versions in the registry, newest first', ...shownVersions.map(line), ...(hidden > 0 ? [`- and ${count(hidden, 'older version')}`] : [])].join('\n');
 }
 
@@ -141,15 +159,21 @@ async function prepareVersion({ client, changes, forPlan }: ToolContext, referen
 	const found = await findComponent(client, reference, ['PROCESS_GROUP']);
 	const name = `group ${quoteName(found.name)}${found.showId ? ` (id ${found.id})` : ''}`;
 	const { revision, control } = await readVersioning(client, found.id);
+
 	if (!control) throw new ChangeError(`${capitalized(name)} is not under version control, so it has no versions to change to. list_versioned_groups shows the groups that are.`);
+
 	if (wanted !== undefined && sameVersion(wanted, control.version)) throw new ChangeError(`${capitalized(name)} already has version ${shown(control.version)}.`);
+
 	const target = pickVersion(await listVersionsOf(client, control), wanted, name);
+
 	if (sameVersion(target.version, control.version)) throw new ChangeError(`${capitalized(name)} already has version ${shown(control.version)}, the newest.`);
+
 	await refuseLocalChanges(client, found.id, name, control);
 	const runningBefore = await countRunning(client, found.id);
 	const affected = forPlan ? await versionedMembers(client, found.id) : [];
 
 	const summary = `${name} from ${shown(control.version)} to ${shown(target.version)}`;
+
 	return {
 		summary: `Change version of ${summary}. NiFi stops and restarts affected components.`,
 		basis: digest([found.id, revision.version, control.registryId, control.bucketId, control.flowId, control.branch, control.version, target.version, affected]),
@@ -158,10 +182,13 @@ async function prepareVersion({ client, changes, forPlan }: ToolContext, referen
 		async run(requireComplete) {
 			const result = await updateGroupVersion(client, found.id, { revision, control }, target.version).catch((error: unknown) => {
 				if (mayHaveHappened(error)) changes.record(`Failed: Change version of ${summary}. ${text(describeError(error))}`);
+
 				throw error;
 			});
 			const answer = report({ changes, summary, name, before: control, target: target.version, result, ...await readAfterwards(client, found.id, result, runningBefore) });
+
 			if (requireComplete && result.state !== 'done') throw new ChangeError(howItWent(result));
+
 			return answer;
 		},
 	};
@@ -173,24 +200,34 @@ async function versionedMembers(client: NiFiClient, id: string): Promise<string[
 		readContents(client, id),
 		getControllerServices(client, id, { includeAncestors: false, includeDescendants: true }),
 	]);
+
 	return [...groupIds, ...items.map(item => item.id), ...services.map(service => service.id)].sort();
 }
 
 function pickVersion(versions: readonly FlowVersionInfo[], wanted: FlowVersion | undefined, name: string): FlowVersionInfo {
 	const [newest] = versions;
+
 	if (!newest) throw new ChangeError(`The registry lists no versions of the flow of ${name}.`);
+
 	if (wanted === undefined) return newest;
+
 	const match = versions.find(info => sameVersion(info.version, wanted));
+
 	if (match) return match;
+
 	const listed = versions.slice(0, MAX_VERSIONS_SHOWN).map(info => shown(info.version)).join(', ');
+
 	throw new ChangeError(`The flow of ${name} has no version ${quoteName(String(wanted))}. It has these, newest first: ${listed}${versions.length > MAX_VERSIONS_SHOWN ? ', …' : ''}.`);
 }
 
 /** NiFi would refuse the change, or lose the local changes with it. */
 async function refuseLocalChanges(client: NiFiClient, groupId: string, name: string, control: VersionControl): Promise<void> {
 	const local = await listLocalChanges(client, groupId);
+
 	if (local.length === 0 && !LOCALLY_MODIFIED.has(control.state)) return;
+
 	const what = local.length > 0 ? `${count(differencesIn(local), 'local change')} in ${count(local.length, 'component')}` : 'local changes';
+
 	throw new ChangeError(`${capitalized(name)} has ${what} that are not in the registry. They must be committed or reverted in NiFi first (Version, then Commit local changes or Revert local changes); otherwise NiFi would refuse the change or lose them. show_group_version lists them.`);
 }
 
@@ -208,14 +245,18 @@ async function readAfterwards(client: NiFiClient, groupId: string, result: Updat
 		({ control }) => ({ after: control, unread: null }),
 		(error: unknown) => ({ after: null, unread: describeError(error) }),
 	);
+
 	return { ...read, stopped: result.state === 'done' ? '' : await stoppedSince(client, groupId, runningBefore) };
 }
 
 /** NiFi stops what the change affects, and starts it again only when the change runs to its end. */
 async function stoppedSince(client: NiFiClient, groupId: string, runningBefore: number): Promise<string> {
 	const running = await countRunning(client, groupId).catch((error: unknown) => describeError(error));
+
 	if (typeof running === 'string') return `Whether NiFi started again what it had stopped could not be read: ${sentence(running)}`;
+
 	const stopped = runningBefore - running;
+
 	return stopped > 0 ? `${count(stopped, 'component')} that ran in the group before ${stopped === 1 ? 'is' : 'are'} stopped now.` : '';
 }
 
@@ -236,29 +277,38 @@ function report(outcome: Outcome): string {
 	const how = howItWent(result);
 	const advice = stopped ? ' Start what should run with set_state, and check the controller services of the group with list_services.' : '';
 	const cleanup = result.leftover !== null && !mayGoOn ? ` NiFi could not remove the finished update request: ${sentence(result.leftover)}` : '';
+
 	if (unread !== null) {
 		const whatIsKnown = [how || 'NiFi reported it as done.', `The group could not be read back: ${sentence(unread)}`, stopped].filter(Boolean).join(' ');
+
 		changes.record(`Failed: Change version of ${summary}. ${whatIsKnown}`);
 		throw new ChangeError(`${whatIsKnown} Look at it with show_group_version.${advice}`);
 	}
+
 	if (after && sameVersion(after.version, target)) {
 		const line = [`Changed version of ${summary}.`, how, stopped].filter(Boolean).join(' ');
+
 		changes.record(line);
+
 		return `Done: ${line} It is now ${stateOf(after)}.${advice}${cleanup}`;
 	}
+
 	const why = how || 'NiFi reported the change as done, but it did not take effect.';
 	const now = after
 		? `${capitalized(name)} has version ${shown(after.version)} and is ${stateOf(after)}.`
 		: `${capitalized(name)} is no longer under version control.`;
 	const isDifferent = !after || after.state !== before.state || !sameVersion(after.version, before.version) || stopped !== '' || mayGoOn;
 	const whatHappened = [why, now, stopped].filter(Boolean).join(' ');
+
 	if (isDifferent) changes.record(`Failed: Change version of ${summary}. ${whatHappened}`);
+
 	throw new ChangeError(`${whatHappened}${isDifferent ? '' : ' Nothing was changed.'}${advice}${cleanup}`);
 }
 
 /** Empty for a change that ran to its end. */
 function howItWent(result: UpdateResult): string {
 	const notCancelled = result.leftover === null ? '' : ` NiFi could not cancel it: ${sentence(result.leftover)} It may still change the group.`;
+
 	switch (result.state) {
 		case 'done': return '';
 		case 'failed': return `NiFi reported a failure: ${sentence(result.reason)}`;
@@ -276,11 +326,13 @@ const flowKey = (control: VersionControl): string => JSON.stringify([control.reg
 
 function flowOf(control: VersionControl): string {
 	const branch = control.branch === null ? '' : `, branch ${quoteName(control.branch)}`;
+
 	return `flow ${quoteName(control.flowName)} in bucket ${quoteName(control.bucketName)} of registry ${quoteName(control.registryName)}${branch}`;
 }
 
 function stateOf({ state, explanation }: VersionControl): string {
 	const words = STATE_WORDS[state] ?? (state ? text(state).toLowerCase().replaceAll('_', ' ') : 'in an unknown state');
+
 	return state === 'SYNC_FAILURE' && explanation ? `${words}: ${text(explanation)}` : words;
 }
 
@@ -291,12 +343,14 @@ const shown = (version: FlowVersion): string => shownName(String(version));
 /** Text from NiFi on one line, and not too long. */
 function text(value: string): string {
 	const line = singleLine(value);
+
 	return line.length > MAX_TEXT ? `${line.slice(0, MAX_TEXT)}…` : line;
 }
 
 /** NiFi's messages do not always end with a full stop, and another sentence follows. */
 function sentence(value: string): string {
 	const line = text(value);
+
 	return /[.!?…]$/.test(line) ? line : `${line}.`;
 }
 
@@ -306,6 +360,7 @@ const capitalized = (value: string): string => `${value.charAt(0).toUpperCase()}
 function orProblem<T>(work: Promise<T>): Promise<T | string> {
 	return work.catch((error: unknown) => {
 		if (error instanceof NiFiError) return error.message;
+
 		throw error;
 	});
 }

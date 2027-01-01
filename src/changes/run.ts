@@ -23,23 +23,30 @@ export type RunOutcome =
  * Runs planned steps in order, at once. Stops at the first one that fails.
  * `onRan` hears of every step that ran, done or failed, as soon as it has.
  */
-export async function runSteps(planned: readonly PlannedStep[], onRan: (step: DoneStep | FailedStep) => void = () => undefined, requireComplete = false): Promise<RunOutcome> {
+export async function runSteps(planned: readonly PlannedStep[], onRan: (step: DoneStep | FailedStep) => void = () => {}, requireComplete = false): Promise<RunOutcome> {
 	const created = new Map<string, Found>();
 	let done: readonly DoneStep[] = [];
+
 	for (const step of planned) {
 		try {
 			const result = await step.run(created, requireComplete);
+
 			if (step.label && result.created) created.set(step.label, result.created);
+
 			const finished: DoneStep = { ...textOf(step), state: 'done', result: result.text };
+
 			done = [...done, finished];
 			onRan(finished);
 		} catch (error) {
 			const failed: FailedStep = { ...textOf(step), state: 'failed', result: describeError(error) };
+
 			onRan(failed);
 			const skipped = planned.slice(done.length + 1).map((later): SkippedStep => ({ ...textOf(later), state: 'skipped', result: null }));
+
 			return { state: 'failed', steps: [...done, failed, ...skipped], error: failed.result };
 		}
 	}
+
 	return { state: 'done', steps: done, error: null };
 }
 

@@ -40,7 +40,7 @@ interface Draft extends PlannedStep {
 	readonly parentLabel?: string | null;
 	/** An import adds unknown content under this label. */
 	readonly importsIntoLabel?: string | null;
-	readonly createdPorts?: ReadonlyArray<{ readonly group: Target; readonly kind: 'INPUT_PORT' | 'OUTPUT_PORT'; readonly name: string }>;
+	readonly createdPorts?: readonly { readonly group: Target; readonly kind: 'INPUT_PORT' | 'OUTPUT_PORT'; readonly name: string }[];
 }
 
 const ALIAS = /^\$([a-z][a-z0-9_]*)$/i;
@@ -60,17 +60,21 @@ export async function planSteps(client: NiFiClient, steps: readonly Step[]): Pro
 	const planned: Draft[] = [];
 	const labels = new Map<string, Label>();
 	const readPath = createPathReader(client);
+
 	for (const [index, step] of steps.entries()) {
 		try {
 			planned.push(await planStep(client, step, { labels, planned, readPath }));
 		} catch (error) {
 			if (!(error instanceof ChangeError) || steps.length === 1) throw error;
+
 			throw new ChangeError(`Step ${index + 1}: ${error.message}${labelHint(steps.slice(0, index), step, error.message)}`);
 		}
+
 		if ('as' in step && step.as) {
 			if (labels.has(step.as)) throw new ChangeError(`Step ${index + 1}: the label ${quoteName(step.as)} is used twice.`);
+
 			labels.set(step.as, {
-					name: planned[index]?.createdName ?? ('name' in step && step.name ? step.name : 'flow' in step ? step.flow : step.as),
+				name: planned[index]?.createdName ?? ('name' in step && step.name ? step.name : ('flow' in step ? step.flow : step.as)),
 				within: planned[index]?.within ?? [],
 				parentLabel: planned[index]?.parentLabel ?? null,
 				isImport: step.do === 'import_flow',
@@ -78,18 +82,24 @@ export async function planSteps(client: NiFiClient, steps: readonly Step[]): Pro
 			});
 		}
 	}
+
 	return planned;
 }
 
 /** Names are looked up before anything runs, so what an earlier step creates can only be used by its label. */
 function labelHint(earlier: readonly Step[], step: Step, problem: string): string {
 	if (!problem.startsWith(NOT_FOUND)) return '';
-	const missing = Object.values(step).find(value => typeof value === 'string' && problem.includes(quoteName(value)));
+
+	const values: unknown[] = Object.values(step);
+	const missing = values.find(value => typeof value === 'string' && problem.includes(quoteName(value)));
 	const name = typeof missing === 'string' ? missing.split('/').at(-1)?.trim().toLowerCase() : undefined;
 	const number = earlier.findIndex(candidate => 'name' in candidate && candidate.name?.toLowerCase() === name) + 1;
 	const creator = earlier[number - 1];
+
 	if (!name || !creator || creator.do === 'set_state' || creator.do === 'connect') return '';
+
 	const label = creator.as ?? `new${number}`;
+
 	return ` Step ${number} creates it: ${creator.as ? '' : `give that step "as": "${label}" and `}write "$${label}" here.`;
 }
 
@@ -133,13 +143,19 @@ interface Target {
 
 async function target(client: NiFiClient, reference: string, kinds: readonly ComponentKind[], labels: Labels): Promise<Target> {
 	const alias = ALIAS.exec(reference.trim())?.[1];
+
 	if (!alias) {
 		const found = await findComponent(client, reference, kinds);
+
 		return { text: describe(found), known: found, within: found.kind === 'PROCESS_GROUP' ? [found.id] : [], label: null, kind: found.kind, get: () => found };
 	}
+
 	const label = labels.get(alias);
+
 	if (!label) throw new ChangeError(`No earlier step creates ${quoteName(`$${alias}`)}.`);
+
 	if (!kinds.includes(label.kind)) throw new ChangeError(`${quoteName(`$${alias}`)} is not a ${kinds.map(kind => kind.toLowerCase().replaceAll('_', ' ')).join(' or ')}.`);
+
 	return {
 		text: `the new ${quoteName(label.name)}`,
 		known: null,
@@ -148,7 +164,9 @@ async function target(client: NiFiClient, reference: string, kinds: readonly Com
 		kind: label.kind,
 		get(created) {
 			const found = created.get(alias);
+
 			if (!found) throw new ChangeError(`${quoteName(`$${alias}`)} was not created.`);
+
 			return found;
 		},
 	};
@@ -157,10 +175,12 @@ async function target(client: NiFiClient, reference: string, kinds: readonly Com
 async function planSetState(client: NiFiClient, step: StepOf<'set_state'>, { labels, planned, readPath }: Before): Promise<Draft> {
 	const component = await target(client, step.component, STATE_KINDS, labels);
 	const { known } = component;
+
 	if (known) {
 		const affects = await affectedByState(client, known);
 		const earlier = planned.map(({ effect }) => ({ affects: [], addsTo: [], action: null, ...effect }));
 		const plan = await planStateAfter(client, known, step.action, await stateDependency(readPath, known, affects, earlier));
+
 		return {
 			...plan,
 			coveredIds: plan.coveredIds ?? affects.map(item => item.id),
@@ -172,7 +192,9 @@ async function planSetState(client: NiFiClient, step: StepOf<'set_state'>, { lab
 			run: async (_created, requireComplete) => ({ text: await plan.run(requireComplete) }),
 		};
 	}
+
 	const isImported = component.label !== null && hasImportedContent(component.label, labels, planned);
+
 	return {
 		summary: `${capitalize(step.action)} ${isImported ? 'everything in ' : ''}${component.text}`,
 		warnings: isImported ? ['What the flow contains is only known after the import.'] : [],
@@ -186,6 +208,7 @@ async function planSetState(client: NiFiClient, step: StepOf<'set_state'>, { lab
 
 function hasImportedContent(label: string, labels: Labels, planned: readonly Draft[]): boolean {
 	if (labels.get(label)?.isImport) return true;
+
 	return planned.some(draft => draft.importsIntoLabel !== undefined && draft.importsIntoLabel !== null
 		&& labelIsWithin(draft.importsIntoLabel, label, labels));
 }
@@ -194,6 +217,7 @@ function labelIsWithin(label: string, ancestor: string, labels: Labels): boolean
 	for (let current: string | null = label; current; current = labels.get(current)?.parentLabel ?? null) {
 		if (current.toLowerCase() === ancestor.toLowerCase()) return true;
 	}
+
 	return false;
 }
 
@@ -204,10 +228,13 @@ function labelIsWithin(label: string, ancestor: string, labels: Labels): boolean
 async function planStateAfter(client: NiFiClient, component: Found, action: Action, dependency: StateDependency): Promise<StatePlan> {
 	try {
 		const live = await planState(client, component, action);
+
 		return dependency.depends ? dependentStatePlan(client, component, action, live.basis, dependency.startsBefore) : live;
 	} catch (error) {
 		if (!(error instanceof StateError) || !dependency.depends) throw error;
+
 		const basis = component.kind === 'PROCESS_GROUP' ? (await readContents(client, component.id)).basis : await componentBasis(client, component);
+
 		return dependentStatePlan(client, component, action, basis, dependency.startsBefore);
 	}
 }
@@ -215,6 +242,7 @@ async function planStateAfter(client: NiFiClient, component: Found, action: Acti
 function dependentStatePlan(client: NiFiClient, component: Found, action: Action, basis: object, startsBefore: boolean): StatePlan {
 	const planNow = (what: Action): Promise<StatePlan> => planState(client, component, what);
 	const stopFirst = action === 'disable' && startsBefore && component.kind !== 'CONTROLLER_SERVICE';
+
 	return {
 		summary: `${stopFirst ? 'Stop if running, then disable' : capitalize(action)} ${component.kind === 'PROCESS_GROUP' ? 'everything in ' : ''}${describe(component)}`,
 		warnings: ['This depends on the steps before it.'],
@@ -222,7 +250,9 @@ function dependentStatePlan(client: NiFiClient, component: Found, action: Action
 		run: async () => {
 			// Disabling a single component stops it as well. In a group NiFi skips what is running.
 			const stop = stopFirst && component.kind === 'PROCESS_GROUP' ? await planNow('stop').catch(nothingToDo) : null;
+
 			if (!stop) return (await planNow(action)).run();
+
 			return finishDisabling(await stop.run(), async () => (await planNow('disable')).run());
 		},
 	};
@@ -230,6 +260,7 @@ function dependentStatePlan(client: NiFiClient, component: Found, action: Action
 
 function nothingToDo(error: unknown): null {
 	if (error instanceof StateError) return null;
+
 	throw error;
 }
 
@@ -237,6 +268,7 @@ async function planCreateGroup(client: NiFiClient, step: StepOf<'create_group'>,
 	const parent = await target(client, step.parent, ['PROCESS_GROUP'], labels);
 	const siblings = parent.known ? (await getGroupFlow(client, parent.known.id)).groups : [];
 	const isTaken = siblings.some(group => group.name.toLowerCase() === step.name.toLowerCase());
+
 	return {
 		summary: `Create process group ${quoteName(step.name)} in ${parent.text}`,
 		warnings: isTaken ? [`There already is a group called ${quoteName(step.name)} there.`] : [],
@@ -249,6 +281,7 @@ async function planCreateGroup(client: NiFiClient, step: StepOf<'create_group'>,
 		async run(created) {
 			const flow = await getGroupFlow(client, parent.get(created).id);
 			const { id } = await createProcessGroup(client, flow.id, step.name, freePosition(flow, 'group'));
+
 			return createdResult({ kind: 'PROCESS_GROUP', id, name: step.name, groupId: flow.id, groupPath: pathOf(flow) });
 		},
 	};
@@ -257,12 +290,15 @@ async function planCreateGroup(client: NiFiClient, step: StepOf<'create_group'>,
 async function planCreatePort(client: NiFiClient, step: StepOf<'create_port'>, labels: Labels): Promise<Draft> {
 	const group = await target(client, step.group, ['PROCESS_GROUP'], labels);
 	const kind = step.direction === 'input' ? 'INPUT_PORT' : 'OUTPUT_PORT';
+
 	if (group.known) {
 		const { ports } = await getGroupFlow(client, group.known.id);
+
 		if (ports.some(port => port.kind === kind && port.name.toLowerCase() === step.name.toLowerCase())) {
 			throw new ChangeError(`There already is an ${step.direction} port called ${quoteName(step.name)} in ${describe(group.known)}.`);
 		}
 	}
+
 	return {
 		summary: `Create ${step.direction} port ${quoteName(step.name)} in ${group.text}`,
 		warnings: [],
@@ -276,6 +312,7 @@ async function planCreatePort(client: NiFiClient, step: StepOf<'create_port'>, l
 		async run(created) {
 			const flow = await getGroupFlow(client, group.get(created).id);
 			const { id } = await createPort(client, kind, flow.id, step.name, freePosition(flow, 'port'));
+
 			return createdResult({ kind, id, name: step.name, groupId: flow.id, groupPath: pathOf(flow) });
 		},
 	};
@@ -291,10 +328,13 @@ async function planConnect(client: NiFiClient, step: StepOf<'connect'>, { labels
 	const resolved = { ...step, from_port: fromPort.name, to_port: toPort.name };
 	const show = async (end: Target, side: Side, port: PortChoice): Promise<Pick<End, 'label'> & { readonly canvasId: string | null }> => {
 		if (end.known && !port.open) return findEnd(client, end.known, side, port.name, step.create_missing_ports);
+
 		if (end.kind !== 'PROCESS_GROUP' || !port.name) return { label: end.text, canvasId: null };
+
 		const word = side === 'source' ? 'output' : 'input';
 		const prefix = port.createdByConnection ? 'new ' : '';
 		const label = end.known ? `group ${quoteName(end.known.name)}${end.known.showId ? ` (id ${end.known.id})` : ''}` : end.text;
+
 		return { label: `${label} (${prefix}${word} port ${quoteName(port.name)})`, canvasId: end.known ? await canvasOfGroup(client, end.known.id) : null };
 	};
 	// With both ends known, problems surface now instead of half way through a run.
@@ -312,6 +352,7 @@ async function planConnect(client: NiFiClient, step: StepOf<'connect'>, { labels
 	const ends = [preview?.source.end, preview?.destination.end].flatMap(end => end ? [{ kind: end.type, id: end.id, groupId: end.groupId }] : []);
 	const within = [...from.within, ...to.within];
 	const known = [from.known, to.known].filter(found => found !== null);
+
 	return {
 		summary: `Connect ${source.label} to ${destination.label}${via}${place}`,
 		warnings: [...(preview?.warnings ?? []), ...fromPort.warnings, ...toPort.warnings],
@@ -331,17 +372,21 @@ async function planConnect(client: NiFiClient, step: StepOf<'connect'>, { labels
 			// What was planned is done as the summary says, also if the ports of a group changed since.
 			const plan = preview ?? await planConnection(client, from.get(created), to.get(created), { ...resolved, relationships: [...relationships] });
 			const made: CreatedPortInfo[] = [];
+
 			try {
-				const source = await ensurePort(client, plan.source, made, requireComplete);
-				const destination = await ensurePort(client, plan.destination, made, requireComplete);
-				const bends = bendsFor(await getGroupFlow(client, plan.source.canvasId), source, destination);
-				const { id } = await createConnection(client, plan.source.canvasId, source, destination, plan.relationships, bends);
+				const sourceEnd = await ensurePort(client, plan.source, made, requireComplete);
+				const destinationEnd = await ensurePort(client, plan.destination, made, requireComplete);
+				const bends = bendsFor(await getGroupFlow(client, plan.source.canvasId), sourceEnd, destinationEnd);
+				const { id } = await createConnection(client, plan.source.canvasId, sourceEnd, destinationEnd, plan.relationships, bends);
 				const chosen = plan.relationships.length > 0 ? ` (${plan.relationships.join(', ')})` : '';
-				const open = await looseEnds(client, plan.source.canvasId, source, destination);
+				const open = await looseEnds(client, plan.source.canvasId, sourceEnd, destinationEnd);
+
 				return { text: `Connected ${plan.source.label} to ${plan.destination.label}${chosen}, id ${id}${open.length > 0 ? `. ${open.join(' ')}` : ''}` };
 			} catch (error) {
 				if (made.length === 0) throw error;
+
 				const ports = made.map(port => `${port.kind === 'INPUT_PORT' ? 'input' : 'output'} port ${quoteName(port.name)} in group ${quoteName(port.groupName)}`).join(', ');
+
 				throw new ChangeError(`${describeError(error)} The ${ports}${made.length === 1 ? ' was' : ' were'} created and ${made.length === 1 ? 'is' : 'are'} still there.`);
 			}
 		},
@@ -351,6 +396,7 @@ async function planConnect(client: NiFiClient, step: StepOf<'connect'>, { labels
 /** The same component can be named by the request and be an end of the arrow. */
 function basisOfAll(client: NiFiClient, components: readonly Located[]): Promise<object[]> {
 	const unique = [...new Map(components.map(component => [component.id, component])).values()];
+
 	return Promise.all(unique.map(component => componentBasis(client, component)));
 }
 
@@ -367,36 +413,49 @@ async function choosePort(
 	client: NiFiClient, group: Target, side: Side, wanted: string | undefined, createMissing: boolean, labels: Labels, planned: readonly Draft[]
 ): Promise<PortChoice> {
 	if (group.kind !== 'PROCESS_GROUP') return { name: wanted, open: group.known === null, createdByConnection: false, warnings: [] };
+
 	const kind = side === 'source' ? 'OUTPUT_PORT' : 'INPUT_PORT';
 	const word = side === 'source' ? 'output' : 'input';
 	const option = side === 'source' ? 'from_port' : 'to_port';
 	const pending = planned.flatMap(draft => (draft.createdPorts ?? []).filter(port => sameTarget(port.group, group) && port.kind === kind)
 		.map(port => ({ name: port.name, pending: true })));
 	const flow = group.known ? await getGroupFlow(client, group.known.id) : null;
+
 	if (flow && !flow.path.at(-2)) throw new ChangeError('The top level of NiFi has no outside to connect to.');
+
 	const live = flow ? flow.ports.filter(port => port.kind === kind).map(port => ({ name: port.name, pending: false })) : [];
 	const all = [...live, ...pending];
 	const matching = wanted ? all.filter(port => port.name.toLowerCase() === wanted.toLowerCase()) : all;
+
 	if (matching.length === 1) return { name: matching[0]?.name, open: matching[0]?.pending ?? false, createdByConnection: false, warnings: [] };
+
 	const imported = group.label !== null && labels.get(group.label)?.isImport === true;
+
 	if (!wanted && imported) {
 		return { name: undefined, open: true, createdByConnection: false, warnings: ['The port is only known after the import.'] };
 	}
+
 	if (matching.length > 1) {
 		const name = group.known?.name ?? labels.get(group.label ?? '')?.name ?? 'new group';
+
 		if (!wanted) throw new ChangeError(`Group ${quoteName(name)} has several ${word} ports. Set ${option} to one of: ${matching.map(port => quoteName(port.name)).join(', ')}.`);
+
 		throw new ChangeError(`Group ${quoteName(name)} has several ${word} ports called ${quoteName(wanted)}. Set ${option} to exactly one port.`);
 	}
+
 	// A new port on a known group already has a canvas. Only a port from an earlier step has to wait.
 	if (wanted && createMissing) return { name: wanted, open: !group.known, createdByConnection: true, warnings: [] };
+
 	if (wanted && imported) return { name: wanted, open: true, createdByConnection: false, warnings: [] };
+
 	const names = all.map(port => quoteName(port.name)).join(', ');
 	const name = group.known?.name ?? labels.get(group.label ?? '')?.name ?? 'new group';
+
 	throw new ChangeError(all.length === 0
 		? `Group ${quoteName(name)} has no ${word} port. Set ${option} to a name and create_missing_ports to true to add one.`
-		: wanted
+		: (wanted
 			? `Group ${quoteName(name)} has no ${word} port called ${quoteName(wanted)}. It has: ${names}.`
-			: `Group ${quoteName(name)} has several ${word} ports. Set ${option} to one of: ${names}.`);
+			: `Group ${quoteName(name)} has several ${word} ports. Set ${option} to one of: ${names}.`));
 }
 
 function sameTarget(one: Target, other: Target): boolean {
@@ -407,11 +466,13 @@ function sameTarget(one: Target, other: Target): boolean {
 
 async function canvasOfGroup(client: NiFiClient, id: string): Promise<string> {
 	const parent = (await getGroupFlow(client, id)).path.at(-2);
+
 	if (!parent) throw new ChangeError('The top level of NiFi has no outside to connect to.');
+
 	return parent.id;
 }
 
-function pathOf(flow: { readonly path: ReadonlyArray<{ readonly name: string }> }): string {
+function pathOf(flow: { readonly path: readonly { readonly name: string }[] }): string {
 	return flow.path.map(crumb => shownName(crumb.name)).join(' / ');
 }
 

@@ -5,7 +5,10 @@ import { z } from 'zod';
 import { CHANGE_SCOPES, type ChangeScope } from './agent/scope.js';
 
 export const PROJECT_ROOT = findProjectRoot(import.meta.dirname);
-export const APP_VERSION: string = JSON.parse(readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8')).version;
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- The project's own package.json has a string version.
+const manifest = JSON.parse(readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8')) as { readonly version: string };
+
+export const APP_VERSION = manifest.version;
 
 /** Next to the analyzer, which uses 3000. */
 const DEFAULT_PORT = '3001';
@@ -79,6 +82,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
 	// Only the settings it shares with this server. The analyzer has others, such as NIFI_URL, that mean nothing here.
 	const shared = Object.fromEntries(ANALYZER_SETTINGS.map(name => [name, env[name]]));
 	const base = loadAnalyzerConfig({ ...shared, PORT: env.PORT?.trim() || DEFAULT_PORT, HOST: env.HOST?.trim() || DEFAULT_HOST });
+
 	return {
 		port: base.port,
 		host: base.host,

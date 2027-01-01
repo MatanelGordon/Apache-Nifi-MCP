@@ -6,7 +6,7 @@
 /** `allowed`: change tools are offered. `not-asked`: the caller did not set allow_changes. `read-only`: MCP_READ_ONLY. */
 export type ChangeMode = 'allowed' | 'not-asked' | 'read-only';
 
-const INTRODUCTION = `You operate one Apache NiFi through the tools you have. The request comes from another AI assistant that acts for its user. Find out what is needed with the tools, then answer.`;
+const INTRODUCTION = 'You operate one Apache NiFi through the tools you have. The request comes from another AI assistant that acts for its user. Find out what is needed with the tools, then answer.';
 
 const HOW_TO_WORK = `How to work:
 - Refer to components by name, or by path such as "Deliver / Slow enrich". Use an id only when a name fits several components.
@@ -33,9 +33,10 @@ const HOW_TO_ANSWER = `How to answer:
 - Give the numbers that matter, such as queued FlowFiles, load and times, and the names and paths of the components.
 - Do not list the changes you made. The server adds that list to your answer itself.`;
 
-const DRY_RUN = `This is a dry run. Call the change tools to plan what the request asks for. They check the live flow and say what they would do, but nothing changes. Do not retry a planned change or assume it has happened. If a later step needs an earlier one to run first, explain that it needs a separate dry run. Never claim that a change was made.`;
+const DRY_RUN = 'This is a dry run. Call the change tools to plan what the request asks for. They check the live flow and say what they would do, but nothing changes. Do not retry a planned change or assume it has happened. If a later step needs an earlier one to run first, explain that it needs a separate dry run. Never claim that a change was made.';
 
 export function systemPrompt(mode: ChangeMode, dryRun = false): string {
 	const changes = dryRun ? `${CHANGES[mode]}\n${DRY_RUN}` : CHANGES[mode];
+
 	return [INTRODUCTION, HOW_TO_WORK, changes, HOW_TO_ANSWER].join('\n\n');
 }

@@ -20,11 +20,13 @@ export interface Created { readonly id: string }
 
 async function create(client: NiFiClient, path: string, component: object, query?: Readonly<Record<string, string>>): Promise<Created> {
 	const { id = '' } = await change(client.post<RevisionedEntity>(path, { revision: NEW_REVISION, component }, query && { query }));
+
 	return { id };
 }
 
 export async function setComponentState(client: NiFiClient, kind: RunnableKind, id: string, state: RunState, checked?: number): Promise<void> {
 	const path = `/${RESOURCE[kind]}/${id}`;
+
 	await putWithRevision(client, path, { state }, `${path}/run-status`, checked);
 }
 
@@ -35,14 +37,16 @@ export async function setComponentState(client: NiFiClient, kind: RunnableKind, 
  * on their own as soon as they are valid, and until then it refuses to start the group again.
  */
 export async function setGroupState(
-	client: NiFiClient, groupId: string, state: RunState | 'ENABLED', items: ReadonlyArray<{ readonly id: string; readonly revision: number }>
+	client: NiFiClient, groupId: string, state: RunState | 'ENABLED', items: readonly { readonly id: string; readonly revision: number }[]
 ): Promise<void> {
 	const components = Object.fromEntries(items.map(({ id, revision }) => [id, { version: revision }]));
+
 	await change(client.put(`/flow/process-groups/${groupId}`, { id: groupId, state, components }));
 }
 
 export async function setServiceState(client: NiFiClient, id: string, state: 'ENABLED' | 'DISABLED', checked?: number): Promise<void> {
 	const path = `/controller-services/${id}`;
+
 	await putWithRevision(client, path, { state }, `${path}/run-status`, checked);
 }
 

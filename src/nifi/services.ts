@@ -7,7 +7,7 @@ export interface ControllerService {
 	readonly groupId: string | null;
 	readonly state: string;
 	readonly validationErrors: readonly string[];
-	readonly usedBy: ReadonlyArray<{ readonly id: string; readonly name: string; readonly state: string }>;
+	readonly usedBy: readonly { readonly id: string; readonly name: string; readonly state: string }[];
 }
 
 interface ControllerServiceDto {
@@ -16,7 +16,7 @@ interface ControllerServiceDto {
 	readonly component?: {
 		readonly name?: string; readonly type?: string; readonly state?: string; readonly parentGroupId?: string;
 		readonly validationErrors?: readonly string[];
-		readonly referencingComponents?: ReadonlyArray<{ readonly id?: string; readonly component?: { readonly name?: string; readonly state?: string } }>;
+		readonly referencingComponents?: readonly { readonly id?: string; readonly component?: { readonly name?: string; readonly state?: string } }[];
 	};
 }
 
@@ -29,11 +29,13 @@ export async function getControllerServices(
 		`/flow/process-groups/${encodeURIComponent(groupId)}/controller-services`,
 		{ query: { includeAncestorGroups: scope.includeAncestors, includeDescendantGroups: scope.includeDescendants } }
 	);
+
 	return controllerServices.map(toControllerService);
 }
 
 function toControllerService(entity: ControllerServiceDto): ControllerService {
 	const { component } = entity;
+
 	return {
 		id: entity.id ?? '',
 		name: component?.name ?? 'No permission to view',

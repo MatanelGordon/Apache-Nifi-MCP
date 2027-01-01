@@ -25,12 +25,16 @@ export interface TestToolContext extends ToolContext {
 export async function toolContextFor(resources: Resources, nifi: FakeNiFi, options: ToolContextOptions = {}): Promise<TestToolContext> {
 	// Retries as often as the real client, but without waiting.
 	const client = clientFor(nifi, options.login ?? {});
+
 	await client.login();
 	// As the server names the owner of a connection.
 	const owner = JSON.stringify([client.url, client.username]);
 	const jobs = options.jobs ?? createJobManager({ dataDir: resources.tempDir(), ttlMs: 3_600_000, maxParallel: 2 });
+
 	if (!options.jobs) resources.defer(jobs.close);
+
 	let progressMessages: readonly string[] = [];
+
 	return {
 		client, owner, jobs,
 		schemaDoc: async () => '# The guide',
@@ -49,6 +53,8 @@ export async function runTool(tool: AgentTool, args: Readonly<Record<string, unk
 /** A tool by its name, from every tool there is. */
 export function toolNamed(name: string): AgentTool {
 	const tool = ALL_TOOLS.find(candidate => candidate.name === name);
+
 	if (!tool) throw new Error(`There is no tool called ${name}.`);
+
 	return tool;
 }

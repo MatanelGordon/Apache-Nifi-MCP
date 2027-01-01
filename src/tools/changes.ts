@@ -58,7 +58,9 @@ export const changeTools: readonly AgentTool[] = [
 async function prepare({ client, changes }: ToolContext, step: Step): Promise<PreparedChange> {
 	const watched = watchWrites(client);
 	const [planned] = await planSteps(watched.client, [step]);
+
 	if (!planned) throw new ChangeError('NiFi could not plan this step.');
+
 	return {
 		summary: [planned.summary, ...planned.warnings.map(warning => `Note: ${warning}`)].map(singleLine).join(' '),
 		basis: digest([planned.step, planned.basis, planned.affectedIds]),
@@ -99,7 +101,9 @@ async function execute(watched: WatchedClient, changes: ToolContext['changes'], 
 	const outcome = await runSteps([planned], ran => {
 		if (ran.state === 'done' || watched.mayHaveChanged()) changes.record(logLine(ran));
 	}, requireComplete);
+
 	if (outcome.state === 'failed') throw new ChangeError(outcome.error);
+
 	return outcome.steps.map(done => [`Done: ${done.result}`, ...done.warnings.map(warning => `Note: ${warning}`)].join('\n')).join('\n');
 }
 

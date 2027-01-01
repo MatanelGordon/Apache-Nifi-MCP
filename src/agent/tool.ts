@@ -1,5 +1,4 @@
-import type { JobManager, NiFiClient } from 'nifi-analyzer';
-import { NiFiError, SqlError, TooManyAnalyses } from 'nifi-analyzer';
+import { NiFiError, SqlError, TooManyAnalyses, type JobManager, type NiFiClient } from 'nifi-analyzer';
 import type { z } from 'zod';
 import { ChangeError } from '../changes/resolve.js';
 import { withHeartbeat } from './heartbeat.js';
@@ -68,7 +67,7 @@ export interface AgentTool<Shape extends z.ZodRawShape = z.ZodRawShape> {
 
 /** Keeps the type of the arguments for `run`, and gives a tool that fits in any list of tools. */
 export function defineTool<Shape extends z.ZodRawShape>(tool: AgentTool<Shape>): AgentTool {
-	return tool as unknown as AgentTool;
+	return tool;
 }
 
 /** Direct changes and confirmed changes use the same checks and the same write. */
@@ -81,19 +80,23 @@ export function defineChangeTool<Shape extends z.ZodRawShape>(tool: Omit<AgentTo
 		const message = `Waiting for NiFi to ${action}`;
 		const check = context.forPlan ? `Checking with NiFi: ${action}` : message;
 		const change = await withHeartbeat(context.progress, check, tool.prepare(args, context));
+
 		if (typeof change === 'string') return change;
+
 		return { ...change, run: requireComplete => withHeartbeat(context.progress, message, change.run(requireComplete)) };
 	};
+
 	return defineTool<Shape>({
 		...tool, changesNiFi: true, prepare,
 		async run(args, context) {
 			const change = await prepare(args, context);
+
 			return typeof change === 'string' ? change : change.run();
 		},
 	});
 }
 
 /** Problems the model can act on, such as a name that fits nothing. Anything else is a bug. */
-export function isExpected(error: unknown): boolean {
+export function isExpected(error: unknown): error is ChangeError | NiFiError | SqlError | TooManyAnalyses {
 	return error instanceof ChangeError || error instanceof NiFiError || error instanceof SqlError || error instanceof TooManyAnalyses;
 }

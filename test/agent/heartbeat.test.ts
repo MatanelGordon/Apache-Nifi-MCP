@@ -21,9 +21,10 @@ describe('the heartbeat of a long wait', () => {
 	it('tells the caller every 5 seconds that the work goes on, until it ends', async () => {
 		vi.useFakeTimers();
 		let messages: readonly string[] = [];
-		let finish = (_: string): void => undefined;
+		let finish: (value: string) => void = () => {};
 		const work = new Promise<string>(resolve => { finish = resolve; });
 		const result = withHeartbeat(message => { messages = [...messages, message]; }, 'Waiting for NiFi', work);
+
 		vi.advanceTimersByTime(HEARTBEAT_MS - 1);
 		expect(messages).toEqual([]);
 		vi.advanceTimersByTime(1);
@@ -40,6 +41,7 @@ describe('the heartbeat of a long wait', () => {
 		vi.useFakeTimers();
 		let messages: readonly string[] = [];
 		const result = withHeartbeat(message => { messages = [...messages, message]; }, 'Waiting', Promise.reject(new Error('NiFi said no')));
+
 		await expect(result).rejects.toThrow('NiFi said no');
 		vi.advanceTimersByTime(4 * HEARTBEAT_MS);
 		expect(messages).toEqual([]);
@@ -52,36 +54,46 @@ const FAST = { stopMs: 200, startMs: 200, checkMs: 200, pollMs: 5 };
 
 async function stateChange(): Promise<Waiting> {
 	const nifi = await resources.nifi();
+
 	addSampleFlow(nifi);
+
 	return { tool: toolNamed('set_state'), args: { component: 'Slow enrich', action: 'stop' }, context: await toolContextFor(resources, nifi) };
 }
 
 async function parameterChange(): Promise<Waiting> {
 	const parameters = createFakeParameters();
 	const nifi = await startFakeNiFiPlus(resources, { routes: [parameters.routes] });
+
 	addSampleContexts(nifi, parameters, addSampleFlow(nifi));
+
 	return { tool: toolNamed('set_parameters'), args: { context: 'Prod', parameters: [{ name: 'db.url', value: 'x' }] }, context: await toolContextFor(resources, nifi) };
 }
 
 async function versionChange(): Promise<Waiting> {
 	const versions = createFakeVersions();
 	const nifi = await startFakeNiFiPlus(resources, { routes: [versions.routes] });
+
 	addVersionedFlow(nifi, versions);
+
 	return { tool: toolNamed('change_group_version'), args: { group: 'Sales' }, context: await toolContextFor(resources, nifi) };
 }
 
 async function settingsChange(): Promise<Waiting> {
 	const nifi = await startFakeProcessorNiFi(resources);
+
 	nifi.flow.addProcessor({ ...ENRICH, groupId: addSampleFlow(nifi).deliverId, state: 'RUNNING' });
 	const [, update] = createProcessorSettingsTools(FAST);
+
 	return { tool: update as AgentTool, args: { processor: 'Enrich', concurrent_tasks: 2 }, context: await toolContextFor(resources, nifi) };
 }
 
 describe('the change tools that wait for NiFi', () => {
 	it('says it is checking the change during a dry run', async () => {
 		const { tool, args, context } = await stateChange();
+
 		vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
 		const work = preview(startPlan(), tool, args, context, { mode: 'named', request: 'Stop Slow enrich' });
+
 		vi.advanceTimersByTime(HEARTBEAT_MS);
 		await work;
 		expect(context.progressMessages).toEqual(['Checking with NiFi: stop “Slow enrich”']);
@@ -95,8 +107,10 @@ describe('the change tools that wait for NiFi', () => {
 		['update_processor_settings', settingsChange, 'Waiting for NiFi to change the settings of “Enrich”'],
 	])('%s tells the caller every 5 seconds that it still works', async (_, setUp, message) => {
 		const { tool, args, context } = await setUp();
+
 		vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
 		const work = runTool(tool, args, context);
+
 		vi.advanceTimersByTime(HEARTBEAT_MS);
 		expect(context.progressMessages).toEqual([message]);
 		await work;

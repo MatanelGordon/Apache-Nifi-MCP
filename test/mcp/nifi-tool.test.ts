@@ -16,10 +16,12 @@ describe('the nifi tool', () => {
 	it('answers with the words of the model and says that nothing was changed', async () => {
 		const { vllm, ai, input } = await setUp({}, [lookUp({ name: 'overview' }), lookUp({ name: 'overview' })]);
 		const answer = await ai.ask(input());
+
 		expect(answer.isError).toBe(false);
 		expect(answer.text).toMatch(/^Found: .*NiFi 1\.28\.0/s);
 		expect(answer.text).toMatch(/\n\nNothing was changed in NiFi\.$/);
 		const [first] = vllm.requests;
+
 		expect(first?.messages[1]).toEqual({ role: 'user', content: 'What is in the flow?' });
 		expect(first?.messages[0]?.content).toContain('the request has to be sent again with allow_changes set to true');
 	});
@@ -31,6 +33,7 @@ describe('the nifi tool', () => {
 			{ text: 'I created five groups.' },
 		]);
 		const changed = await ai.ask(input({ allow_changes: true, request: 'Create a group Archive in the root group' }));
+
 		expect(changed.text).toMatch(/^I did not change anything\.\n\nChanges made in NiFi:\n- Created process group “Archive” in NiFi Flow, id [0-9a-f-]{36}$/);
 		expect([...nifi.flow.groups.values()].map(group => group.name)).toContain('Archive');
 		expect((await ai.ask(input({ allow_changes: true }))).text).toBe('I created five groups.\n\nNothing was changed in NiFi.');
@@ -39,6 +42,7 @@ describe('the nifi tool', () => {
 	it('tells about progress when the client asks for it', async () => {
 		const { ai, input } = await setUp({}, [lookUp({ name: 'overview' }), lookUp({ name: 'overview' })]);
 		let messages: readonly string[] = [];
+
 		await ai.ask(input(), { onprogress: progress => { messages = [...messages, progress.message ?? '']; } });
 		expect(messages).toEqual(['Step 1: overview']);
 	});
@@ -46,6 +50,7 @@ describe('the nifi tool', () => {
 	it('ends with the answer of the model once the steps are used up', async () => {
 		const always: Turn = { calls: [{ name: 'overview' }] };
 		const { vllm, ai, input } = await setUp({ AGENT_MAX_STEPS: '2' }, [always, always, { text: 'Ran out of steps.' }]);
+
 		expect((await ai.ask(input())).text).toBe('Ran out of steps.\n\nNothing was changed in NiFi.');
 		expect(vllm.requests.map(toolsOffered).map(tools => tools.length > 0)).toEqual([true, true, false]);
 	});
@@ -54,6 +59,7 @@ describe('the nifi tool', () => {
 		it('when the password is wrong, without asking the model', async () => {
 			const { nifi, vllm, ai, input } = await setUp();
 			const answer = await ai.ask(input({ password: 'wrong' }));
+
 			expect(answer).toEqual({ isError: true, text: expect.stringMatching(new RegExp(`^Could not use NiFi at ${nifi.url}/nifi: .*\n\nNothing was changed in NiFi\\.$`, 's')) });
 			expect(answer.text).not.toContain('wrong');
 			expect(vllm.calls).toEqual([]);
@@ -62,22 +68,27 @@ describe('the nifi tool', () => {
 		it('when NiFi cannot be reached', async () => {
 			const { ai, input } = await setUp();
 			const gone = await resources.nifi();
+
 			await gone.stop();
 			const answer = await ai.ask(input({ nifi: gone.url, user: '', password: '' }));
+
 			expect(answer.isError).toBe(true);
 			expect(answer.text).toContain(`Could not use NiFi at ${gone.url}: `);
 		}, 60_000);
 
 		it('when the model server refuses the token, without trying again', async () => {
 			const { vllm, ai, input } = await setUp({ VLLM_TOKEN: 'wrong-token' });
+
 			vllm.fail({ path: '/models', status: 401 });
 			const answer = await ai.ask(input());
+
 			expect(answer).toEqual({ isError: true, text: `The model server at ${vllm.url} refused access (HTTP 401). Check VLLM_TOKEN.\n\nNothing was changed in NiFi.` });
 			expect(vllm.calls).toHaveLength(1);
 		});
 
 		it('after trying again when the model server fails for a moment', async () => {
 			const { vllm, ai, input } = await setUp({ VLLM_MODEL: 'm' }, [{ text: 'Hello.' }]);
+
 			vllm.fail({ status: 500, times: 1 });
 			expect(await ai.ask(input())).toEqual({ isError: false, text: 'Hello.\n\nNothing was changed in NiFi.' });
 			expect(vllm.requests).toHaveLength(2);
@@ -86,20 +97,23 @@ describe('the nifi tool', () => {
 		it('and keeps the changes that were made before a failure', async () => {
 			const { vllm, ai, input } = await setUp({ VLLM_MODEL: 'm' }, [{ calls: [{ name: 'create_group', arguments: { name: 'Archive' } }] }, { raw: { choices: [] } }]);
 			const answer = await ai.ask(input({ allow_changes: true, request: 'Create a group Archive in the root group' }));
+
 			expect(answer.isError).toBe(true);
 			expect(answer.text).toMatch(new RegExp(`^The model server at ${vllm.url} answered with something that is not a chat completion\\.\n\nChanges made in NiFi:\n- Created process group “Archive” in NiFi Flow, id `));
 		});
 
 		it('when a bug strikes, with the details only in the log', async () => {
-			const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+			const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
 			const { ai, input, services } = await setUpWithBrokenModel();
+
 			expect(await ai.ask(input())).toEqual({ isError: true, text: 'Something went wrong in NiFi MCP. Its log has the details.\n\nNothing was changed in NiFi.' });
 			expect(logged).toHaveBeenCalledWith('The nifi tool failed:', expect.any(TypeError));
 			expect(services).toBeDefined();
 		});
 
 		it('when the request takes too long', async () => {
-			const { ai, input } = await setUp({ AGENT_TIMEOUT_SECONDS: '0.3' }, [() => new Promise(resolve => setTimeout(() => resolve({ text: 'Late.' }), 3000))]);
+			const { ai, input } = await setUp({ AGENT_TIMEOUT_SECONDS: '0.3' }, [() => new Promise(resolve => { setTimeout(() => resolve({ text: 'Late.' }), 3000); })]);
+
 			expect(await ai.ask(input())).toEqual({ isError: true, text: 'The request took longer than 1 second and was stopped. Ask for less at a time.\n\nNothing was changed in NiFi.' });
 		});
 	});
@@ -111,6 +125,7 @@ describe('the nifi tool', () => {
 	])('refuses %s before anything happens', async (_, wrong, message) => {
 		const { vllm, ai, input } = await setUp();
 		const answer = await ai.ask(input(wrong)).catch((error: unknown) => ({ isError: true, text: String(error) }));
+
 		expect(answer.isError).toBe(true);
 		expect(answer.text).toContain(message);
 		expect(vllm.calls).toEqual([]);
@@ -118,24 +133,27 @@ describe('the nifi tool', () => {
 
 	it('takes a request of the longest length', async () => {
 		const { ai, input } = await setUp({}, [{ text: 'Long.' }]);
+
 		expect((await ai.ask(input({ request: 'x'.repeat(MAX_REQUEST_LENGTH) }))).isError).toBe(false);
 	});
 
 	it('stops working when the client cancels the call', async () => {
-		const { vllm, ai, input } = await setUp({}, [() => new Promise(resolve => setTimeout(() => resolve({ calls: [{ name: 'overview' }] }), 300))]);
+		const { vllm, ai, input } = await setUp({}, [() => new Promise(resolve => { setTimeout(() => resolve({ calls: [{ name: 'overview' }] }), 300); })]);
 		const stop = new AbortController();
 		const answer = ai.ask(input(), { signal: stop.signal });
+
 		await vi.waitFor(() => expect(vllm.requests).toHaveLength(1));
 		stop.abort();
 		await expect(answer).rejects.toThrow();
-		await new Promise(resolve => setTimeout(resolve, 600));
+		await new Promise(resolve => { setTimeout(resolve, 600); });
 		expect(vllm.requests).toHaveLength(1);
 	});
 
 	it('keeps calls for different NiFis apart, also at the same time', async () => {
-		const { nifi, ai, inputFor } = await setUp({}, Array(10).fill(undefined).map((_, i) => i < 4 ? lookUp({ name: 'overview' }) : i < 6 ? lookUp({ name: 'analyze' }) : lookUp({ name: 'analysis_result' })));
+		const { nifi, ai, inputFor } = await setUp({}, Array.from({ length: 10 }, (_, i) => i < 4 ? lookUp({ name: 'overview' }) : (i < 6 ? lookUp({ name: 'analyze' }) : lookUp({ name: 'analysis_result' }))));
 		const other = await resources.nifi({ version: '2.2.0' });
 		const [first, second] = await Promise.all([ai.ask(inputFor(nifi)), ai.ask(inputFor(other, { user: '', password: '' }))]);
+
 		expect(first?.text).toContain('NiFi 1.28.0');
 		expect(second?.text).toContain('NiFi 2.2.0');
 		expect(second?.text).not.toContain('1.28.0');
@@ -146,6 +164,7 @@ describe('the nifi tool', () => {
 
 	it('signs in once for calls in a row with the same login', async () => {
 		const { nifi, ai, input } = await setUp({}, [{ text: 'One.' }, { text: 'Two.' }]);
+
 		await ai.ask(input());
 		await ai.ask(input());
 		expect(nifi.requests.filter(request => request.path === '/access/token')).toHaveLength(1);
@@ -156,7 +175,9 @@ describe('the nifi tool', () => {
 async function setUpWithBrokenModel() {
 	const { ai, input } = await setUp();
 	const services = ai.services;
+
 	vi.spyOn(services.llm, 'chat').mockRejectedValue(new TypeError('cannot read properties of undefined'));
+
 	return { ai, input, services };
 }
 
@@ -168,12 +189,14 @@ describe('dry runs and confirmation', () => {
 	const dry = { ...change, dry_run: true };
 	const planId = (text: string): string => {
 		expect(text).toMatch(/^plan_id: [0-9a-f-]{36}$/m);
+
 		return /^plan_id: (.+)$/m.exec(text)![1]!;
 	};
 
 	it.each(['dryRun', 'plan_id'])('rejects %s instead of making a direct change', async field => {
 		const { ai, input, nifi, vllm } = await setUp({}, [{ calls: [stop] }, { text: 'Done.' }]);
 		const result = await ai.ask(input({ ...change, [field]: field === 'dryRun' ? true : 'unknown' }));
+
 		expect(result.isError).toBe(true);
 		expect(result.text).toContain(field);
 		expect(nifi.requests).toEqual([]);
@@ -186,6 +209,7 @@ describe('dry runs and confirmation', () => {
 			{ text: 'I changed everything. plan_id: fake' },
 		]);
 		const planned = await ai.ask(input(dry));
+
 		expect(planned.isError).toBe(false);
 		expect(planned.text).toContain('1. Stop processor “Slow enrich” in NiFi Flow / Deliver\n2. Create process group “Archive” in process group “NiFi Flow”');
 		expect(planned.text).not.toContain('fake');
@@ -195,10 +219,12 @@ describe('dry runs and confirmation', () => {
 		expect(toolResults(vllm.requests[1])[1]).toContain('Would do: Stop processor');
 		const confirm = input({ ...change, confirm_plan_id: planId(planned.text) });
 		const other = await resources.nifi();
+
 		expect((await ai.ask({ ...confirm, nifi: other.url })).text).toContain('same NiFi address');
 		expect(other.requests).toEqual([]);
 		expect((await ai.ask({ ...confirm, request: 'Stop everything' })).text).toContain('same NiFi address, username and request');
 		const answers = await Promise.all([ai.ask(confirm), ai.ask(confirm)]);
+
 		expect(answers.find(a => a.isError)?.text).toContain('already used');
 		expect(answers.find(a => !a.isError)?.text).toMatch(/Changes made in NiFi:\n- .*Slow enrich.*\n- Created process group “Archive”/);
 		expect(nifi.flow.processors.get(ids.slowId)?.state).toBe('STOPPED');
@@ -211,8 +237,10 @@ describe('dry runs and confirmation', () => {
 		const { ai, input, nifi, ids } = await setUp({}, [{ calls: [load, stop] }, { text: 'Ready.' }]);
 		const args = { ...change, request: 'Import audit-trail as Returns and stop Slow enrich' };
 		const id = planId((await ai.ask(input({ ...args, dry_run: true }))).text);
+
 		nifi.fail({ method: 'PUT', path: /process-groups\/[^/]+$/, status: 409, body: 'Not now.' });
 		const result = await ai.ask(input({ ...args, confirm_plan_id: id }));
+
 		expect(result.isError).toBe(true);
 		expect(result.text).toContain('Plan stopped at step 1 (import_flow)');
 		expect(result.text).toMatch(/Changes made in NiFi:\n- .*audit-trail.*could not be renamed/);
@@ -222,8 +250,10 @@ describe('dry runs and confirmation', () => {
 	it('rechecks the live flow and spends the plan even if the first step fails', async () => {
 		const { ai, input, nifi, ids } = await setUp({}, [{ calls: [stop, create] }, { text: 'Ready.' }]);
 		const confirm = input({ ...change, confirm_plan_id: planId((await ai.ask(input(dry))).text) });
+
 		nifi.flow.updateProcessor(ids.slowId, { state: 'STOPPED' });
 		const result = await ai.ask(confirm);
+
 		expect(result.isError).toBe(true);
 		expect(result.text).toContain('not running');
 		expect(result.text).toContain('Nothing was changed in NiFi.');
@@ -234,9 +264,11 @@ describe('dry runs and confirmation', () => {
 	it('refuses to stop a different processor with the same name and path', async () => {
 		const { ai, input, nifi, ids } = await setUp({}, [{ calls: [stop] }, { text: 'Ready.' }]);
 		const id = planId((await ai.ask(input(dry))).text);
+
 		nifi.flow.updateProcessor(ids.slowId, { name: 'Moved' });
 		const replacement = nifi.flow.addProcessor({ name: 'Slow enrich', state: 'RUNNING', groupId: ids.deliverId });
 		const result = await ai.ask(input({ ...change, confirm_plan_id: id }));
+
 		expect(result.isError).toBe(true);
 		expect(result.text).toContain('no longer matches');
 		expect(nifi.flow.processors.get(replacement.id)?.state).toBe('RUNNING');
@@ -258,9 +290,10 @@ describe('dry runs and confirmation', () => {
 			{ name: 'connect', arguments: { from: 'Ingest', to: 'Billing', to_port: 'invoices', create_missing_ports: true } },
 			{ name: 'create_port', arguments: { group: 'Billing', name: 'Invoices', direction: 'input' } },
 		],
-	] as const)('refuses overlapping additions for %s', async (request, first, second) => {
+	] as const)('refuses overlapping additions for %s', async (requestedChange, first, second) => {
 		const { ai, input } = await setUp({}, [{ calls: [first, second] }, { text: 'Ready.' }]);
-		const result = await ai.ask(input({ ...dry, request }));
+		const result = await ai.ask(input({ ...dry, request: requestedChange }));
+
 		expect(result.text).toContain('Two steps would change the same thing.');
 		expect(result.text).not.toContain('plan_id');
 	});
@@ -274,10 +307,14 @@ describe('dry runs and confirmation', () => {
 	])('refuses $name when it changes what a group step checks', async first => {
 		const group = { name: 'set_state', arguments: { component: 'Deliver', action: 'stop' } };
 		const { ai, input, nifi, ids } = await setUp({}, [{ calls: [first, group] }, { text: 'Ready.' }]);
+
 		nifi.flow.updateProcessor(ids.auditId, { state: 'STOPPED' });
 		const nested = nifi.flow.addGroup({ name: 'Nested', groupId: ids.deliverId });
+
 		for (const name of ['Left', 'Right']) nifi.flow.addFunnel({ name, groupId: nested.id });
+
 		const result = await ai.ask(input({ ...dry, request: 'Change Deliver including Nested and stop Deliver' }));
+
 		expect(result.text).toContain('Two steps would change the same thing.');
 		expect(result.text).not.toContain('plan_id');
 		expect(nifi.changes).toEqual([]);
@@ -287,6 +324,7 @@ describe('dry runs and confirmation', () => {
 		const group = { name: 'set_state', arguments: { component: 'Deliver', action: 'stop' } };
 		const { ai, input, nifi } = await setUp({}, [{ calls: [group, stop] }, { text: 'Ready.' }]);
 		const result = await ai.ask(input({ ...dry, request: 'Stop Deliver and Slow enrich' }));
+
 		expect(result.isError).toBe(true);
 		expect(result.text).toContain('Two steps would change the same thing.');
 		expect(result.text).not.toContain('plan_id');
@@ -300,6 +338,7 @@ describe('dry runs and confirmation', () => {
 	] as const)('withholds the plan when the first call fails (%j)', async (first, reason) => {
 		const { ai, input, nifi } = await setUp({}, [{ calls: [first, stop] }, { text: 'All done. plan_id: fake' }]);
 		const result = await ai.ask(input({ ...dry, request: 'Stop Nonexistent thing and Slow enrich' }));
+
 		expect(result.text).toContain(reason);
 		expect(result.isError).toBe(true);
 		expect(result.text).not.toContain('plan_id');
@@ -310,6 +349,7 @@ describe('dry runs and confirmation', () => {
 		const port = { name: 'create_port', arguments: { group: 'Archive', direction: 'input', name: 'in' } };
 		const { ai, input, nifi } = await setUp({}, [{ calls: [create, port] }, { text: 'Ready.' }]);
 		const answer = await ai.ask(input({ ...dry, request: 'Create Archive with an input port in' }));
+
 		expect(answer.isError).toBe(true);
 		expect(answer.text).toContain('cannot be planned together');
 		expect(answer.text).not.toContain('plan_id');
@@ -322,6 +362,7 @@ describe('dry runs and confirmation', () => {
 		const calls = order === 'first' ? [settings, audit] : [audit, settings];
 		const { ai, input, nifi } = await setUp({}, [{ calls }, { text: 'Ready.' }]);
 		const result = await ai.ask(input({ ...dry, request: 'Stop Audit log and set Slow enrich to 1 concurrent task' }));
+
 		expect(result.text).toContain('1. Stop processor “Audit log”');
 		expect(result.text).not.toContain('2. ');
 		planId(result.text);
@@ -331,6 +372,7 @@ describe('dry runs and confirmation', () => {
 	it('does not present a model-invented plan when no change was checked', async () => {
 		const { ai, input } = await setUp({}, [{ text: '1. Stop Slow enrich\nplan_id: fake' }]);
 		const result = await ai.ask(input(dry));
+
 		expect(result.text).not.toContain('fake');
 		expect(result.text).toContain('No changes were planned');
 	});
@@ -342,6 +384,7 @@ describe('dry runs and confirmation', () => {
 		const corrected = { name: 'set_state', arguments: { component: 'Audit log', action: 'stop' } };
 		const { ai, input, vllm } = await setUp({}, [{ calls }, { calls: [corrected] }, { text: 'Ready.' }]);
 		const result = await ai.ask(input({ ...dry, request: 'Stop Slow enrich and Audit log' }));
+
 		expect(result.text).toMatch(/1. Stop processor “Slow enrich”.*\n2. Stop processor “Audit log”/);
 		planId(result.text);
 		expect(toolResults(vllm.requests[1]).join(' ')).toContain('wrong arguments for set_state');
@@ -350,6 +393,7 @@ describe('dry runs and confirmation', () => {
 	it('asks the caller to retry without showing internal fields if a different component was planned instead', async () => {
 		const { ai, input } = await setUp({}, [{ calls: [typo] }, { calls: [stop] }, { text: 'Ready.' }]);
 		const result = await ai.ask(input({ ...dry, request: 'Stop Slow enrich and Audit log' }));
+
 		expect(result.isError).toBe(true);
 		expect(result.text).toContain('Send the same dry run again');
 		expect(result.text).not.toMatch(/set_state|Fields of|plan_id/);
@@ -358,6 +402,7 @@ describe('dry runs and confirmation', () => {
 	it('withholds the plan if a later tool is unknown', async () => {
 		const { ai, input } = await setUp({}, [{ calls: [stop, { name: 'make_group' }] }, { text: 'All done.' }]);
 		const result = await ai.ask(input(dry));
+
 		expect(result.isError).toBe(true);
 		expect(result.text).toContain('unavailable tool');
 		expect(result.text).not.toContain('plan_id');
@@ -373,16 +418,21 @@ describe('dry runs and confirmation', () => {
 		const first = input(dry);
 		const id = planId((await ai.ask(first)).text);
 		const password = 'new-test-password';
+
 		nifi.changePassword(password);
 		const next = { ...first, nifi: nifi.url, password, request: 'Stop Slow enrich' };
 		const latest = planId((await ai.ask(next)).text);
 		const owner = digest([nifi.url, first.user]);
-		expect(save.mock.calls.map(([, , key]) => key)).toEqual([owner, owner]);
+
+		expect(save.mock.calls.map(call => call[2])).toEqual([owner, owner]);
 		const refused = await ai.ask(input({ ...change, confirm_plan_id: id }));
+
 		expect(refused.text).toContain('Unknown');
 		const result = await ai.ask({ ...next, dry_run: false, confirm_plan_id: latest });
+
 		expect(result.text).toContain('Ran the confirmed plan.');
 		const output = JSON.stringify([save.mock.calls, logged.mock.calls, warnings.mock.calls, errors.mock.calls, refused, result]);
+
 		expect(output).not.toContain(first.password);
 		expect(output).not.toContain(password);
 	});
@@ -392,6 +442,7 @@ describe('dry runs and confirmation', () => {
 		const id = planId((await ai.ask(input(dry))).text);
 		const confirm = input({ ...change, confirm_plan_id: id });
 		const refusal = await ai.ask({ ...confirm, password: 'bad-password' });
+
 		expect(refusal.isError).toBe(true);
 		expect(refusal.text).not.toContain('bad-password');
 		expect((await ai.ask(confirm)).isError).toBe(false);
@@ -401,6 +452,7 @@ describe('dry runs and confirmation', () => {
 	it('does not issue an id for a run with no changes in scope', async () => {
 		const { ai, input } = await setUp({}, [lookUp(stop), lookUp(stop)]);
 		const answer = await ai.ask(input({ ...dry, request: 'Stop Billing tick' }));
+
 		expect(answer.text).toContain('request does not name');
 		expect(answer.text).not.toContain('plan_id');
 	});
@@ -416,6 +468,7 @@ describe('dry runs and confirmation', () => {
 	] as const)('refuses %j with %j without asking the model', async (env, args, why) => {
 		const { ai, input, vllm } = await setUp(env);
 		const result = await ai.ask(input(args));
+
 		expect(result.isError).toBe(true);
 		expect(result.text).toContain(why);
 		expect(vllm.calls).toEqual([]);

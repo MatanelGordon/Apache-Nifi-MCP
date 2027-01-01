@@ -39,6 +39,7 @@ export const analysisTools: readonly AgentTool[] = [
 			const { id } = context.jobs.start(context.owner, context.client, {
 				groupId: group.id, provenanceEvents: input.provenance_events, provenanceHours: input.hours,
 			});
+
 			return waitForAnalysis(context, id);
 		},
 	}),
@@ -61,6 +62,7 @@ export const analysisTools: readonly AgentTool[] = [
 				return sqlTable(await runQuery(databaseOf(context, analysis_id), sql, { maxRows: MAX_ROWS_FOR_MODEL, maxCellLength: MAX_CELL_FOR_MODEL }));
 			} catch (error) {
 				if (!(error instanceof SqlError) || !UNKNOWN_NAME.test(error.message)) throw error;
+
 				throw new SqlError(`${error.message}\n\n${tablesInShort(context, analysis_id)}`);
 			}
 		},
@@ -80,13 +82,20 @@ const tablesInShort = (context: ToolContext, id: string | undefined): string =>
 
 async function waitForAnalysis(context: ToolContext, id: string): Promise<string> {
 	const { jobs, owner } = context;
+
 	await untilDone(context, id);
 	const job = jobs.get(owner, id);
+
 	if (!job) throw new SqlError('There is no analysis with this id. It may have expired.');
+
 	const result = jobs.report(owner, id);
+
 	if (result) return report(id, result);
+
 	if (job.state === 'failed') throw new SqlError(`The analysis failed: ${job.error}`);
+
 	if (job.state === 'cancelled') return 'The analysis was cancelled.';
+
 	return `Still running (${stepOf(job)}). Call analysis_result with analysis_id ${id} to keep waiting.`;
 }
 
@@ -94,14 +103,17 @@ async function waitForAnalysis(context: ToolContext, id: string): Promise<string
 async function untilDone({ jobs, owner, signal, progress }: ToolContext, id: string): Promise<void> {
 	signal.throwIfAborted();
 	const { promise: cancelled, reject } = Promise.withResolvers<never>();
-	const stop = (): void => reject(signal.reason as Error);
+	const stop = (): void => reject(signal.reason);
+
 	signal.addEventListener('abort', stop, { once: true });
 	const ticker = setInterval(() => {
 		const job = jobs.get(owner, id);
+
 		if (job) progress(`Analysis: ${stepOf(job)}`);
 	}, ANALYSIS_PROGRESS_MS);
 	const { promise: waited, resolve } = Promise.withResolvers<void>();
 	const timer = setTimeout(resolve, WAIT_FOR_ANALYSIS_MS);
+
 	try {
 		await Promise.race([jobs.whenDone(owner, id), waited, cancelled]);
 	} finally {
@@ -116,7 +128,9 @@ const stepOf = (job: AnalysisInfo | AnalysisDetails): string =>
 
 function latest({ jobs, owner }: ToolContext): AnalysisInfo {
 	const job = jobs.list(owner).find(info => info.state === 'completed') ?? jobs.list(owner)[0];
+
 	if (!job) throw new SqlError('There is no analysis yet. Call analyze first.');
+
 	return job;
 }
 
@@ -128,5 +142,6 @@ const tablesOf = (context: ToolContext, id: string | undefined): readonly TableI
 
 function available<T>(found: T | null): T {
 	if (found === null) throw new SqlError('This analysis is not available. Call analyze first.');
+
 	return found;
 }

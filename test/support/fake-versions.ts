@@ -30,7 +30,7 @@ export interface FakeDifference {
 	readonly componentType: string;
 	readonly componentId: string;
 	readonly componentName: string;
-	readonly differences: ReadonlyArray<{ readonly differenceType: string; readonly difference: string }>;
+	readonly differences: readonly { readonly differenceType: string; readonly difference: string }[];
 }
 
 export interface UpdateBehaviour {
@@ -74,16 +74,21 @@ export function createFakeVersions(initial: UpdateBehaviour = {}) {
 		const versioned = (id: string): { readonly found: FakeGroup; readonly control: FakeVersionControl } => {
 			const found = group(id);
 			const control = controlOf(found);
+
 			if (!control) throw new HttpReply(409, `Process Group with ID ${found.id} is not currently under Version Control`);
+
 			return { found, control };
 		};
 		const update = (requestId: string): FakeUpdate => {
 			const found = updates.find(u => u.requestId === requestId && !u.deleted);
+
 			if (!found) throw new HttpReply(404, `Could not find a Version Control update request with identifier ${requestId}`);
+
 			return found;
 		};
 		const save = (next: FakeUpdate): FakeUpdate => {
 			updates = updates.map(u => u.requestId === next.requestId ? next : u);
+
 			return next;
 		};
 		const entity = (u: FakeUpdate) => json({
@@ -96,58 +101,81 @@ export function createFakeVersions(initial: UpdateBehaviour = {}) {
 		});
 
 		const runnable = (id: string) => nifi.flow.processors.get(id) ?? nifi.flow.ports.get(id);
+
 		function setControl(groupId: string, change: (control: FakeVersionControl) => FakeVersionControl): void {
 			const { found, control } = versioned(groupId);
+
 			nifi.flow.groups.set(found.id, { ...found, versionControl: change(control), revision: found.revision + 1 });
 		}
+
 		function apply(u: FakeUpdate): void {
 			const wanted = at(u.body, 'versionControlInformation', 'version') as number | string;
+
 			setControl(u.groupId, control => ({ ...control, version: wanted, state: isNewest(nifi, control, wanted) ? 'UP_TO_DATE' : 'STALE' }));
 		}
 
 		/** What NiFi does once the update is through. */
 		function finish(u: FakeUpdate): FakeUpdate {
 			const failureReason = behaviour.failure ?? null;
+
 			if (behaviour.applies ?? !failureReason) apply(u);
 			else setControl(u.groupId, control => ({ ...control, state: behaviour.leavesState ?? control.state }));
+
 			if (!failureReason) {
 				for (const id of u.stoppedIds) {
 					const item = runnable(id);
+
 					if (item) nifi.flow.setRunState(item, 'RUNNING');
 				}
 			}
+
 			return save({ ...u, complete: true, failureReason });
 		}
 
 		function start(request: FakeRequest, id: string): HttpReply {
 			const { found, control } = versioned(id);
 			const given = at(request.body, 'processGroupRevision', 'version');
+
 			if (given !== found.revision) throw new HttpReply(409, `[${String(given)}, ${found.id}] is not the most up-to-date revision. This component appears to have been modified`);
+
 			const changes = localChanges.get(found.id) ?? [];
+
 			if (changes.length > 0) {
 				throw new HttpReply(409, `Cannot change the Version of the flow for ${found.id} because the Process Group has been modified (${changes.length} changes) since it was last synchronized with the Flow Registry. The Process Group must be reverted to its original form before changing the version.`);
 			}
+
 			const wanted = at(request.body, 'versionControlInformation');
 			const isSameFlow = at(wanted, 'registryId') === control.registryId && at(wanted, 'bucketId') === control.bucketId && at(wanted, 'flowId') === control.flowId;
+
 			if (!isSameFlow) throw new HttpReply(400, 'The Version Control Information does not match the flow the Process Group is tracking.');
+
 			nifi.registry.resolve(control.registryId, control.bucketId, control.flowId, at(wanted, 'version') as number | string);
 			const inside = new Set(nifi.flow.subtree(found.id));
 			const running = [...nifi.flow.processors.values(), ...nifi.flow.ports.values()].filter(item => inside.has(item.groupId) && item.state === 'RUNNING');
+
 			for (const item of running) nifi.flow.setRunState(item, 'STOPPED');
+
 			const created: FakeUpdate = {
 				requestId: `update-${++serial}`, groupId: found.id, body: request.body, polls: 0, complete: false, failureReason: null, deleted: false,
 				stoppedIds: running.map(item => item.id),
 			};
+
 			updates = [...updates, created];
+
 			return entity((behaviour.pollsToFinish ?? DEFAULT_POLLS) === 0 && !behaviour.hangs ? finish(created) : created);
 		}
 
 		function poll(requestId: string): HttpReply {
 			const current = update(requestId);
+
 			if (current.complete) return entity(current);
+
 			const polled = save({ ...current, polls: current.polls + 1 });
+
 			if (behaviour.hangs && behaviour.applies && polled.polls === 1) apply(polled);
+
 			const isDone = !behaviour.hangs && polled.polls >= (behaviour.pollsToFinish ?? DEFAULT_POLLS);
+
 			return entity(isDone ? finish(polled) : polled);
 		}
 
@@ -157,6 +185,7 @@ export function createFakeVersions(initial: UpdateBehaviour = {}) {
 				reply: (_, id = '') => {
 					const found = group(id);
 					const control = controlOf(found);
+
 					return json({ processGroupRevision: { version: found.revision }, ...(control && { versionControlInformation: { groupId: found.id, ...control } }) });
 				},
 			},
@@ -173,6 +202,7 @@ export function createFakeVersions(initial: UpdateBehaviour = {}) {
 		/** Puts a group under version control, as an import or a commit in NiFi would. */
 		track(nifi: FakeNiFi, groupId: string, control: FakeVersionControl): void {
 			const found = nifi.flow.find(nifi.flow.groups, groupId, 'process group');
+
 			nifi.flow.groups.set(groupId, { ...found, versionControl: control });
 		},
 		setLocalChanges(groupId: string, differences: readonly FakeDifference[]): void {
@@ -213,6 +243,7 @@ export function addVersionedFlow(nifi: FakeNiFi, versions: FakeVersions, source:
 	const versionAt = (i: number): number | string => salesVersions[i]?.version ?? 0;
 	const flowOf = (id: string, count: number) => ({ id, name: id, versions: salesVersions.slice(0, count) });
 	const [registryId, registryName, bucketId, bucketName] = isGit ? ['git-1', 'GitHub', 'flows', 'flows'] : ['registry-1', 'Shared registry', 'bucket-1', 'shared-flows'];
+
 	nifi.registry.set([{ id: registryId, name: registryName, buckets: [{ id: bucketId, name: bucketName, flows: [flowOf('sales', 5), flowOf('orders', 1), flowOf('archive', 2)] }] }]);
 
 	const { flow } = nifi;
@@ -230,10 +261,13 @@ export function addVersionedFlow(nifi: FakeNiFi, versions: FakeVersions, source:
 			registryId, registryName, bucketId, bucketName, flowId, flowName: flowId, version, state,
 			...(isGit && { branch: 'main', storageLocation: `${flowId}/${flowId}.json` }),
 		};
+
 		versions.track(nifi, groupId, control);
+
 		return control;
 	};
 	const salesControl = track(sales.id, 'sales', versionAt(2), 'STALE');
+
 	track(orders.id, 'orders', versionAt(0), 'UP_TO_DATE');
 	track(archive.id, 'archive', versionAt(1), 'LOCALLY_MODIFIED');
 	versions.setLocalChanges(archive.id, [{
@@ -243,6 +277,7 @@ export function addVersionedFlow(nifi: FakeNiFi, versions: FakeVersions, source:
 			{ differenceType: 'Scheduling Period Changed', difference: "From '0 sec' to '5 sec'" },
 		],
 	}]);
+
 	return {
 		salesId: sales.id, ordersId: orders.id, reportsId: reports.id, ingestId: ingest.id, archiveId: archive.id, secretId: secret.id, storeId: store.id, splitId: split.id,
 		salesControl, versionAt,
@@ -251,9 +286,10 @@ export function addVersionedFlow(nifi: FakeNiFi, versions: FakeVersions, source:
 
 /** NiFi calls the version with the latest timestamp the newest, also for commit ids. */
 function isNewest(nifi: FakeNiFi, control: FakeVersionControl, version: number | string): boolean {
-	const listed = at(nifi.registry.listVersions(control.registryId, control.bucketId, control.flowId).body, 'versionedFlowSnapshotMetadataSet') as ReadonlyArray<{
+	const listed = at(nifi.registry.listVersions(control.registryId, control.bucketId, control.flowId).body, 'versionedFlowSnapshotMetadataSet') as readonly {
 		readonly versionedFlowSnapshotMetadata: { readonly version: number | string; readonly timestamp: number };
-	}>;
+	}[];
 	const [newest] = listed.map(entry => entry.versionedFlowSnapshotMetadata).toSorted((a, b) => b.timestamp - a.timestamp);
+
 	return newest?.version === version;
 }
