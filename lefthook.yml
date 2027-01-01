@@ -1,0 +1,35 @@
+# Linked worktrees share Git's hook directory. Resolve the pinned tool in the active checkout.
+# Branches that predate this configuration have no project hooks to run.
+lefthook: |
+  test -f lefthook.yml || exit 0
+  pnpm exec lefthook
+
+glob_matcher: doublestar
+
+pre-commit:
+  piped: true
+  jobs:
+    - name: lint
+      glob: "**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"
+      exclude:
+        - "nifi-analyzer/**"
+        - "**/dist/**"
+        - "**/node_modules/**"
+        - "**/coverage/**"
+      run: pnpm lint:fix -- {staged_files}
+      stage_fixed: true
+    - name: typecheck
+      # Check the index directly so deleting or renaming code also triggers typecheck.
+      skip:
+        - run: >-
+            git diff --cached --quiet --no-renames --
+            ':(glob)**/*.ts' ':(glob)**/*.tsx' ':(glob)**/*.mts' ':(glob)**/*.cts'
+            ':(glob)**/*.js' ':(glob)**/*.jsx' ':(glob)**/*.mjs' ':(glob)**/*.cjs'
+            ':(exclude,glob)nifi-analyzer/**' ':(exclude,glob)**/dist/**'
+            ':(exclude,glob)**/node_modules/**' ':(exclude,glob)**/coverage/**'
+      run: pnpm typecheck
+
+pre-push:
+  jobs:
+    - name: unit-tests
+      run: pnpm test
