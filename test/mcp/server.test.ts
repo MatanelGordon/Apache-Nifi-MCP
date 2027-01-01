@@ -35,7 +35,8 @@ describe('what AI clients see', () => {
 		const { tools: [tool] } = await ai.client.listTools();
 
 		expect(tool?.description).toContain('start, stop, enable or disable components');
-		expect(tool?.description).toContain('create groups, ports or connections');
+		expect(tool?.description).toContain('create groups, ports, processors or controller services');
+		expect(tool?.description).toContain('move components on the canvas');
 		expect(tool?.description).toContain("import a flow or change a group's version");
 		expect(tool?.description).toContain('set parameters or processor settings');
 		expect(tool?.description).toContain('Without allow_changes, nothing changes in NiFi.');

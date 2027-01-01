@@ -13,6 +13,17 @@ const SIZES = {
 
 const GAP_X = 160;
 const GAP_Y = 120;
+/** Groups and ports keep enough distance for connection labels. */
+const WIDE = { x: GAP_X / 2, y: GAP_Y / 2 } as const;
+/**
+ * The grid of spots for a new component, and how far it stays away from others. Processors stand
+ * closer, since a flow has many of them: what is left of a cell beside the largest component.
+ */
+const GRIDS = {
+	group: { x: SIZES.group.width + GAP_X, y: SIZES.group.height + GAP_Y, margin: WIDE },
+	port: { x: SIZES.group.width + GAP_X, y: SIZES.port.height + GAP_Y, margin: WIDE },
+	processor: { x: 400, y: 200, margin: { x: 400 - SIZES.group.width, y: 200 - SIZES.group.height } },
+} as const satisfies Record<string, Point & { readonly margin: Point }>;
 const COLUMNS = 4;
 const MAX_ROWS = 500;
 
@@ -23,8 +34,9 @@ const LOOP_Y = 25;
 const LANE = { width: 248, height: 110 } as const;
 
 /** The first free spot on the canvas in reading order, so new components never cover others. */
-export function freePosition(flow: GroupFlow, kind: 'group' | 'port'): Point {
+export function freePosition(flow: GroupFlow, kind: 'group' | 'port' | 'processor'): Point {
 	const size = SIZES[kind];
+	const grid = GRIDS[kind];
 	const boxes: readonly Box[] = [
 		...flow.groups.map(c => ({ ...c.position, ...SIZES.group })),
 		...flow.remoteGroups.map(c => ({ ...c.position, ...SIZES.group })),
@@ -41,9 +53,9 @@ export function freePosition(flow: GroupFlow, kind: 'group' | 'port'): Point {
 
 	for (let row = 0; row < MAX_ROWS; row++) {
 		for (let column = 0; column < COLUMNS; column++) {
-			const spot = { x: left + column * (SIZES.group.width + GAP_X), y: top + row * (size.height + GAP_Y) };
+			const spot = { x: left + column * grid.x, y: top + row * grid.y };
 
-			if (!boxes.some(box => overlaps(box, { ...spot, ...size }))) return spot;
+			if (!boxes.some(box => overlaps(box, { ...spot, ...size }, grid.margin))) return spot;
 		}
 	}
 
@@ -97,6 +109,7 @@ function loopBeside(box: Box): readonly Point[] {
 /** The middle between two boxes, or beside it: above and below a flat arrow, left and right of a steep one. */
 function between(a: Box, b: Box, lane = 0): Point {
 	const centerOf = (box: Box): Point => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+
 	const from = centerOf(a);
 	const to = centerOf(b);
 	const middle = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
@@ -107,8 +120,8 @@ function between(a: Box, b: Box, lane = 0): Point {
 
 const isNear = (a: Point, b: Point): boolean => Math.abs(a.x - b.x) < LANE.width / 2 && Math.abs(a.y - b.y) < LANE.height / 2;
 
-/** Counts the gap as part of the box, which leaves room for connection labels. */
-function overlaps(a: Box, b: Box): boolean {
-	return a.x < b.x + b.width + GAP_X / 2 && b.x < a.x + a.width + GAP_X / 2
-		&& a.y < b.y + b.height + GAP_Y / 2 && b.y < a.y + a.height + GAP_Y / 2;
+/** Counts the margin as part of the box. */
+function overlaps(a: Box, b: Box, margin: Point): boolean {
+	return a.x < b.x + b.width + margin.x && b.x < a.x + a.width + margin.x
+		&& a.y < b.y + b.height + margin.y && b.y < a.y + a.height + margin.y;
 }

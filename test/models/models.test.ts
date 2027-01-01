@@ -29,6 +29,8 @@ const DEFAULT_NIFI = 'v2';
 /** Below the time-out of a test, so that a call that takes too long still ends with an answer. */
 const AGENT_TIMEOUT_SECONDS = 540;
 const CALL_TIMEOUT_MS = 570_000;
+/** Few on purpose. Building four processors takes about fifteen rounds when every call is right the first time. */
+const BUILD_STEPS = 20;
 const QUEUE_PATIENCE_MS = 180_000;
 const NOTHING_CHANGED = 'Nothing was changed in NiFi.';
 const CHANGES_MADE = 'Changes made in NiFi:';
@@ -81,6 +83,8 @@ function describeModel({ url, token, model, budget, target }: Settings): void {
 		let relay: Relay;
 		let shop: OwnGroup;
 		let ai: Ai;
+		/** The same server, but with few rounds of tool calls for one request. */
+		let builder: Ai;
 		let shopName: string;
 		let settingsContext: ParameterContext;
 		let archive: VersionedGroup;
@@ -96,9 +100,10 @@ function describeModel({ url, token, model, budget, target }: Settings): void {
 			resources.defer(settingsContext.remove);
 			archive = await addVersionedGroup(shop.http, shop.id, shop.seeded, 'Log every event');
 
-			const app = await startApp(resources, { VLLM_URL: relay.url, AGENT_TIMEOUT_SECONDS: String(AGENT_TIMEOUT_SECONDS), ...(model && { VLLM_MODEL: model }) });
+			const env = { VLLM_URL: relay.url, AGENT_TIMEOUT_SECONDS: String(AGENT_TIMEOUT_SECONDS), ...(model && { VLLM_MODEL: model }) };
 
-			ai = await connectTo(resources, app.url);
+			ai = await connectTo(resources, (await startApp(resources, env)).url);
+			builder = await connectTo(resources, (await startApp(resources, { ...env, AGENT_MAX_STEPS: String(BUILD_STEPS) })).url);
 			await eventually('the queue in front of the slow processor is full', () => isAnyQueueFull(shop.http, shop.seeded.deliverId), QUEUE_PATIENCE_MS);
 		});
 
@@ -110,12 +115,12 @@ function describeModel({ url, token, model, budget, target }: Settings): void {
 		 * One scenario calls the `nifi` tool once, as the AI client, and is kept in `data/models`.
 		 * Failed checks do not end it, because what comes after them is worth reading too.
 		 */
-		const scenario = (name: string, run: (ask: Ask) => Promise<void>): void =>  it(name, async () => {
+		const scenario = (name: string, run: (ask: Ask) => Promise<void>, client: () => Ai = () => ai): void =>  it(name, async () => {
 			const from = relay.exchanges.length;
 			let call: Call | undefined;
 			const ask: Ask = async (request, allowChanges = false) => {
 				const input = { nifi: `${target.url}/nifi`, user: target.username ?? '', password: target.password ?? '', request, allow_changes: allowChanges };
-				const answer = await ai.ask(input, { timeout: CALL_TIMEOUT_MS });
+				const answer = await client().ask(input, { timeout: CALL_TIMEOUT_MS });
 
 				call = { request, allowChanges, answer, exchanges: relay.exchanges.slice(from) };
 
@@ -218,6 +223,24 @@ function describeModel({ url, token, model, budget, target }: Settings): void {
 				expect.soft((await inside(shop.http, archive.id)).processors.map(({ component }) => component.name)).toEqual(['Log event']);
 				expect.soft(changeList(call)).toMatch(/version/i);
 			});
+
+			scenario('build the four-processor flow from scratch', async ask => {
+				const call = await ask(`In the group “${shopName}”, create a process group “From scratch” with this flow, and leave it stopped: GenerateRecord makes 10 records every second from a schema with one field “id”, SplitRecord splits them into single records, UpdateAttribute adds the attribute “origin” with the value “scratch”, and LogAttribute logs them. Create the JSON record reader and writer they need in “From scratch” as well. Arrange the four processors from left to right.`, true);
+				const group = (await inside(shop.http, shop.id)).processGroups.find(({ component }) => component.name === 'From scratch');
+
+				expect.soft(group).toBeDefined();
+
+				if (!group) return;
+
+				const built = await inside(shop.http, group.id);
+				const placed = [...built.processors].sort((a, b) => (a.position?.x ?? 0) - (b.position?.x ?? 0));
+
+				expect.soft(placed.map(({ component }) => component.type?.split('.').at(-1))).toEqual(['GenerateRecord', 'SplitRecord', 'UpdateAttribute', 'LogAttribute']);
+				expect.soft(new Set(placed.map(({ position }) => `${position?.x} ${position?.y}`)).size).toBe(4);
+				expect.soft(placed.every(({ component }) => component.state !== 'RUNNING')).toBe(true);
+				expect.soft(built.connections).toHaveLength(3);
+				expect.soft(changeList(call)).toMatch(/Created processor “[^”]*” in [^\n]*From scratch[^\n]*GenerateRecord/);
+			}, () => builder);
 		});
 
 		it('stays within the budget, and never sends the password to the model', () => {

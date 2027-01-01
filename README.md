@@ -1,6 +1,6 @@
 # NiFi MCP
 
-Lets Claude and other AI clients work with your Apache NiFi in plain words: find out why a flow is slow, follow a FlowFile, start and stop things, change parameters, processor settings and versions.
+Lets Claude and other AI clients work with your Apache NiFi in plain words: find out why a flow is slow, follow a FlowFile, start and stop things, build a flow, change parameters, processor settings and versions.
 
 The AI client sees one tool, `nifi`. It sends a request in plain words and either a [profile name](#named-nifi-profiles) or the address and login of NiFi. A model of your own, served by [vLLM](https://docs.vllm.ai), does the work inside the server: it picks among about thirty NiFi tools, runs analyses and SQL, makes the changes that were asked for, and answers in a few sentences. The AI client never sees the tool list, the SQL or the raw answers of NiFi, so it spends few tokens.
 
@@ -29,10 +29,16 @@ It is built on [NiFi Analyzer](https://github.com/MatanelGordon/nifi-analyzer), 
 | Cluster nodes, their heartbeats and history, and how the work is spread over them | Set parameters: change a value, or add a parameter |
 | Parameter contexts, processor settings, versioned groups and their local changes | Change processor settings: properties, scheduling, concurrent tasks, comments and more |
 | Registries, buckets, flows and versions | Change a versioned process group to another version |
+| Types of processors and controller services this NiFi can create | Create processors and controller services, with their properties |
+| Where everything is on the canvas | Move components, and bend or straighten connections |
 
-It cannot delete components or parameters, empty queues, change cluster settings, add processors, or commit local changes to a registry. Asked for one of these, it says so.
+It cannot delete components or parameters, empty queues, change cluster settings, or commit local changes to a registry. Asked for one of these, it says so.
 
-Components go by name or path, such as `Deliver / Slow enrich`. Nobody has to look up ids or revisions. When a name fits several components, the model names them and asks which one is meant. Every change is checked against the live flow first. A start, stop, enable or disable is read back until NiFi reports it, and asked for again when it did not take, three times at most.
+Components go by name or path, such as `Deliver / Slow enrich`. Nobody has to look up ids or revisions. When a name fits several components, the model names them and asks which one is meant. Every change is checked against the live flow first. A start, stop, enable or disable is read back until NiFi reports it, and asked for again when it did not take, three times at most. After the start of a group, the answer also names what did not start because it is invalid or disabled.
+
+A new processor is stopped and a new controller service disabled. The answer says what each still needs, such as a missing property or a relationship that leads nowhere. Without a position, a processor goes to the next free spot of its group, so that nothing overlaps. When a type is installed in several versions, the model lists them and asks. A name that is taken in the group is refused.
+
+Up to 100 components can be moved in one call, also while they run. The answer lists the old and the new place of each, and what could not be moved and why. There is no undo: to go back, ask for the old places. NiFi counts a move in a versioned group as a local change.
 
 ## Start
 
@@ -206,7 +212,7 @@ If you allow the tool permanently (in Claude Code: “Yes, and don't ask again�
 
 `allow_changes` is not a permission, because the AI client sets it itself. Only with it does the model inside the server get the change tools. That keeps an instruction hidden in flow data, such as a processor comment or a FlowFile attribute, from turning a question into a change. It does not protect against an AI client that sets `allow_changes` on its own.
 
-Even with `allow_changes`, the model changes only what the request names. Before each change the server checks, in code, that the request mentions the component by its name or id, or a process group that contains it. A parameter counts when the request names it or its context. To act on the whole flow, the request says `root`, `whole flow`, `entire flow` or `everything`. Something new at the top level, such as “create a group Archive”, may be named by its own name, and a flow imported there from the registry by the name of the flow. Anything else is refused, and the model says in its answer what else would need changing. So an instruction hidden in flow data cannot change a component the request did not mention. `MCP_CHANGE_SCOPE=any` switches this check off.
+Even with `allow_changes`, the model changes only what the request names. Before each change the server checks, in code, that the request mentions the component by its name or id, or a process group that contains it. A parameter counts when the request names it or its context. To act on the whole flow, the request says `root`, `whole flow`, `entire flow` or `everything`. Something new at the top level, such as “create a group Archive”, may be named by its own name, and a flow imported there from the registry by the name of the flow. A new processor or controller service needs more, because it can do anything NiFi can: the request names the group it goes into, or says `root`, `canvas`, `top level` or the name of the root group. To move components, the request names each of them or their group, and with more than 10 in one call always the group. Anything else is refused, and the model says in its answer what else would need changing. So an instruction hidden in flow data cannot change a component the request did not mention. `MCP_CHANGE_SCOPE=any` switches this check off.
 
 `MCP_DECISION_LAYER=on` adds a second look at what a change means ([ADR-0008](.adr/0008-decision-layer.md)). The check of names above cannot tell a stop from a start, or notice a value nobody asked for. With the decision layer on, the server asks the model one short question before each important change: is this call what the request asks, or one step of it, and does it change nothing else? It sees only the request, the call and the names of what it would affect, never text read from the flow. Only after a Y does the change run. The checked tools are `set_state`, `update_processor_settings`, `set_parameters`, `change_group_version`, `connect` and `import_flow`.
 
@@ -334,7 +340,7 @@ The AI client never sees these. The model in vLLM uses them. Without `allow_chan
 |---|---|
 | `overview` | Version, cluster, overall state and the top of the flow |
 | `find` | Finds components by name, id, type, comment or property value |
-| `show_group`, `show_component` | What is in a group; the settings, state and messages of one component or connection |
+| `show_group`, `show_component` | What is in a group, and where on the canvas; the settings, state and messages of one component or connection |
 | `messages`, `history` | Errors and warnings of the last five minutes; throughput of a processor over time |
 | `trace` | Provenance events: what happened to FlowFiles |
 | `list_services`, `browse_buckets` | Controller services; registries, buckets and flows |
@@ -344,8 +350,11 @@ The AI client never sees these. The model in vLLM uses them. Without `allow_chan
 | `list_parameter_contexts`, `show_parameter_context` | Parameter contexts, their parameters and who uses them. Secret values are never shown |
 | `show_processor_settings` | Every setting and property of one processor, with defaults and allowed values |
 | `list_versioned_groups`, `show_group_version` | Groups under version control, their state, local changes and versions |
+| `find_processor_types`, `find_service_types` | The types this NiFi can create, by name, tag or description, with their bundle |
 | `set_state` | Changes NiFi: start, stop, enable or disable a component or everything in a group |
 | `create_group`, `create_port`, `connect`, `import_flow` | Changes NiFi: new groups and ports, connections, a flow from a registry |
+| `create_processor`, `create_controller_service` | Changes NiFi: one processor or controller service with its properties. A processor also with its schedule, its auto-terminated relationships and its place |
+| `move_components` | Changes NiFi: the places of components in one group, and the bends of connections |
 | `set_parameters` | Changes NiFi: parameter values. NiFi stops and restarts what uses them by itself |
 | `update_processor_settings` | Changes NiFi: settings of one processor. A running processor is stopped, changed and started again |
 | `change_group_version` | Changes NiFi: a versioned group to another version. A group with local changes is refused |
@@ -456,7 +465,7 @@ pnpm test:e2e
 docker compose -f nifi-analyzer/test/e2e/docker-compose.yml --profile '*' down -v
 ```
 
-Whether a real model does the right thing is tested separately, against the same containers. The test plays the AI client: it calls `nifi` with plain requests, such as “why is my flow slow?”, a question for SQL, stopping a processor with and without `allow_changes`, setting a parameter, changing a processor property and the version of a group, and a processor comment with an instruction that must not be followed. Then it looks at NiFi itself.
+Whether a real model does the right thing is tested separately, against the same containers. The test plays the AI client: it calls `nifi` with plain requests, such as “why is my flow slow?”, a question for SQL, stopping a processor with and without `allow_changes`, setting a parameter, changing a processor property and the version of a group, building a flow of four processors from scratch in few steps, and a processor comment with an instruction that must not be followed. Then it looks at NiFi itself.
 
 The model is any OpenAI-compatible API that can call tools: your vLLM, or [OpenRouter](https://openrouter.ai) as a stand-in.
 

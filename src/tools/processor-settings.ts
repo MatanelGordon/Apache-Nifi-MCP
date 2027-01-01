@@ -25,7 +25,7 @@ const name = z.string().min(1).max(300).regex(SINGLE_LINE, 'must be a single lin
 const duration = z.string().trim().regex(DURATION, 'must be a duration such as "30 sec" or "5 mins", with the unit in lower case');
 const processorField = componentReference.describe('The processor: name, id, or path such as "Deliver / Slow enrich".');
 
-const updateFields = {
+export const updateFields = {
 	processor: processorField,
 	properties: z.record(name, z.string().max(100_000).nullable()).optional()
 		.describe('New property values by name or display name, such as {"Batch Size": "100"}. null removes a value, so that the default applies again. A name the processor does not have adds a property of its own, where it accepts those.'),
@@ -60,6 +60,8 @@ type Change =
 	| { readonly kind: 'property'; readonly property: Property; readonly value: string | null }
 	| { readonly kind: 'setting'; readonly key: keyof Config; readonly label: string; readonly unit: string; readonly from: string | number; readonly to: string | number }
 	| { readonly kind: 'ends'; readonly relationship: string; readonly ends: boolean };
+
+export type PropertyChange = Extract<Change, { kind: 'property' }>;
 
 interface Plan { readonly config: ConfigChange; readonly changes: readonly Change[] }
 
@@ -180,15 +182,12 @@ async function prepareUpdate(args: UpdateArgs, { client, changes: log }: ToolCon
 
 async function planChange(client: NiFiClient, before: ProcessorSettings, args: UpdateArgs, found: Found): Promise<Plan> {
 	const text = describe(found);
-	const wanted = Object.entries(args.properties ?? {}).map(([key, value]) => ({ key, value, property: findProperty(before.properties, key) }));
-	const acceptsOwn = wanted.some(w => w.property === null) ? await supportsDynamicProperties(client, before) : null;
-	const named = wanted.map(w => w.property?.name ?? w.key);
-	const twice = wanted.find((_, i) => named.indexOf(named[i] ?? '') !== i);
-
-	if (twice) throw new ChangeError(`${quoteName(twice.property?.displayName ?? twice.key)} is named twice in properties. Give each property once.`);
+	const given = args.properties ?? {};
+	const hasUnknown = Object.keys(given).some(key => findProperty(before.properties, key) === null);
+	const acceptsOwn = hasUnknown ? await supportsDynamicProperties(client, before) : null;
 
 	const changes = [
-		...wanted.flatMap(w => planProperty(before, w, acceptsOwn, text)),
+		...planProperties(before.properties, given, acceptsOwn, text),
 		...planSettings(before, args, text),
 		...planEnds(before, args.auto_terminate, text),
 	];
@@ -208,6 +207,17 @@ async function planChange(client: NiFiClient, before: ProcessorSettings, args: U
 	};
 }
 
+/** What setting these properties changes, for a processor, a controller service or a type of either. `text` names it. */
+export function planProperties(existing: readonly Property[], given: Readonly<Record<string, string | null>>, acceptsOwn: boolean | null, text: string): PropertyChange[] {
+	const wanted = Object.entries(given).map(([key, value]) => ({ key, value, property: findProperty(existing, key) }));
+	const named = wanted.map(w => w.property?.name ?? w.key);
+	const twice = wanted.find((_, i) => named.indexOf(named[i] ?? '') !== i);
+
+	if (twice) throw new ChangeError(`${quoteName(twice.property?.displayName ?? twice.key)} is named twice in properties. Give each property once.`);
+
+	return wanted.flatMap(w => planProperty(existing, w, acceptsOwn, text));
+}
+
 /** By name or display name, then regardless of case. Never guesses between several. */
 function findProperty(properties: readonly Property[], key: string): Property | null {
 	const exact = properties.find(p => p.name === key) ?? properties.find(p => p.displayName === key);
@@ -222,11 +232,11 @@ function findProperty(properties: readonly Property[], key: string): Property | 
 }
 
 function planProperty(
-	before: ProcessorSettings, { key, value, property }: { readonly key: string; readonly value: string | null; readonly property: Property | null }, acceptsOwn: boolean | null, text: string
-): Change[] {
+	existing: readonly Property[], { key, value, property }: { readonly key: string; readonly value: string | null; readonly property: Property | null }, acceptsOwn: boolean | null, text: string
+): PropertyChange[] {
 	if (value === MASK) throw new ChangeError(`${quoteName(key)}: “${MASK}” is how NiFi hides a secret value. Give the real value, or leave the property out to keep the one it has.`);
 
-	if (!property) return [newProperty(before, key, value, acceptsOwn, text)];
+	if (!property) return [newProperty(existing, key, value, acceptsOwn, text)];
 
 	const next = value === null ? null : allowedValue(property, value);
 	// A secret cannot be compared, so a new one is always sent.
@@ -248,8 +258,8 @@ function isShown(current: PropertyValue, value: string | null, defaultValue: str
 	return current.sensitive ? current.isSet === (value !== null) : current.value === (value ?? defaultValue);
 }
 
-function newProperty(before: ProcessorSettings, key: string, value: string | null, acceptsOwn: boolean | null, text: string): Change {
-	const names = before.properties.length > 0 ? `Its properties: ${before.properties.map(p => quoteName(p.displayName)).join(', ')}.` : 'It has no properties.';
+function newProperty(existing: readonly Property[], key: string, value: string | null, acceptsOwn: boolean | null, text: string): PropertyChange {
+	const names = existing.length > 0 ? `Its properties: ${existing.map(p => quoteName(p.displayName)).join(', ')}.` : 'It has no properties.';
 
 	if (value === null) throw new ChangeError(`${capital(text)} has no property ${quoteName(key)} to remove. ${names}`);
 
@@ -300,7 +310,7 @@ function planSettings(before: ProcessorSettings, args: UpdateArgs, text: string)
 	});
 }
 
-function checkPeriod(strategy: string, period: string): void {
+export function checkPeriod(strategy: string, period: string): void {
 	if (PARAMETER.test(period)) return;
 
 	if (strategy === 'TIMER_DRIVEN' && !DURATION.test(period)) {
@@ -443,15 +453,17 @@ function restartText(restart: Restart): string {
 	}
 }
 
+/** Whether a property shows the value it was given. */
+export function propertyTook({ property, value }: PropertyChange, after: readonly Property[]): boolean {
+	const now = after.find(p => p.name === property.name);
+
+	return now ? isShown(now.current, value, now.defaultValue) : value === null;
+}
+
 /** Secrets count as done when they are set or empty as asked, since their value cannot be read. */
 function took(change: Change, after: ProcessorSettings): boolean {
 	switch (change.kind) {
-		case 'property': {
-			const now = after.properties.find(p => p.name === change.property.name);
-
-			return now ? isShown(now.current, change.value, now.defaultValue) : change.value === null;
-		}
-
+		case 'property': return propertyTook(change, after.properties);
 		case 'setting': return after.config[change.key] === change.to;
 		case 'ends': return after.relationships.find(r => r.name === change.relationship)?.autoTerminate === change.ends;
 	}

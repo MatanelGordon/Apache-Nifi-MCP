@@ -1,6 +1,11 @@
 import { analysisTools } from '../tools/analysis.js';
 import { changeTools } from '../tools/changes.js';
 import { clusterTools } from '../tools/cluster.js';
+import { createControllerService } from '../tools/create-controller-service.js';
+import { createProcessor } from '../tools/create-processor.js';
+import { findProcessorTypes } from '../tools/find-processor-types.js';
+import { findServiceTypes } from '../tools/find-service-types.js';
+import { moveComponents } from '../tools/move-components.js';
 import { parameterTools } from '../tools/parameters.js';
 import { processorSettingsTools } from '../tools/processor-settings.js';
 import { readTools } from '../tools/read.js';
@@ -16,6 +21,11 @@ export const ALL_TOOLS: readonly AgentTool[] = [
 	...processorSettingsTools,
 	...versionTools,
 	...clusterTools,
+	findProcessorTypes,
+	findServiceTypes,
+	createProcessor,
+	createControllerService,
+	moveComponents,
 ];
 
 export interface ToolChoice {

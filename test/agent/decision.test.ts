@@ -57,7 +57,7 @@ function setUp(answers = '', turns: readonly Reply[] = []) {
 describe('checking a tool call', () => {
 	it('is for the changes that do harm when they are wrong', () => {
 		expect(ALL_TOOLS.filter(tool => tool.decide).map(tool => tool.name).sort()).toEqual([
-			'change_group_version', 'connect', 'import_flow', 'set_parameters', 'set_state', 'update_processor_settings',
+			'change_group_version', 'connect', 'create_controller_service', 'create_processor', 'import_flow', 'move_components', 'set_parameters', 'set_state', 'update_processor_settings',
 		]);
 		expect(ALL_TOOLS.filter(tool => tool.decide && !tool.changesNiFi)).toEqual([]);
 	});

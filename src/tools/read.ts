@@ -6,6 +6,7 @@ import { componentReference } from '../changes/steps.js';
 import { getBulletinsWithin } from '../nifi/messages.js';
 import { listBuckets, listFlows, listFlowVersions, listRegistryClients } from '../nifi/registry.js';
 import { getControllerServices } from '../nifi/services.js';
+import { canvasOutline } from './canvas.js';
 import { bulletinLine, bytes, eventLine, groupOutline, historyTable, pathOf } from './format.js';
 import { showComponent } from './show-component.js';
 
@@ -58,9 +59,16 @@ export const readTools: readonly AgentTool[] = [
 	defineTool({
 		name: 'show_group',
 		description: 'Everything directly inside one process group: its groups, processors, ports, and the connections between them with their queues.',
-		input: { group: componentReference.default('root') },
+		input: {
+			group: componentReference.default('root'),
+			positions: z.boolean().default(false).describe('Also list where everything is on the canvas, and the bends of the connections. For move_components.'),
+		},
 		changesNiFi: false,
-		run: async ({ group }, { client }) => groupOutline(await getGroupFlow(client, (await findComponent(client, group, ['PROCESS_GROUP'])).id)),
+		async run({ group, positions }, { client }) {
+			const flow = await getGroupFlow(client, (await findComponent(client, group, ['PROCESS_GROUP'])).id);
+
+			return [groupOutline(flow), positions && canvasOutline(flow)].filter(Boolean).join('\n\n');
+		},
 	}),
 
 	defineTool({

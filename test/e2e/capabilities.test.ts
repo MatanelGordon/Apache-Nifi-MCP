@@ -16,6 +16,7 @@ import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import { analysisTests } from './analysis.js';
 import { buildingTests } from './building.js';
 import { clusterTests } from './cluster.js';
+import { creatingTests } from './creating.js';
 import { parameterTests } from './parameters.js';
 import { processorSettingsTests } from './processor-settings.js';
 import { readingTests } from './reading.js';
@@ -46,6 +47,7 @@ describe.each(Object.values(TARGETS) as readonly Target[])('NiFi $name', target 
 	describe('processor settings', () => processorSettingsTests(stage));
 	describe('set_state', () => stateTests(stage));
 	describe('building', () => buildingTests(stage));
+	describe('creating and moving', () => creatingTests(stage, resources));
 	describe('versions', () => versionTests(stage));
 	describe('parameters', () => parameterTests(stage));
 	describe('analysis', () => analysisTests(stage));

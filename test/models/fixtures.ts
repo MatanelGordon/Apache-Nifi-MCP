@@ -10,7 +10,8 @@ type Http = OwnGroup['http'];
 export interface Entity {
 	readonly id: string;
 	readonly revision: { readonly version: number };
-	readonly component: { readonly name: string; readonly state?: string; readonly config?: { readonly properties?: Readonly<Record<string, string | null>> } };
+	readonly position?: { readonly x: number; readonly y: number };
+	readonly component: { readonly name: string; readonly type?: string; readonly state?: string; readonly config?: { readonly properties?: Readonly<Record<string, string | null>> } };
 	readonly status?: { readonly aggregateSnapshot?: { readonly activeThreadCount?: number; readonly percentUseCount?: number } };
 }
 

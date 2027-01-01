@@ -10,6 +10,7 @@ const names = (tools: readonly { readonly name: string }[]): readonly string[] =
 describe('the tools of a call', () => {
 	it('are all there is when changes are allowed', () => {
 		expect(toolsFor({ allowChanges: true, readOnly: false })).toEqual(ALL_TOOLS);
+		expect(names(ALL_TOOLS)).toEqual(expect.arrayContaining(['find_processor_types', 'find_service_types', 'create_processor', 'create_controller_service', 'move_components']));
 	});
 
 	it.each([
@@ -20,7 +21,11 @@ describe('the tools of a call', () => {
 		const tools = toolsFor(choice);
 
 		expect(tools.some(tool => tool.changesNiFi)).toBe(false);
-		expect(names(tools).filter(name => names(changeTools).includes(name))).toEqual([]);
+		const changing = [...names(changeTools), 'create_processor', 'create_controller_service', 'move_components'];
+
+		expect(names(tools).filter(name => changing.includes(name))).toEqual([]);
+		// Looking up types changes nothing.
+		expect(names(tools)).toEqual(expect.arrayContaining(['find_processor_types', 'find_service_types']));
 		expect(names(tools)).toContain('overview');
 	});
 

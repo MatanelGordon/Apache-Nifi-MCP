@@ -118,6 +118,31 @@ describe('what a change tool would change', () => {
 		expect(await targets(toolNamed('change_group_version'), { group: 'Sales' }, context)).toEqual([{ label: 'process group “Sales”', names: ['Sales', salesId] }]);
 	});
 
+	it('is the group a new processor or service goes into, and at the top level never the new name', async () => {
+		const { ids, rootId, targetsOf } = await setUp();
+
+		for (const tool of ['create_processor', 'create_controller_service']) {
+			expect(await targetsOf(tool, { type: 'Anything', group: 'Deliver', name: 'Mine' })).toEqual([{ label: 'process group “Deliver”', names: ['Deliver', ids.deliverId] }]);
+			expect(await targetsOf(tool, { type: 'Anything', name: 'Mine' })).toEqual([
+				{ label: 'the whole flow (process group “NiFi Flow”)', names: ['NiFi Flow', rootId, ...ROOT_NAMES, 'canvas', 'top level'] },
+			]);
+		}
+	});
+
+	it('is every component that moves, or their group when there are more than ten', async () => {
+		const { ids, targetsOf } = await setUp();
+		const place = { x: 1, y: 1 };
+
+		expect(await targetsOf('move_components', { group: 'Deliver', components: [{ component: 'Slow enrich', ...place }, { component: 'Nowhere', ...place }] })).toEqual([
+			{ label: 'processor “Slow enrich” in “Deliver”', names: ['Slow enrich', ids.slowId, 'Deliver'] },
+			{ label: '“Nowhere” in “Deliver”', names: ['Nowhere', 'Deliver'] },
+		]);
+		const many = (count: number) => Array.from({ length: count }, (_, i) => ({ component: `P${i}`, ...place }));
+
+		expect(await targetsOf('move_components', { group: 'Deliver', components: many(10) })).toHaveLength(10);
+		expect(await targetsOf('move_components', { group: 'Deliver', components: many(11) })).toEqual([{ label: 'process group “Deliver”', names: ['Deliver', ids.deliverId] }]);
+	});
+
 	it('is known for every change tool', () => {
 		expect(ALL_TOOLS.filter(tool => tool.changesNiFi && !tool.targets)).toEqual([]);
 	});

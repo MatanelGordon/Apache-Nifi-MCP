@@ -2,7 +2,7 @@ import { describeError, type NiFiClient, type RunStatus, sleep } from 'nifi-anal
 import { setComponentState, setGroupState, setServiceState, type RunnableKind } from '../nifi/mutations.js';
 import { entityBasis, type GroupItem, readContents } from './basis.js';
 import { ChangeError, describe, quoteName, type Found } from './resolve.js';
-import { amount, confirm, type Confirmation, type Confirmed, groupResult, oneResult, type Reading, type Target, type Timing, TIMING } from './state-confirm.js';
+import { amount, confirm, type Confirmation, type Confirmed, groupResult, listProblems, oneResult, type Reading, type Target, type Timing, TIMING } from './state-confirm.js';
 import { groupReader, readRunnable, readService, runnableReading, serviceReading } from './state-readings.js';
 
 export type Action = 'start' | 'stop' | 'enable' | 'disable';
@@ -161,8 +161,9 @@ async function planGroup(client: NiFiClient, component: Found, action: Action, t
 	const forbidden = candidates.filter(item => !item.mayOperate);
 	const count = (status: RunStatus): number => items.filter(item => item.status === status).length;
 	const counts: GroupCounts = { running: count('Running'), stopped: count('Stopped'), invalid: count('Invalid'), disabled: count('Disabled') };
+	const leftOut = action === 'start' ? notStarted(items) : '';
 
-	if (affected.length === 0) throw new StateError(`There is nothing to ${action} in ${describe(component)} (${showCounts(counts)}).${forbidden.length > 0 ? ` This NiFi user may not ${action} ${forbidden.length} of them.` : ''}`);
+	if (affected.length === 0) throw new StateError(`There is nothing to ${action} in ${describe(component)} (${showCounts(counts)}).${forbidden.length > 0 ? ` This NiFi user may not ${action} ${forbidden.length} of them.` : ''}${leftOut && ` ${leftOut}`}`);
 
 	const warnings = [
 		...(component.groupId === null ? ['This is the whole NiFi flow.'] : []),
@@ -184,9 +185,24 @@ async function planGroup(client: NiFiClient, component: Found, action: Action, t
 			// Asked again through the group as well: NiFi 2 does not start or stop a component of a stateless group on its own.
 			const confirmation: Confirmation = { read: groupReader(client, component.id, target, affected), resend: one => setGroupState(client, component.id, target, [one]) };
 
-			return confirmed(component, affected.map(item => item.id), confirmation, timing, outcome => groupResult(describe(component), target, outcome), requireComplete);
+			return confirmed(component, affected.map(item => item.id), confirmation, timing, outcome => groupResult(describe(component), target, outcome), requireComplete).then(result => leftOut ? `${result.replace(/\.$/, '')}. ${leftOut}` : result);
 		},
 	};
+}
+
+/** What a start cannot start, and why. Otherwise a flow that runs only in part reads as one that runs. */
+function notStarted(items: readonly GroupItem[]): string {
+	const reasons = items.flatMap(({ name, status, problems }) => {
+		if (status === 'Invalid') return [`${quoteName(name)} is invalid${problems.length > 0 ? ` (${listProblems(problems)})` : ''}`];
+
+		return status === 'Disabled' ? [`${quoteName(name)} is disabled`] : [];
+	});
+
+	if (reasons.length === 0) return '';
+
+	const more = reasons.length > MAX_NAMED ? [`and ${reasons.length - MAX_NAMED} more`] : [];
+
+	return `Not started: ${[...reasons.slice(0, MAX_NAMED), ...more].join(', ')}.`;
 }
 
 const skipped = (count: number, what: string): string => `${amount(count, what)} ${count === 1 ? 'is' : 'are'} skipped`;

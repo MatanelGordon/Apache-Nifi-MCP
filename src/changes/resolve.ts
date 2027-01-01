@@ -1,5 +1,5 @@
 import { getGroupFlow, mapLimit, type NiFiClient, searchFlow, type SearchHit } from 'nifi-analyzer';
-import { getControllerServices } from '../nifi/services.js';
+import { type ControllerService, getControllerServices } from '../nifi/services.js';
 
 export type ComponentKind = 'PROCESSOR' | 'PROCESS_GROUP' | 'INPUT_PORT' | 'OUTPUT_PORT' | 'FUNNEL' | 'CONTROLLER_SERVICE';
 
@@ -115,8 +115,19 @@ async function findByName(client: NiFiClient, text: string, rootName: string, ki
 		if (found.length > 0) return found;
 	}
 
-	return [];
+	return kinds.includes('CONTROLLER_SERVICE') ? findShownService(client, text) : [];
 }
+
+/** list_services shows a service as `JSON writer (JsonRecordSetWriter)`, and models repeat that as its name. */
+async function findShownService(client: NiFiClient, text: string): Promise<readonly Found[]> {
+	if (!text.endsWith(')')) return [];
+
+	const services = await getControllerServices(client, 'root', { includeAncestors: true, includeDescendants: true });
+
+	return locateAll(client, services.filter(({ name, type }) => same(`${name} (${type})`, text)).map(serviceHit));
+}
+
+const serviceHit = ({ id, name, groupId }: ControllerService): SearchHit => ({ kind: 'CONTROLLER_SERVICE', id, name, groupId, groupName: null, matches: [] });
 
 /**
  * The ways to read a text as a path. “Deliver/Slow enrich” has two parts, and so has
@@ -138,13 +149,13 @@ async function search(client: NiFiClient, text: string, kinds: readonly Componen
 
 	return [...hits, ...services
 		.filter(service => same(service.id, text) || service.name.toLowerCase().includes(text.toLowerCase()))
-		.map(service => ({ kind: 'CONTROLLER_SERVICE' as const, id: service.id, name: service.name, groupId: service.groupId, groupName: null, matches: [] }))];
+		.map(serviceHit)];
 }
 
 async function locate(client: NiFiClient, hit: SearchHit): Promise<Found> {
 	const groupPath = hit.groupId ? (await getGroupFlow(client, hit.groupId)).path.map(crumb => crumb.name).join(' / ') : '';
 
-	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- search filters its hits to ComponentKind before locate is called.
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Every hit comes from search's ComponentKind filter or serviceHit.
 	const kind = hit.kind as ComponentKind;
 
 	return { kind, id: hit.id, name: hit.name || kindName(kind), groupId: hit.groupId, groupPath };
