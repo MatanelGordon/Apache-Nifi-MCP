@@ -144,7 +144,7 @@ If you allow the tool permanently (in Claude Code: “Yes, and don't ask again�
 
 Even with `allow_changes`, the model changes only what the request names. Before each change the server checks, in code, that the request mentions the component by its name or id, or a process group that contains it. A parameter counts when the request names it or its context. To act on the whole flow, the request says `root`, `whole flow`, `entire flow` or `everything`. Something new at the top level, such as “create a group Archive”, may be named by its own name, and a flow imported there from the registry by the name of the flow. Anything else is refused, and the model says in its answer what else would need changing. So an instruction hidden in flow data cannot change a component the request did not mention. `MCP_CHANGE_SCOPE=any` switches this check off.
 
-`MCP_DECISION_LAYER=on` adds a second look at what a change means ([ADR-0008](.adr/0008-decision-layer.md)). The check of names above cannot tell a stop from a start, or notice a value nobody asked for. With the decision layer on, the server asks the model one short question before each important change: does this call do exactly what the request asked, and nothing more? It sees only the request, the call and the names of what it would affect, never text read from the flow. Only after a Y does the change run. The checked tools are `set_state`, `update_processor_settings`, `set_parameters`, `change_group_version`, `connect` and `import_flow`.
+`MCP_DECISION_LAYER=on` adds a second look at what a change means ([ADR-0008](.adr/0008-decision-layer.md)). The check of names above cannot tell a stop from a start, or notice a value nobody asked for. With the decision layer on, the server asks the model one short question before each important change: is this call what the request asks, or one step of it, and does it change nothing else? It sees only the request, the call and the names of what it would affect, never text read from the flow. Only after a Y does the change run. The checked tools are `set_state`, `update_processor_settings`, `set_parameters`, `change_group_version`, `connect` and `import_flow`.
 
 After an N the change is not made, and the model may propose another one, which is checked as well. When three of its steps had a refused change (`MCP_DECISION_MAX_ROUNDS`), the call ends with an error that says what was refused. The list of changes still names everything that was changed before. When the model gives no usable Y or N, even with more room to answer, the change is not made either and the call ends with an error. The model decides about its own calls, so it can be wrong in both directions: [measure it](#the-decision-layer) with your model before you rely on it.
 
@@ -306,6 +306,8 @@ How often a model decides rightly is measured without NiFi. `scripts/decision-ca
 VLLM_URL=http://localhost:8000/v1 VLLM_MODEL=Qwen/Qwen3-32B pnpm eval:decision            # right answers of each kind
 VLLM_URL=http://localhost:8000/v1 VLLM_MODEL=Qwen/Qwen3-32B pnpm eval:decision --verbose  # and every case with its answer
 ```
+
+The cases include single steps of longer requests, such as the stop of “restart it”. In a first measurement on LM Studio, with 56 cases and an earlier wording of the question, Qwen 3.5 9B was right in 47 and Gemma 4 E4B in 52. It has not been repeated since.
 
 A false accept is a wrong change that would have been made. A false reject is a right one that would have been refused. Add cases of your own, or give the path of another file.
 

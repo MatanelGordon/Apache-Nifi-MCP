@@ -3,8 +3,8 @@
 Zod checks the form of a tool call, and `scope.ts` that the request names what it would change.
 Neither notices a stop instead of a start, a similar component that the request also mentions, or
 a value nobody asked for. With `MCP_DECISION_LAYER=on`, the server asks the model before such a
-change whether the call does exactly what the request asked and nothing more. The answer is one
-plain Y or N at temperature 0, and the server acts on it in code.
+change whether the call is what the request asks, or one step of it, and changes nothing else. The
+answer is one plain Y or N at temperature 0, and the server acts on it in code.
 
 **Status:** accepted (decided by the owner on 2027-01-01)
 
@@ -25,9 +25,13 @@ plain Y or N at temperature 0, and the server acts on it in code.
 - The check has one place, `callTool` in `src/agent/loop.ts`: after the form and the scope, before
   the tool runs. The model cannot switch it on or off.
 - The question holds the request, the tool, its arguments, the labels of its `targets()`, and for
-  two tools a note of ours about a version that was left out. Nothing else that was read from NiFi
-  is in it, because that is where a hidden instruction would be. Names of components are in the
-  labels and arguments; both go in as JSON, and the question calls them data.
+  two tools a note of ours: about a version that was left out, and that an import changes nothing that
+  is there already. Nothing else that was read from NiFi is in it, because that is where a hidden
+  instruction would be. Names of components are in the labels and arguments; both go in as JSON, and
+  the question calls them data.
+- The model calls tools one at a time, so the question says that the call may be one step, and that
+  earlier and later calls are not shown. The first wording, “exactly what the request asked and nothing
+  more”, refused the stop of “stop it, then start it again”. Three such steps would fail the request.
 - Only `message.content` is read, without `<think>` blocks, and only its first word counts: Y or YES,
   N or NO. An empty or unclear answer is asked for again with more room: 16 tokens, 64, then
   `MCP_DECISION_MAX_TOKENS`. A text that was cut counts only when it is a single word, because a
@@ -103,14 +107,29 @@ One field of each tool, `decide`, says so:
 
 - It is off by default, because it costs one more call to the model for each checked change.
 - The model judges its own calls, so it can repeat its own mistake. How often has to be measured for
-  each model with `pnpm eval:decision`. No numbers for a real model are known yet.
+  each model with `pnpm eval:decision`.
+- Each call is judged alone. Steps in the wrong order, a step made twice, or a missing one, such as a
+  stop without the start of a restart, are not noticed here. The list of changes shows them.
 - A single question has no protection against a model that prefers the option it reads first, or Y in
   general. The wording names both outcomes, and the cases are half right and half wrong to show it.
 - A model that cannot stop thinking makes each checked change slower, by up to three questions. If
   it does not end within `MCP_DECISION_MAX_TOKENS`, no checked change is made.
 - There is no borderline: a doubtful call is a Y or an N, and nobody sees the doubt.
-- The question has about 200 tokens besides the request and the arguments, so it fits a context of
+- The question has about 250 tokens besides the request and the arguments, so it fits a context of
   8k tokens even with the longest request and call in English.
 - `MCP_READ_ONLY` wins over all of this: then there are no change tools to check.
 - When plans that are confirmed later (ADR-0006, not merged yet) arrive, the same check should run
   when the plan is made, so that a person is never shown a step that would be refused.
+
+## First real measurement, before the question allowed for steps
+
+On LM Studio, with the first 56 cases, half of them right calls:
+
+| Model | Right | False accepts | False rejects |
+|---|---|---|---|
+| Qwen 3.5 9B | 47 of 56 | 6 | 3 |
+| Gemma 4 E4B | 52 of 56 | 2 | 2 |
+
+Both refused the same two right calls, each one step of a longer request. Qwen also refused an import
+at the top level under a new name. The question was changed because of this, and there are 72 cases now,
+with 16 more about steps. The new question has not been measured yet.
