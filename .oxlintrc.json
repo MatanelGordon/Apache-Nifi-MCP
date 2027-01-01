@@ -1,0 +1,217 @@
+{
+	"$schema": "./node_modules/oxlint/configuration_schema.json",
+	"plugins": ["typescript", "unicorn", "import", "node", "promise", "oxc"],
+	"jsPlugins": [{ "name": "@stylistic", "specifier": "@stylistic/eslint-plugin" }],
+	"env": { "node": true, "es2024": true },
+	"ignorePatterns": ["nifi-analyzer/**", "**/dist/**", "**/node_modules/**", "**/coverage/**"],
+	"options": {
+		"typeAware": true,
+		"reportUnusedDisableDirectives": "error",
+		"denyWarnings": true
+	},
+	"categories": {
+		"correctness": "error",
+		"suspicious": "error",
+		"pedantic": "error",
+		"perf": "error",
+		"style": "error"
+	},
+	"rules": {
+		// Independent declarations are the established style.
+		"eslint/one-var": "off",
+		// Object order reflects domain structure and can affect serialized output.
+		"eslint/sort-keys": "off",
+		// NiFi status codes, fixtures and small arithmetic constants are readable in context.
+		"eslint/no-magic-numbers": "off",
+		// Deep readonly parameters conflict with mutable SDK/client types.
+		"typescript/prefer-readonly-parameter-types": "off",
+		// Conditional expressions are idiomatic in this project.
+		"eslint/no-ternary": "off",
+		// Named function declarations and local arrow callbacks are both established.
+		"eslint/func-style": "off",
+		// The ESM API uses named exports.
+		"import/no-named-export": "off",
+		// Single-export modules also use named exports.
+		"import/prefer-default-export": "off",
+		// Keep exports beside their declarations.
+		"import/group-exports": "off",
+		// Keep exports beside their declarations.
+		"import/exports-last": "off",
+		// Imports are grouped by dependency and purpose.
+		"eslint/sort-imports": "off",
+		// Adding Unicode flags to existing regexes can change matching semantics.
+		"eslint/require-unicode-regexp": "off",
+		// Short local names are used for mathematical values and concise callbacks.
+		"eslint/id-length": "off",
+		// NiFi DTOs distinguish null from undefined.
+		"unicorn/no-null": "off",
+		// Short awaited member accesses are established in code and assertions.
+		"unicorn/no-await-expression-member": "off",
+		// Mixed value and inline type imports are established.
+		"import/consistent-type-specifier-style": "off",
+		// Intentional truthiness checks also reject empty strings and zero.
+		"typescript/strict-boolean-expressions": "off",
+		// Existing workflows and fixture setup need cohesive sequential statements.
+		"eslint/max-statements": "off",
+		// Length limits would split otherwise cohesive workflows and suites.
+		"eslint/max-lines-per-function": "off",
+		// Domain modules and their corresponding suites are cohesive.
+		"eslint/max-lines": "off",
+		// Existing helper and SDK signatures use positional parameters.
+		"eslint/max-params": "off",
+		// Route fixtures and parsers already use positional groups.
+		"eslint/prefer-named-capture-group": "off",
+		// NiFi mutations, polling and test requests must run sequentially.
+		"eslint/no-await-in-loop": "off",
+		// Async interface implementations can return values or promises without await.
+		"eslint/require-await": "off",
+		// Async interface implementations can return values or promises without await.
+		"typescript/require-await": "off",
+		// This is a Node.js server.
+		"import/no-nodejs-modules": "off",
+		// Zod schemas and compositional helpers naturally nest calls.
+		"unicorn/max-nested-calls": "off",
+		// Named, typed callbacks are reused intentionally.
+		"unicorn/no-array-callback-reference": "off",
+		// Promise constructors adapt timers, abort signals and callbacks.
+		"promise/avoid-new": "off",
+		// Closely related helpers live inside the workflows that use them.
+		"unicorn/consistent-function-scoping": "off",
+		// Declarations may be assigned after validation or within a try block.
+		"eslint/init-declarations": "off",
+		// Synchronous startup configuration and test fixture reads are deliberate.
+		"node/no-sync": "off",
+		// Promise chains express cache cleanup and separate rejection handlers.
+		"promise/prefer-await-to-then": "off",
+		// Two-argument then deliberately distinguishes source rejection from callback failure.
+		"promise/prefer-catch": "off",
+		// Node and SDK callback interfaces are supported.
+		"promise/prefer-await-to-callbacks": "off",
+		// Sorting existing arrays can be intentional; avoid altering mutation or ordering.
+		"unicorn/no-array-sort": "off",
+		// Reversing existing arrays can be intentional.
+		"unicorn/no-array-reverse": "off",
+		// Fallbacks intentionally include empty strings in several configuration paths.
+		"typescript/prefer-nullish-coalescing": "off",
+		// TypeScript noImplicitReturns already checks exhaustive returns.
+		"typescript/consistent-return": "off",
+		// Concise void callbacks are idiomatic.
+		"typescript/no-confusing-void-expression": "off",
+		// Mapping to a new DTO preserves source objects without mutation.
+		"oxc/no-map-spread": "off",
+		// Existing accumulation preserves immutable values and evaluation order.
+		"oxc/no-accumulating-spread": "off",
+		// Default lexicographic sorting is intentional for canonical keys.
+		"typescript/require-array-sort-compare": "off",
+		// Early continuation keeps polling and iteration readable.
+		"eslint/no-continue": "off",
+		// Explicit snapshots are used while iterating mutable collections.
+		"unicorn/no-useless-spread": "off",
+		// Changing thrown error classes would change behavior.
+		"unicorn/prefer-type-error": "off",
+		// SDK transports expose onclose callback properties.
+		"unicorn/prefer-add-event-listener": "off",
+		// Existing test fixtures contain literal line breaks and escape sequences.
+		"eslint/no-multi-str": "off",
+		// Inline explanatory comments may start with identifiers.
+		"eslint/capitalized-comments": "off",
+		// The automatic conversion can leave explicit array annotations invalid.
+		"unicorn/prefer-set-has": "off",
+		// Single-statement cases and intentional shared labels are established; the fixer introduces fallthrough errors.
+		"unicorn/switch-case-braces": "off",
+		// The unicorn rule already requires grouping for nested ternaries.
+		"eslint/no-nested-ternary": "off",
+		// Methods and function-valued properties both appear intentionally, with different variance.
+		"typescript/method-signature-style": "off",
+		// Cohesive domain modules naturally import several typed helpers.
+		"import/max-dependencies": "off",
+		"eslint/eqeqeq": "error",
+		"eslint/no-unused-vars": "error",
+		// The MCP SDK specifies this protocol field.
+		"eslint/no-underscore-dangle": ["error", { "allow": ["_meta"] }],
+		// Direct property access is clearer when reading a single member.
+		"eslint/prefer-destructuring": ["error", { "array": true, "object": false }],
+		// Single-line guard clauses are established; require braces for multi-line bodies.
+		"eslint/curly": ["error", "multi-line", "consistent"],
+		"typescript/no-explicit-any": "error",
+		"typescript/no-floating-promises": "error",
+		"eslint/no-console": ["error", { "allow": ["error"] }],
+		"@stylistic/brace-style": ["error", "1tbs", { "allowSingleLine": true }],
+		"@stylistic/block-spacing": ["error", "always"],
+		"@stylistic/indent": ["error", "tab", { "SwitchCase": 1 }],
+		"@stylistic/quotes": ["error", "single", { "avoidEscape": true }],
+		"@stylistic/padding-line-between-statements": [
+			"error",
+			{ "blankLine": "always", "prev": "*", "next": ["if", "for", "while", "do", "switch", "try", "function", "class", "block", "block-like", { "selector": ":matches(ExportNamedDeclaration, ExportDefaultDeclaration)[declaration.type=ClassDeclaration]" }, "return"] },
+			{ "blankLine": "always", "prev": ["if", "for", "while", "do", "switch", "try", "function", "class", "block", "block-like", { "selector": ":matches(ExportNamedDeclaration, ExportDefaultDeclaration)[declaration.type=ClassDeclaration]" }, "const", "let", "var", { "selector": "ExportNamedDeclaration[declaration.type=VariableDeclaration]" }], "next": "*" },
+			{ "blankLine": "any", "prev": ["const", "let", "var", { "selector": "ExportNamedDeclaration[declaration.type=VariableDeclaration]" }], "next": ["const", "let", "var", { "selector": "ExportNamedDeclaration[declaration.type=VariableDeclaration]" }] },
+			{ "blankLine": "never", "prev": { "selector": "SwitchCase[consequent.length=0]" }, "next": ["case", "default"] }
+		],
+		"@stylistic/padded-blocks": ["error", "never"],
+		"@stylistic/no-multiple-empty-lines": ["error", { "max": 1, "maxEOF": 0, "maxBOF": 0 }],
+		"@stylistic/eol-last": ["error", "always"],
+		"@stylistic/no-trailing-spaces": "error"
+	},
+	"overrides": [
+		{
+			"files": ["test/**/*"],
+			"plugins": ["typescript", "unicorn", "import", "node", "promise", "oxc", "vitest"],
+			"rules": {
+				// Vitest matchers and SDK test doubles expose loosely typed data.
+				"typescript/no-unsafe-type-assertion": "off",
+				"typescript/no-unsafe-assignment": "off",
+				"typescript/no-unsafe-member-access": "off",
+				"typescript/no-unsafe-return": "off",
+				// Test stage helpers and fake resources have closure-bound methods.
+				"typescript/unbound-method": "off",
+				"vitest/no-focused-tests": "error",
+				"vitest/no-disabled-tests": "error",
+				"vitest/expect-expect": "error",
+				"vitest/no-conditional-expect": "error",
+				"vitest/no-conditional-tests": "error",
+				"vitest/no-standalone-expect": "error",
+				"vitest/require-awaited-expect-poll": "error",
+				"vitest/valid-describe-callback": "error",
+				"vitest/valid-expect": "error",
+				"vitest/valid-expect-in-promise": "error",
+				"vitest/valid-title": "error",
+				"vitest/no-identical-title": "error",
+				"vitest/no-duplicate-hooks": "error",
+				"vitest/no-import-node-test": "error",
+				// Existing assertions sometimes test rejection alone, independent of the error message.
+				"vitest/require-to-throw-message": "off"
+			}
+		},
+		{
+			"files": ["test/e2e/**", "test/models/**"],
+			"plugins": ["typescript", "unicorn", "import", "node", "promise", "oxc", "vitest"],
+			"rules": {
+				// Real-service capabilities determine which scenarios and assertions apply.
+				"vitest/no-conditional-expect": "off",
+				"vitest/no-conditional-tests": "off",
+				"vitest/valid-describe-callback": "off",
+				"vitest/no-standalone-expect": "off"
+			}
+		},
+		{
+			"files": ["test/changes/state.test.ts"],
+			"plugins": ["typescript", "unicorn", "import", "node", "promise", "oxc", "vitest"],
+			"rules": {
+				// Assertions depend on the parameterized NiFi version and state.
+				"vitest/no-conditional-expect": "off"
+			}
+		},
+		{
+			"files": ["test/models/models.test.ts"],
+			"plugins": ["typescript", "unicorn", "import", "node", "promise", "oxc", "vitest"],
+			"rules": {
+				// The live model suite skips when unconfigured, and registers scenarios through helpers.
+				"vitest/no-disabled-tests": "off",
+				"vitest/expect-expect": "off",
+				"vitest/valid-title": "off",
+				// The interactive model suite deliberately reports cost and skip information.
+				"eslint/no-console": ["error", { "allow": ["error", "log"] }]
+			}
+		}
+	]
+}

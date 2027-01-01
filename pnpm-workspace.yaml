@@ -6,3 +6,5 @@ onlyBuiltDependencies:
   - esbuild
 ignoredBuiltDependencies:
   - better-sqlite3
+  # The root prepare script installs hooks only in development Git checkouts.
+  - lefthook

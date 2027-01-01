@@ -8,6 +8,7 @@ import { groupReader, readRunnable, readService, runnableReading, serviceReading
 export type Action = 'start' | 'stop' | 'enable' | 'disable';
 
 /** Not possible in the state the component is in now. An earlier step of the same plan may change that. */
+// oxlint-disable-next-line unicorn/custom-error-definition -- StateError intentionally inherits the public ChangeError name.
 export class StateError extends ChangeError {}
 
 export interface StatePlan {
@@ -30,10 +31,12 @@ const CHECK_INTERVAL_MS = 250;
 async function onceChecked<T>(read: () => Promise<T>, isChecking: (now: T) => boolean): Promise<T> {
 	const deadline = Date.now() + CHECK_TIMEOUT_MS;
 	let now = await read();
+
 	while (isChecking(now) && Date.now() < deadline) {
 		await sleep(CHECK_INTERVAL_MS);
 		now = await read();
 	}
+
 	return now;
 }
 
@@ -52,11 +55,13 @@ export function planState(client: NiFiClient, component: Found, action: Action, 
 /** Confirms the change that was just sent. A change NiFi took is done, even when its new state cannot be read. */
 async function confirmed(component: Found, ids: readonly string[], confirmation: Confirmation, timing: Timing, result: (outcome: Confirmed) => string): Promise<string> {
 	let outcome: Confirmed;
+
 	try {
 		outcome = await confirm(ids, confirmation, timing);
 	} catch (error) {
 		return acceptedButUnreadable(component, error);
 	}
+
 	return result(outcome);
 }
 
@@ -67,25 +72,33 @@ async function planRunnable(client: NiFiClient, component: Found, kind: Runnable
 	const text = describe(component);
 	const set = async (target: Target): Promise<string> => {
 		const send = (): Promise<void> => setComponentState(client, kind, component.id, target === 'ENABLED' ? 'STOPPED' : target);
+
 		await send();
 		const read = async (): Promise<readonly Reading[]> => [runnableReading((await readRunnable(client, kind, component.id)).now, target)];
+
 		return confirmed(component, [component.id], { read, resend: send }, timing, outcome => oneResult(capitalize(text), target, outcome));
 	};
 
 	switch (action) {
 		case 'start':
 			if (status === 'Running') throw new StateError(`${capitalize(text)} is already running.`);
+
 			if (status === 'Disabled') throw new StateError(`${capitalize(text)} is disabled. Enable it first.`);
+
 			if (problems.length > 0) throw new StateError(`${capitalize(text)} cannot start until this is fixed:\n${problems.map(p => `- ${p}`).join('\n')}`);
+
 			return { summary: `Start ${text}`, warnings: [], basis, run: () => set('RUNNING') };
 		case 'stop':
 			if (status !== 'Running') throw new StateError(`${capitalize(text)} is not running (${status.toLowerCase()}).`);
+
 			return { summary: `Stop ${text}`, warnings: [], basis, run: () => set('STOPPED') };
 		case 'enable':
 			if (status !== 'Disabled') throw new StateError(`${capitalize(text)} is not disabled (${status.toLowerCase()}).`);
+
 			return { summary: `Enable ${text}`, warnings: ['It will be enabled but not started.'], basis, run: () => set('ENABLED') };
 		case 'disable':
 			if (status === 'Disabled') throw new StateError(`${capitalize(text)} is already disabled.`);
+
 			return {
 				summary: status === 'Running' ? `Stop and disable ${text}` : `Disable ${text}`,
 				warnings: [],
@@ -94,6 +107,7 @@ async function planRunnable(client: NiFiClient, component: Found, kind: Runnable
 					const disable = (): Promise<string> => set('DISABLED');
 					// NiFi only disables what has fully stopped, and the state may have changed since the plan.
 					const isRunning = (await readRunnable(client, kind, component.id)).now.status === 'Running';
+
 					return isRunning ? finishDisabling(await set('STOPPED'), disable) : disable();
 				},
 			};
@@ -126,6 +140,7 @@ async function planGroup(client: NiFiClient, component: Found, action: Action, t
 	const forbidden = candidates.filter(item => !item.mayOperate);
 	const count = (status: RunStatus): number => items.filter(item => item.status === status).length;
 	const counts: GroupCounts = { running: count('Running'), stopped: count('Stopped'), invalid: count('Invalid'), disabled: count('Disabled') };
+
 	if (affected.length === 0) throw new StateError(`There is nothing to ${action} in ${describe(component)} (${showCounts(counts)}).${forbidden.length > 0 ? ` This NiFi user may not ${action} ${forbidden.length} of them.` : ''}`);
 
 	const warnings = [
@@ -136,6 +151,7 @@ async function planGroup(client: NiFiClient, component: Found, action: Action, t
 		...(forbidden.length > 0 ? [`${skipped(forbidden.length, 'component')}, because this NiFi user may not ${action} ${them(forbidden.length)}.`] : []),
 	];
 	const target = TARGETS[action];
+
 	return {
 		summary: `${capitalize(action)} everything in ${describe(component)}: ${amount(affected.length, 'component')} — ${listNames(affected)}`,
 		warnings,
@@ -144,6 +160,7 @@ async function planGroup(client: NiFiClient, component: Found, action: Action, t
 			await setGroupState(client, component.id, target, affected);
 			// Asked again through the group as well: NiFi 2 does not start or stop a component of a stateless group on its own.
 			const confirmation: Confirmation = { read: groupReader(client, component.id, target, affected), resend: one => setGroupState(client, component.id, target, [one]) };
+
 			return confirmed(component, affected.map(item => item.id), confirmation, timing, outcome => groupResult(describe(component), target, outcome));
 		},
 	};
@@ -155,6 +172,7 @@ const showCounts = ({ running, stopped, invalid, disabled }: GroupCounts): strin
 
 function listNames(items: readonly GroupItem[]): string {
 	const shown = items.slice(0, MAX_NAMED).map(item => quoteName(item.name));
+
 	return [...shown, ...(items.length > MAX_NAMED ? [`and ${items.length - MAX_NAMED} more`] : [])].join(', ');
 }
 
@@ -165,25 +183,32 @@ async function planService(client: NiFiClient, component: Found, action: Action,
 	const { component: service } = entity;
 	const state = service?.state ?? 'UNKNOWN';
 	const text = describe(component);
-	const wanted = action === 'enable' ? 'ENABLED' : action === 'disable' ? 'DISABLED' : null;
+	const wanted = action === 'enable' ? 'ENABLED' : (action === 'disable' ? 'DISABLED' : null);
 
 	if (!wanted) throw new ChangeError(`${capitalize(text)} cannot be ${action === 'start' ? 'started' : 'stopped'}. Use enable or disable.`);
+
 	if (state === wanted) throw new StateError(`${capitalize(text)} is already ${wanted.toLowerCase()}.`);
+
 	if (wanted === 'ENABLED' && service?.validationErrors?.length) {
 		throw new StateError(`${capitalize(text)} cannot be enabled until this is fixed:\n${service.validationErrors.map(p => `- ${p}`).join('\n')}`);
 	}
+
 	const users = (service?.referencingComponents ?? []).filter(r => r.component?.state === 'RUNNING' || r.component?.state === 'ENABLED');
+
 	if (wanted === 'DISABLED' && users.length > 0) {
 		throw new StateError(`${capitalize(text)} is in use. Stop or disable these first: ${users.map(r => quoteName(r.component?.name ?? 'hidden')).join(', ')}.`);
 	}
+
 	return {
 		summary: `${capitalize(action)} ${text}`,
 		warnings: [],
 		basis: entityBasis(component.kind, component.id, entity),
 		async run() {
 			const send = (): Promise<void> => setServiceState(client, component.id, wanted);
+
 			await send();
 			const read = async (): Promise<readonly Reading[]> => [serviceReading(component.id, await readService(client, component.id), wanted)];
+
 			return confirmed(component, [component.id], { read, resend: send }, timing, outcome => oneResult(capitalize(text), wanted, outcome));
 		},
 	};

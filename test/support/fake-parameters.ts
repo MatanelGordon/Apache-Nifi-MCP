@@ -67,10 +67,11 @@ const ALLOWED = { canRead: true, canWrite: true };
 const DENIED = { canRead: false, canWrite: false };
 
 export function createFakeParameters(options: { readonly version?: string } = {}) {
+	// oxlint-disable-next-line unicorn/prefer-number-coercion -- parseInt reads the major version from a dotted version string.
 	const hasAssets = Number.parseInt(options.version ?? '1.28.0', 10) >= 2;
 	const contexts = new Map<string, FakeContext>();
 	const updates = new Map<string, FakeUpdate>();
-	let uses: ReadonlyArray<{ readonly componentId: string; readonly parameter: string }> = [];
+	let uses: readonly { readonly componentId: string; readonly parameter: string }[] = [];
 	let scripts: readonly UpdateScript[] = [];
 	let serial = 0;
 	let nifi: FakeNiFi | null = null;
@@ -78,15 +79,19 @@ export function createFakeParameters(options: { readonly version?: string } = {}
 	const nextId = (): string => `cafe0000-0000-4000-8000-${(++serial).toString(16).padStart(12, '0')}`;
 	const flow = (): FakeNiFi['flow'] => {
 		if (!nifi) throw new Error('Start the fake NiFi with these routes first.');
+
 		return nifi.flow;
 	};
 	const find = (id: string): FakeContext => {
 		const context = contexts.get(id);
+
 		if (!context) throw new HttpReply(404, `Unable to find Parameter Context with id '${id}'.`);
+
 		return context;
 	};
 	const put = (context: FakeContext): FakeContext => {
 		contexts.set(context.id, context);
+
 		return context;
 	};
 
@@ -94,28 +99,33 @@ export function createFakeParameters(options: { readonly version?: string } = {}
 	const family = (id: string): FakeContext[] => [...contexts.values()].filter(context => context.id === id || context.inherits.some(parent => family(parent).some(c => c.id === id)));
 
 	/** Its own parameters first, then those it inherits, in order. The first one of a name wins. */
-	function effective(context: FakeContext): ReadonlyArray<{ readonly parameter: FakeParameter; readonly owner: FakeContext }> {
+	function effective(context: FakeContext): readonly { readonly parameter: FakeParameter; readonly owner: FakeContext }[] {
 		const all = [
 			...context.parameters.map(parameter => ({ parameter, owner: context })),
 			...context.inherits.flatMap(id => effective(find(id))),
 		];
+
 		return all.filter((item, i) => all.findIndex(other => other.parameter.name === item.parameter.name) === i);
 	}
 
 	function component(id: string) {
 		const { processors, services, groups } = flow();
 		const item = processors.get(id) ?? services.get(id);
+
 		if (!item) throw new Error(`No processor or service ${id} in the fake flow.`);
+
 		return { item, kind: processors.has(id) ? 'PROCESSOR' : 'CONTROLLER_SERVICE', groupName: groups.get(item.groupId)?.name ?? null };
 	}
 
 	function usersOf(names: readonly string[], groupIds: readonly string[]): string[] {
 		const ids = uses.filter(use => names.includes(use.parameter)).map(use => use.componentId);
+
 		return [...new Set(ids)].filter(id => groupIds.includes(component(id).item.groupId));
 	}
 
 	function affectedEntity(id: string) {
 		const { item, kind, groupName } = component(id);
+
 		return {
 			id, referenceType: kind, revision: { version: item.revision }, permissions: ALLOWED,
 			processGroup: { id: item.groupId, name: groupName },
@@ -140,8 +150,11 @@ export function createFakeParameters(options: { readonly version?: string } = {}
 
 	function contextEntity(context: FakeContext, withInherited: boolean) {
 		const revision = { version: context.revision };
+
 		if (!context.readable) return { id: context.id, revision, permissions: DENIED };
+
 		const parameters = withInherited ? effective(context) : context.parameters.map(parameter => ({ parameter, owner: context }));
+
 		return {
 			id: context.id, revision, permissions: ALLOWED,
 			component: {
@@ -149,6 +162,7 @@ export function createFakeParameters(options: { readonly version?: string } = {}
 				parameters: parameters.map(({ parameter, owner }) => parameterEntity(parameter, owner, context)),
 				boundProcessGroups: context.groups.map(id => {
 					const group = flow().groups.get(id);
+
 					return { id, permissions: ALLOWED, component: { id, name: group?.name, parentGroupId: group?.groupId } };
 				}),
 				inheritedParameterContexts: context.inherits.map(id => ({ id, permissions: ALLOWED, component: { id, name: find(id).name } })),
@@ -164,6 +178,7 @@ export function createFakeParameters(options: { readonly version?: string } = {}
 
 	function updateEntity(update: FakeUpdate) {
 		const context = find(update.contextId);
+
 		return {
 			...(update.complete && { parameterContextRevision: { version: context.revision } }),
 			request: {
@@ -185,18 +200,21 @@ export function createFakeParameters(options: { readonly version?: string } = {}
 	}
 
 	function apply(context: FakeContext, changes: readonly Change[]): void {
-		const running = usersOf(changes.map(change => change.name), family(context.id).flatMap(c => c.groups))
-			.map(component).filter(({ item }) => item.state === 'RUNNING' || item.state === 'ENABLED');
-		const [busy] = running;
+		const busy = usersOf(changes.map(change => change.name), family(context.id).flatMap(c => c.groups))
+			.map(component).find(({ item }) => item.state === 'RUNNING' || item.state === 'ENABLED');
+
 		if (busy) throw new Error(`Cannot update parameter '${changes[0]?.name}' because it is referenced by ${busy.item.name}, which is currently running`);
+
 		const kept = context.parameters.filter(parameter => !changes.some(change => change.name === parameter.name));
 		const added = changes.flatMap(change => 'deleted' in change ? [] : [change]);
+
 		put({ ...context, parameters: [...kept, ...added], revision: context.revision + 1 });
 	}
 
 	function finish(update: FakeUpdate): FakeUpdate {
 		const { script } = update;
 		let failure = script.failure ?? null;
+
 		if (!failure || script.failsAfterChange) {
 			try {
 				apply(find(update.contextId), update.changes);
@@ -204,23 +222,33 @@ export function createFakeParameters(options: { readonly version?: string } = {}
 				failure = `Failed to update Parameter Context due to java.lang.IllegalStateException: ${(error as Error).message}`;
 			}
 		}
+
 		setActive(update.stopped, true);
+
 		return { ...update, complete: true, failure };
 	}
 
 	/** What NiFi makes of one parameter of the request: a deletion, or the parameter as it will be. */
 	function changeOf(entry: unknown, context: FakeContext): Change | null {
 		const name = textAt(entry, 'parameter', 'name') ?? '';
+
 		if (at(entry, 'parameter', 'inherited') === true) return null;
+
 		if (!NAME.test(name)) throw new HttpReply(400, `The Parameter Name '${name}' is not a valid Parameter Name. Parameter Names may only contain letters, numbers, spaces, '.', '-' and '_'.`);
+
 		const [value, sensitive, description] = ['value', 'sensitive', 'description'].map(key => at(entry, 'parameter', key));
-		if (value == null && sensitive == null && description == null) return { name, deleted: true };
+
+		if ([value, sensitive, description].every(item => item === null || item === undefined)) return { name, deleted: true };
+
 		const existing = context.parameters.find(parameter => parameter.name === name);
-		const newValue = typeof value === 'string' ? value : at(entry, 'parameter', 'valueRemoved') === true ? null : existing?.value ?? null;
+		const newValue = typeof value === 'string' ? value : (at(entry, 'parameter', 'valueRemoved') === true ? null : existing?.value ?? null);
+
 		if (existing && existing.sensitive !== (sensitive === true) && newValue !== null) {
 			const words = (is: boolean): string => is ? 'sensitive' : 'not sensitive';
+
 			throw new HttpReply(409, `Cannot update Parameters because doing so would change Parameter '${name}' from ${words(existing.sensitive)} to ${words(sensitive === true)}`);
 		}
+
 		return {
 			name, value: newValue, sensitive: sensitive === true,
 			description: typeof description === 'string' ? description : existing?.description ?? null,
@@ -230,55 +258,78 @@ export function createFakeParameters(options: { readonly version?: string } = {}
 
 	function submit(request: FakeRequest, contextId: string): HttpReply {
 		const context = find(contextId);
+
 		if (textAt(request.body, 'component', 'id') !== context.id) throw new HttpReply(400, 'ID of Parameter Context in message body does not match Parameter Context ID supplied in URI');
+
 		const version = at(request.body, 'revision', 'version');
+
 		if (version !== context.revision) {
 			throw new HttpReply(409, `[${String(version)}, ${textAt(request.body, 'revision', 'clientId')}, ${context.id}] is not the most up-to-date revision. This component appears to have been modified`);
 		}
+
 		const entries = at(request.body, 'component', 'parameters');
+
 		if (!Array.isArray(entries)) throw new HttpReply(400, 'Parameter Context must be specified');
+
 		const changes = entries.flatMap(entry => changeOf(entry, context) ?? []);
+
 		if (context.provider && changes.length > 0) {
 			throw new HttpReply(400, `Parameters for Context [${context.name}] cannot be manually updated because they are provided by Parameter Provider [${context.provider}]`);
 		}
+
 		const [script = {}, ...rest] = scripts;
+
 		scripts = rest;
 		const affected = usersOf(changes.map(change => change.name), family(context.id).flatMap(c => c.groups));
 		const stopped = affected.filter(id => ['RUNNING', 'ENABLED'].includes(component(id).item.state));
+
 		setActive(stopped, false);
 		const started: FakeUpdate = { id: nextId(), contextId, changes, script, looks: 0, complete: false, failure: null, affected, stopped };
 		const update = script.looks === 0 ? finish(started) : started;
+
 		updates.set(update.id, update);
+
 		return json(updateEntity(update));
 	}
 
 	function look(updateId: string): HttpReply {
 		const update = updates.get(updateId);
+
 		if (!update) throw new HttpReply(404, `Could not find request of type update-requests with ID ${updateId}`);
+
 		if (update.looks === 0) update.script.meanwhile?.();
+
 		const looked = { ...update, looks: update.looks + 1 };
 		const next = !update.complete && looked.looks >= (update.script.looks ?? 2) ? finish(looked) : looked;
+
 		updates.set(updateId, next);
+
 		return json(updateEntity(next));
 	}
 
 	function removeUpdate(updateId: string): HttpReply {
 		const update = updates.get(updateId);
+
 		if (!update) throw new HttpReply(404, `Could not find request of type update-requests with ID ${updateId}`);
+
 		updates.delete(updateId);
+
 		// A cancelled request does not start again what it stopped.
 		return json(updateEntity(update));
 	}
 
 	const routes: RouteSet = started => {
 		nifi = started;
+
 		return [
 			{ method: 'GET', path: /^\/flow\/parameter-contexts$/, reply: () => json({ parameterContexts: [...contexts.values()].map(c => contextEntity(c, false)), currentTime: '22:15:24 UTC' }) },
 			{
 				method: 'GET', path: /^\/parameter-contexts\/([^/]+)$/,
 				reply: (request, id = '') => {
 					const context = find(id);
+
 					if (!context.readable) throw new HttpReply(403, `Unable to view Parameter Context with ID ${id}. Contact the system administrator.`);
+
 					return json(contextEntity(context, request.query.includeInheritedParameters === 'true'));
 				},
 			},
@@ -290,8 +341,9 @@ export function createFakeParameters(options: { readonly version?: string } = {}
 
 	return {
 		routes,
-		addContext(context: New<Omit<FakeContext, 'parameters'>> & { readonly parameters?: ReadonlyArray<New<FakeParameter>> }): FakeContext {
+		addContext(context: New<Omit<FakeContext, 'parameters'>> & { readonly parameters?: readonly New<FakeParameter>[] }): FakeContext {
 			const parameters = (context.parameters ?? []).map(p => ({ value: null, sensitive: false, description: null, provided: false, assets: [], ...p }));
+
 			return put({ id: nextId(), description: null, revision: 0, inherits: [], groups: [], provider: null, readable: true, ...context, parameters });
 		},
 		/** The component uses these parameters of the context bound to its group. */
@@ -328,8 +380,10 @@ export function addSampleContexts(nifi: FakeNiFi, parameters: FakeParameters, id
 			{ name: 'model', assets: ['model.bin'] },
 		],
 	});
+
 	parameters.use(ids.tagId, 'db.url');
 	parameters.use(ids.serviceId, 'db.url', 'db.password');
 	parameters.use(ids.slowId, 'region');
+
 	return { base, prod };
 }

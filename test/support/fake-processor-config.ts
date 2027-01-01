@@ -73,6 +73,7 @@ const CONFIG_FIELDS = ['schedulingStrategy', 'schedulingPeriod', 'concurrentlySc
 /** A fake NiFi of the given version whose processors can be edited. */
 export function startFakeProcessorNiFi(resources: Resources, options: FakeNiFiPlusOptions & ProcessorConfigOptions = {}): Promise<FakeNiFi> {
 	const { major = 1, types, validatingMs, afterUpdate, ...nifiOptions } = options;
+
 	return startFakeNiFiPlus(resources, {
 		version: major === 2 ? '2.2.0' : '1.28.0',
 		...nifiOptions,
@@ -92,11 +93,14 @@ export function processorConfigRoutes(options: ProcessorConfigOptions = {}): Rou
 
 		function entityOf(processor: FakeProcessor): object {
 			const base = processorEntity(processor) as Readonly<Record<string, unknown>> & { readonly component?: Readonly<Record<string, unknown>> & { readonly config: Config } };
+
 			if (!base.component) return base;
+
 			const type = typeOf(processor);
 			const descriptors = descriptorsOf(processor.config);
 			const properties = Object.fromEntries(Object.entries(propertiesOf(processor.config))
-				.map(([name, value]) => [name, value === null ? descriptors[name]?.defaultValue ?? null : descriptors[name]?.sensitive ? MASK : value]));
+				.map(([name, value]) => [name, value === null ? descriptors[name]?.defaultValue ?? null : (descriptors[name]?.sensitive ? MASK : value)]));
+
 			return {
 				...base,
 				component: {
@@ -119,28 +123,38 @@ export function processorConfigRoutes(options: ProcessorConfigOptions = {}): Rou
 
 		function update(request: FakeRequest, id: string): HttpReply {
 			const processor = find(id);
+
 			checkRevision(request, processor);
+
 			if (processor.state === 'RUNNING' || processor.readsUntilIdle > 0) throw new HttpReply(409, `${id} is not stopped. Current state is ${processor.state === 'RUNNING' ? 'RUNNING' : 'STOPPING'}.`);
+
 			const wanted = (at(request.body, 'component', 'config') ?? {}) as Config;
 			const relationships = wanted.autoTerminatedRelationships as readonly string[] | undefined;
+
 			if (relationships?.some(name => !processor.relationships.some(r => r.name === name))) throw new HttpReply(400, 'Unknown relationship.');
+
 			const edited: FakeProcessor = {
 				...processor,
 				config: editConfig(processor.config, wanted, typeOf(processor)),
 				relationships: relationships ? processor.relationships.map(r => ({ ...r, autoTerminate: relationships.includes(r.name) })) : processor.relationships,
 			};
 			const checked = { ...edited, validationErrors: problemsOf(edited, typeOf(edited)), validatingUntil: Date.now() + validatingMs };
+
 			return json(entityOf(flow.updateProcessor(id, { ...checked, ...afterUpdate(checked) })));
 		}
 
 		function runStatus(request: FakeRequest, id: string): HttpReply {
 			const processor = find(id);
+
 			checkRevision(request, processor);
 			const state = textAt(request.body, 'state') as RunState;
+
 			if (state === 'RUNNING' && processor.state !== 'RUNNING' && processor.readsUntilIdle > 0) {
 				throw new HttpReply(409, `${id} cannot be started because it is not stopped. Current state is STOPPING`);
 			}
+
 			flow.setRunState(processor, state);
+
 			return json(entityOf(find(id)));
 		}
 
@@ -148,11 +162,14 @@ export function processorConfigRoutes(options: ProcessorConfigOptions = {}): Rou
 			const processor = find(id);
 			// As in the analyzer's fake: a processor that was stopped shows a busy thread for a few more reads.
 			const isFinishing = processor.state !== 'RUNNING' && processor.readsUntilIdle > 0;
+
 			if (isFinishing) flow.processors.set(id, { ...processor, readsUntilIdle: processor.readsUntilIdle - 1 });
+
 			return json(entityOf(isFinishing ? { ...processor, snapshot: { ...processor.snapshot, activeThreadCount: 1 } } : processor));
 		}
 
 		const described = Object.entries(types).map(([type, info]) => ({ type, ...definitionOf(info) }));
+
 		return [
 			{ method: 'GET', path: /^\/processors\/([^/]+)$/, reply: (_, id = '') => read(id) },
 			{ method: 'PUT', path: /^\/processors\/([^/]+)$/, reply: (request, id = '') => update(request, id) },
@@ -162,8 +179,11 @@ export function processorConfigRoutes(options: ProcessorConfigOptions = {}): Rou
 				path: /^\/flow\/processor-definition\/([^/]+)\/([^/]+)\/([^/]+)\/([^/]+)$/,
 				reply(_, group = '', artifact = '', bundleVersion = '', type = '') {
 					const found = described.find(candidate => candidate.type === type);
+
 					if (major === 1) throw new HttpReply(404, 'The specified resource could not be found.');
+
 					if (!found || bundleVersion !== version) throw new HttpReply(404, `Unable to find definition for [${group}:${artifact}:${bundleVersion}:${type}]`);
+
 					return json({ group, artifact, version, ...found });
 				},
 			},
@@ -196,17 +216,22 @@ function editConfig(config: Config, wanted: Config, type: FakeProcessorType): Co
 	const changes = Object.entries((wanted.properties ?? {}) as Readonly<Record<string, string | null>>);
 	const { properties, descriptors } = changes.reduce(({ properties: values, descriptors: known }, [name, value]) => {
 		const descriptor = known[name];
+
 		if ((value === MASK && descriptor?.sensitive) || (value === null && descriptor?.required)) return { properties: values, descriptors: known };
+
 		if (value === null && (!descriptor || descriptor.dynamic)) {
 			const { [name]: _value, ...otherValues } = values;
 			const { [name]: _descriptor, ...otherDescriptors } = known;
+
 			return { properties: otherValues, descriptors: otherDescriptors };
 		}
+
 		return {
 			properties: { ...values, [name]: value },
 			descriptors: descriptor ? known : { ...known, [name]: { name, displayName: name, dynamic: true, required: false, sensitive: false } },
 		};
 	}, { properties: propertiesOf(config), descriptors: descriptorsOf(config) });
+
 	return { ...config, ...fields, ...serial, properties, descriptors };
 }
 
@@ -219,16 +244,22 @@ function problemsOf(processor: FakeProcessor, type: FakeProcessorType): readonly
 	const descriptors = Object.entries(descriptorsOf(processor.config));
 	const labels = descriptors.flatMap(([name, descriptor]) => [name, descriptor.displayName ?? name]);
 	const others = processor.validationErrors.filter(problem => !labels.some(label => problem.startsWith(`'${label}'`)));
+
 	return [...others, ...descriptors.flatMap(([name, descriptor]) => {
 		const label = descriptor.displayName ?? name;
-		if (descriptor.required && properties[name] == null && descriptor.defaultValue === undefined) return [`'${label}' is invalid because ${label} is required`];
+
+		if (descriptor.required && (properties[name] === null || properties[name] === undefined) && descriptor.defaultValue === undefined) return [`'${label}' is invalid because ${label} is required`];
+
 		if (descriptor.dynamic && !type.dynamicProperties) return [`'${name}' validated against '${properties[name] ?? ''}' is invalid because '${name}' is not a supported property or has no Validator associated with it`];
+
 		return [];
 	})];
 }
 
 function checkRevision(request: FakeRequest, item: { readonly id: string; readonly revision: number }): void {
 	const given = at(request.body, 'revision', 'version');
+
 	if (given === item.revision) return;
+
 	throw new HttpReply(409, `[${String(given)}, ${textAt(request.body, 'revision', 'clientId')}, ${item.id}] is not the most up-to-date revision. This component appears to have been modified`);
 }

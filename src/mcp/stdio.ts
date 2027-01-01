@@ -21,9 +21,13 @@ import { createServices } from './services.js';
  */
 async function dataDir(): Promise<string> {
 	const given = process.env.DATA_DIR?.trim();
+
 	if (given) return given;
+
 	const own = await mkdtemp(path.join(tmpdir(), 'nifi-mcp-'));
+
 	process.once('exit', () => rmSync(own, { recursive: true, force: true }));
+
 	return own;
 }
 
@@ -38,11 +42,15 @@ async function settings(): Promise<McpConfig> {
 
 const services = createServices(await settings());
 const transport = new StdioServerTransport();
+
 transport.onclose = () => {
 	services.close();
 	process.exit(0);
 };
+
 process.stdin.on('end', () => void transport.close());
+
 // The folder of its own goes also when the AI client stops this with a signal.
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => void transport.close());
+
 await createMcpServer(services).connect(transport);

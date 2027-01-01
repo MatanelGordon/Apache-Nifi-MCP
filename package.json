@@ -22,7 +22,12 @@
 		"test": "vitest run",
 		"test:coverage": "vitest run --coverage",
 		"test:e2e": "vitest run --config vitest.e2e.config.ts",
-		"test:models": "vitest run --config vitest.models.config.ts"
+		"test:models": "vitest run --config vitest.models.config.ts",
+		"lint": "oxlint --deny-warnings",
+		"lint:fix": "tsx scripts/lint-fix.ts",
+		"hooks:install": "lefthook install",
+		"hooks:check": "lefthook validate",
+		"prepare": "node -e \"if (!process.env.CI && process.env.NODE_ENV !== 'production' && require('node:fs').existsSync('.git') && require('node:fs').existsSync('lefthook.yml') && require('node:fs').existsSync('node_modules/lefthook/bin/index.js')) { process.exitCode = require('node:child_process').spawnSync(process.execPath, ['node_modules/lefthook/bin/index.js', 'install'], { stdio: 'inherit' }).status ?? 1; }\""
 	},
 	"keywords": [
 		"nifi",
@@ -40,9 +45,13 @@
 		"zod": "^4.6.7"
 	},
 	"devDependencies": {
+		"@stylistic/eslint-plugin": "6.1.2",
 		"@types/express": "^5.0.6",
 		"@types/node": "24",
 		"@vitest/coverage-v8": "^5.1.2",
+		"lefthook": "2.3.3",
+		"oxlint": "1.100.0",
+		"oxlint-tsgolint": "7.1.2000",
 		"tsx": "^4.23.16",
 		"typescript": "~5.9",
 		"vitest": "^5.1.2"

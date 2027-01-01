@@ -23,6 +23,7 @@ async function setUp(options: FakeClusterOptions & { readonly nodes?: readonly s
 	const context = await toolContextFor(resources, nifi);
 	/** What the model reads. */
 	const read = (tool: string, input: Readonly<Record<string, unknown>> = {}): Promise<string> => runTool(toolNamed(tool), input, context);
+
 	return { nifi, cluster, ids, context, read };
 }
 
@@ -31,6 +32,7 @@ describe('the cluster tools', () => {
 		expect(clusterTools.map(tool => tool.name)).toEqual(['show_cluster', 'node_status_history', 'component_history_by_node']);
 		expect(clusterTools.every(tool => !tool.changesNiFi)).toBe(true);
 		expect(toolsFor({ allowChanges: false, readOnly: true }).map(tool => tool.name)).toEqual(expect.arrayContaining(['show_cluster', 'node_status_history', 'component_history_by_node']));
+
 		for (const tool of clusterTools) expect(toolNamed(tool.name)).toBe(tool);
 	});
 });
@@ -38,6 +40,7 @@ describe('the cluster tools', () => {
 describe('show_cluster', () => {
 	it('describes a standalone NiFi 1 with both thread pools, and says where settings are changed', async () => {
 		const { nifi, context, read } = await setUp({ version: '1.28.0' });
+
 		expect(await read('show_cluster')).toBe([
 			'This NiFi is standalone, not a cluster.',
 			'## Thread pools\nTimer driven: at most 10 threads\nEvent driven: at most 1 thread',
@@ -51,18 +54,21 @@ describe('show_cluster', () => {
 
 	it('leaves out the event driven pool, which NiFi 2 does not have', async () => {
 		const text = await (await setUp({ version: '2.2.0' })).read('show_cluster');
+
 		expect(text).toContain('## Thread pools\nTimer driven: at most 10 threads\n\n## System');
 		expect(text).not.toContain('Event driven');
 	});
 
 	it('describes each node of a cluster in plain words, with its roles and latest events', async () => {
 		const { nifi, cluster, read } = await setUp({ nodes: ['node-2', 'node-1', 'node-3'] });
+
 		cluster.setNode('node-1', { status: 'DISCONNECTED', heartbeat: null, nodeStartTime: null });
 		cluster.setNode('node-3', {
 			status: 'REJOINING', roles: ['Weird\nRole'],
 			events: [1, 2, 3, 4].map(i => ({ timestamp: `t${i}`, category: 'WARNING', message: i === 1 ? `Line one\nline two ${'x'.repeat(400)}` : `event ${i}` })),
 		});
 		const text = await read('show_cluster');
+
 		expect(text).toContain('A cluster of 3 nodes, 1 connected.\n\n## Nodes\n- “node-1:8080”: disconnected, it does no work for the cluster · last heartbeat never · 1 active thread · queued 10 / 10 KB · id ');
 		expect(text).toContain(`- “node-2:8080”: connected · primary node and cluster coordinator · last heartbeat 12/14/2026 19:55:10 UTC · 0 active threads · queued 0 / 0 KB · started 12/14/2026 19:01:12 UTC · id ${nifi.nodes[0]?.id}\n`
 			+ '  - event 12/14/2026 19:01:48 UTC, info: Received first heartbeat from connecting node. Node connected.\n');
@@ -71,6 +77,7 @@ describe('show_cluster', () => {
 		expect(text).not.toContain('event 4');
 		expect(text).toContain('## Thread pools\nTimer driven: at most 10 threads on each node\nEvent driven: at most 1 thread on each node');
 		const system = text.split('## System\n')[1] ?? '';
+
 		expect(system.split('\n').slice(0, 3).map(line => line.split(' · ').slice(0, 4).join(' · '))).toEqual([
 			'- “node-1:8080”: heap 400.0 MB used of 1.0 GB (39 %) · load average 2.50 on 8 processors · 121 threads · up 1 d 8 h',
 			'- “node-2:8080”: heap 300.0 MB used of 1.0 GB (29 %) · load average 1.50 on 8 processors · 120 threads · up 2 h 5 min',
@@ -81,6 +88,7 @@ describe('show_cluster', () => {
 
 	it('says what the NiFi user may not see, and shows the rest', async () => {
 		const { nifi, read } = await setUp({ nodes: ['node-1'] });
+
 		nifi.fail({ path: /^\/controller\//, status: 403, body: 'Unable to view the controller.' }, { path: /^\/system-diagnostics$/, status: 403, body: 'Unable to view system diagnostics.' });
 		expect(await read('show_cluster')).toBe([
 			'Whether this NiFi is a cluster could not be read: Unable to view the controller.',
@@ -92,15 +100,18 @@ describe('show_cluster', () => {
 
 	it('passes on other failures', async () => {
 		const { nifi, read } = await setUp();
+
 		nifi.fail({ path: /^\/system-diagnostics$/, status: 500, body: 'Out of memory' });
 		await expect(read('show_cluster')).rejects.toMatchObject({ name: 'NiFiError', message: 'Out of memory' });
 	});
 
 	it('says what it does not know', async () => {
 		const { nifi, read } = await setUp();
+
 		nifi.fail({ path: /^\/system-diagnostics$/, ...answer({ systemDiagnostics: { aggregateSnapshot: { maxHeapBytes: -1, processorLoadAverage: -1, uptime: 'a\nwhile', contentRepositoryStorageUsage: [{ identifier: 'x' }] } } }) });
 		nifi.fail({ path: /^\/controller\/config$/, ...answer({}) });
 		const text = await read('show_cluster');
+
 		expect(text).toContain('- This NiFi: heap 0 B used, no fixed maximum · load average unknown on 0 processors · 0 threads · up a while · disks of the repositories: content “x” unknown');
 		expect(text).toContain('Timer driven: unknown');
 	});
@@ -109,6 +120,7 @@ describe('show_cluster', () => {
 describe('node_status_history', () => {
 	it('gives the latest, lowest, highest and average value of the usual fields of a standalone NiFi, with units', async () => {
 		const { cluster, read } = await setUp({ version: '1.28.0' });
+
 		cluster.setNodeHistory([{
 			heapUtilization: [30, 40, 35], processorLoadAverage: [980_000, 250_000, 760_000], totalThreads: [70, 72, 71],
 			flowFileRepositoryUsedSpace: [GB, 2 * GB, 3 * GB], contentRepositoryUsedSpace: 67 * GB, openFileHandles: 3000,
@@ -126,24 +138,29 @@ describe('node_status_history', () => {
 
 	it('takes fields by name or label, and names the fields there are for one that NiFi 2 does not have', async () => {
 		const { cluster, read } = await setUp({ version: '2.2.0' });
+
 		cluster.setNodeHistory([{ usedHeap: [100 * 1024 ** 2, 300 * 1024 ** 2], gc2Time: [500, 61_500] }], 2);
 		const text = await read('node_status_history', { fields: ['used heap', 'G1 Old Generation Collection Time (milliseconds)', 'OPENFILEHANDLES'], node: 'node-1' });
+
 		expect(text).toContain('This NiFi is not a cluster, so this is the history of the one NiFi.\n\nStatus history of this NiFi: 2 readings from 2026-12-14 19:54 to 2026-12-14 19:55 UTC, 1 min.');
 		expect(text).toContain('| Used Heap (usedHeap) | 300.0 MB | 100.0 MB | 300.0 MB | 200.0 MB |');
 		expect(text).toContain('| G1 Old Generation Collection Time (milliseconds) (gc2Time) | 1 min 1 s | 500 ms | 1 min 1 s | 31.0 s |');
 		expect(text).toContain('| Open File Handles (openFileHandles) | no readings |  |  |  |');
 		const refusal = read('node_status_history', { fields: ['eventDrivenThreads'] });
+
 		await expect(refusal).rejects.toMatchObject({ name: 'ChangeError' });
 		await expect(refusal).rejects.toThrow(/^The status history of this NiFi has no field “eventDrivenThreads”\. These are the fields it has: freeHeap \(Free Heap\), usedHeap \(Used Heap\), .*gc2CountDifference \(G1 Old Generation Collection Count \(5 mins\)\)\.$/);
 	});
 
 	it('shows each node of a cluster on its own, from the values of the nodes', async () => {
 		const { nifi, cluster, read } = await setUp({ nodes: ['node-2', 'node-1'] });
+
 		cluster.setNodeHistory([
 			{ heapUtilization: [60, 70], processorLoadAverage: 1_500_000, totalThreads: 150 },
 			{ heapUtilization: [40, 50], processorLoadAverage: 500_000, totalThreads: 100 },
 		], 2);
 		const text = await read('node_status_history', { fields: ['processorLoadAverage', 'heapUtilization'] });
+
 		expect(text).toBe([
 			'Status history of 2 nodes: 2 readings per node from 2026-12-14 19:54 to 2026-12-14 19:55 UTC, 1 min 1 s.',
 			'| node | field | latest | lowest | highest | average |\n|---|---|---|---|---|---|\n'
@@ -164,6 +181,7 @@ describe('node_status_history', () => {
 
 	it('shows durations NiFi marks as such, and rejects input the schema does not allow', async () => {
 		const { nifi, read } = await setUp();
+
 		nifi.fail({
 			path: /^\/controller\/status\/history$/,
 			...answer({ statusHistory: { fieldDescriptors: [{ field: 'wait', label: 'Wait', formatter: 'DURATION' }], aggregateSnapshots: [{ timestamp: 0, statusMetrics: { wait: 3 * HOUR } }] } }),
@@ -176,6 +194,7 @@ describe('node_status_history', () => {
 describe('component_history_by_node', () => {
 	it('gives the totals of the one node of a standalone NiFi', async () => {
 		const { cluster, ids, read } = await setUp();
+
 		cluster.setComponentHistory(ids.slowId, [{ inputCount: [100, 200], inputBytes: 102_400, outputCount: [90, 210], outputBytes: 2048, taskCount: 30, taskMillis: [500, 1500] }], 2);
 		expect(await read('component_history_by_node', { component: 'Slow enrich' })).toBe([
 			'This NiFi is not a cluster, so there is only one node. History of processor “Slow enrich” in NiFi Flow / Deliver: 2 readings from 2026-12-14 19:54 to 2026-12-14 19:55 UTC, 1 min. '
@@ -186,8 +205,10 @@ describe('component_history_by_node', () => {
 
 	it('shows each node of a cluster, and which does the most and the least', async () => {
 		const { cluster, ids, read } = await setUp({ nodes: ['node-1', 'node-2', 'node-3'] });
+
 		cluster.setComponentHistory(ids.deliverId, [{ taskMillis: 90_000, queuedCount: [50, 5] }, { taskMillis: 2 * HOUR, queuedCount: 0 }], 2);
 		const text = await read('component_history_by_node', { component: 'Deliver' });
+
 		expect(text).toContain('History of process group “Deliver” in NiFi Flow by node: 2 readings per node from ');
 		expect(text).toContain('| node | FlowFiles in | bytes in | FlowFiles out | bytes out | queued now (most) | task time |');
 		expect(text).toContain('| “node-1:8080” | 0 | 0 B | 0 | 0 B | 5 (50) | 1 min 30 s |');
@@ -200,8 +221,10 @@ describe('component_history_by_node', () => {
 	it('finds connections by id, name or group and name, and names them by their ends', async () => {
 		const { nifi, cluster, ids, read } = await setUp({ nodes: ['node-1', 'node-2'] });
 		const unnamed = [...nifi.flow.connections.values()].find(connection => connection.sourceId === ids.generateId)?.id ?? '';
+
 		cluster.setComponentHistory(unnamed, [{ outputCount: 10, queuedBytes: [2048, 1024] }, { outputCount: 11 }], 2);
 		const text = await read('component_history_by_node', { component: unnamed });
+
 		expect(text).toContain('History of connection from “Generate orders” to “Tag order” by node');
 		expect(text).toContain('| queued now (most) | queued bytes now (most) |');
 		expect(text).toContain('| “node-1:8080” | 0 | 0 B | 10 | 0 B | 0 (0) | 1.0 KB (2.0 KB) |');
@@ -214,9 +237,12 @@ describe('component_history_by_node', () => {
 
 	it('asks which one is meant, and says when nothing fits', async () => {
 		const { nifi, ids, read } = await setUp();
+
 		for (const groupId of [ids.ingestId, ids.billingId]) nifi.flow.addConnection({ sourceId: ids.tickId, destinationId: ids.failingId, groupId, name: 'retry' });
+
 		await expect(read('component_history_by_node', { component: 'retry' })).rejects.toThrow(/^“retry” matches several connections\. .*\n- connection in “Ingest”, id .*\n- connection in “Billing”, id /s);
 		const missing = read('component_history_by_node', { component: 'Deliver / nothing' });
+
 		await expect(missing).rejects.toMatchObject({ name: 'ChangeError' });
 		await expect(missing).rejects.toThrow(/^There is no .*“Deliver \/ nothing”.*\nNo connection has this name or id either\.$/s);
 		nifi.flow.addProcessor({ name: 'Slow enrich' });
@@ -225,10 +251,12 @@ describe('component_history_by_node', () => {
 
 	it('names a connection NiFi says nothing about plainly, and passes on failures of NiFi', async () => {
 		const { nifi, ids, read } = await setUp();
+
 		nifi.fail({ path: /\/status\/history$/, ...answer({ statusHistory: { aggregateSnapshots: [{ timestamp: 0, statusMetrics: { outputCount: 4 } }] } }) });
 		expect(await read('component_history_by_node', { component: ids.betweenId })).toContain('History of connection “orders”: 1 reading from 1970-01-01 00:00');
 		nifi.fail({ path: /\/status\/history$/, ...answer({ statusHistory: { aggregateSnapshots: [{ timestamp: 0 }] } }) });
 		const unnamed = [...nifi.flow.connections.values()].find(connection => connection.sourceId === ids.tickId)?.id ?? '';
+
 		expect(await read('component_history_by_node', { component: unnamed })).toContain('History of connection: 1 reading');
 		nifi.fail({ path: /\/status\/history$/, status: 403, body: 'Unable to view Processor.' });
 		await expect(read('component_history_by_node', { component: 'Slow enrich' })).rejects.toMatchObject({ name: 'NiFiError', kind: 'forbidden' });
@@ -241,6 +269,7 @@ describe('the cluster tools through the model', () => {
 		const cluster = createFakeCluster();
 		const nifi = await startFakeNiFiPlus(resources, { login: LOGIN, nodes: ['node-1', 'node-2'], routes: [cluster.routes] });
 		const reply = await ai.ask(inputFor(nifi, { request: 'Are all cluster nodes connected?' }));
+
 		expect(reply.isError).toBe(false);
 		expect(reply.text).toMatch(/^Found: A cluster of 2 nodes, 2 connected\./);
 		expect(reply.text).toMatch(/\n\nNothing was changed in NiFi\.$/);

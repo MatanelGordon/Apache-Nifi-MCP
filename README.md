@@ -266,6 +266,50 @@ pnpm typecheck
 pnpm build                                   # then: VLLM_URL=… pnpm start
 ```
 
+### Code style and git hooks
+
+```bash
+pnpm lint        # Check TypeScript and JavaScript for style and correctness
+pnpm lint:fix    # Apply safe fixes, then report any remaining errors
+pnpm typecheck
+pnpm hooks:check # Validate the hook configuration
+```
+
+Oxlint checks the server, scripts, root config and all test files, including the
+end-to-end and live-model tests. It uses type information, and Stylistic rules
+keep tabs, single quotes, a blank line before returns (except at the beginning
+of a block), around block-like statements and after variable declarations.
+Blocks have no extra padding at their edges. Keep ESM relative imports ending in
+`.js`. Generated files and the `nifi-analyzer` submodule are excluded.
+
+After initializing the submodule, run `pnpm install` in a fresh clone or worktree
+to install dependencies and the Git hooks. You can reinstall the hooks with
+`pnpm hooks:install`. On Windows use Git for Windows with Node.js and pnpm on your
+PATH. Installation is skipped in CI, production and non-Git directories,
+including the Docker build.
+
+- **Pre-commit** applies safe lint fixes to staged JavaScript and TypeScript
+  files and stages the fixed content. It then runs the project typecheck.
+  Remaining lint or type errors block the commit. Code deletions and renames also
+  trigger the typecheck. Markdown-only commits skip both checks.
+- **Pre-push** runs `pnpm test` and blocks the push if the unit suite fails.
+  The end-to-end and live-model suites are separate, as described below.
+
+For partially staged files, Lefthook temporarily hides unstaged hunks and
+reapplies them after fixes. Review your working-tree diff when fixes touch the
+same area as an unstaged edit.
+
+To bypass a hook for an exceptional case, use `git commit --no-verify` or
+`git push --no-verify`. Local hooks can be bypassed, so the same lint, typecheck
+and unit-test checks should also run in CI.
+
+When rebasing work that predates the linting change, resolve the conflicts and
+rerun `pnpm lint:fix` to apply the repository's current safe fixes. Address any
+remaining errors before committing.
+
+See [the linting and git hooks decision](.adr/0010-linting-and-git-hooks.md) for
+the rule book, exceptions and choice of tools.
+
 ### Tests
 
 ```bash
