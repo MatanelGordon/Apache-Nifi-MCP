@@ -32,6 +32,9 @@ services:
       # Y or N, and a change with an N is not made (off by default, because it costs a model call for each change).
       MCP_DECISION_LAYER: ${MCP_DECISION_LAYER:-}
       MCP_DECISION_MAX_ROUNDS: ${MCP_DECISION_MAX_ROUNDS:-}
+      # Only for a model that thinks before it answers and cannot be told not to. See the table of servers in the README.
+      MCP_DECISION_MAX_TOKENS: ${MCP_DECISION_MAX_TOKENS:-}
+      MCP_DECISION_REQUEST_BODY: ${MCP_DECISION_REQUEST_BODY:-}
       NIFI_VERIFY_TLS: ${NIFI_VERIFY_TLS:-}
       NIFI_CA_FILE: ${NIFI_CA_FILE:-}
       # A NiFi on this same computer is found at https://localhost:8443, as in the browser.

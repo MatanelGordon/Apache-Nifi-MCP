@@ -22,7 +22,7 @@ export function createServices(config: McpConfig): Services {
 		connections,
 		jobs,
 		schemaDoc: createLlmDoc(config.dataDir).read,
-		llm: createLlm({ url: config.vllm.url, token: config.vllm.token, model: config.vllm.model }),
+		llm: createLlm(config.vllm),
 		close() {
 			jobs.close();
 			connections.close();

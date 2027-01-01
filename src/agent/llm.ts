@@ -6,7 +6,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { untilAborted } from './abort.js';
-import { seconds } from './words.js';
+import { createDecisionRequest, DEFAULT_DECISION_REQUEST, type DecisionRequestSettings, type Posted } from './decision-request.js';
+import { count, seconds } from './words.js';
 
 export interface ToolCall {
 	readonly id: string;
@@ -39,6 +40,10 @@ export interface Decision {
 	readonly yes: boolean;
 	/** What the model wrote, as it came. */
 	readonly answer: string;
+	/** What it took to get there, to check a server with. */
+	readonly tries?: number;
+	readonly tokens?: number | undefined;
+	readonly fields?: readonly string[];
 }
 
 /** The model server cannot be used. The message says why in plain words and names its address, never the token. */
@@ -46,10 +51,14 @@ export class LlmError extends Error {
 	override readonly name = 'LlmError';
 }
 
-/** HTTP 400: the server does not take the request as it is. */
-class BadRequest extends LlmError {}
+/** HTTP 400 or 422: the server does not take the request as it is. */
+class BadRequest extends LlmError {
+	constructor(message: string, readonly body: string) {
+		super(message);
+	}
+}
 
-/** The model answered a question with neither Y nor N, twice. */
+/** The model answered a question with neither Y nor N, however much room it had. */
 export class UnclearAnswer extends LlmError {
 	constructor(message: string, readonly answer: string) {
 		super(message);
@@ -65,6 +74,8 @@ export interface LlmOptions {
 	readonly temperature?: number;
 	/** For one request. A long answer of a large model can take minutes. */
 	readonly timeoutMs?: number;
+	/** How `decide` asks. */
+	readonly decisions?: DecisionRequestSettings;
 	/** Waits before the next attempt after a failure that may pass. Its length is the number of retries. */
 	readonly retryDelaysMs?: readonly number[];
 }
@@ -74,22 +85,9 @@ const DEFAULT_RETRY_DELAYS_MS = [1000, 3000];
 const MAX_RETRY_AFTER_MS = 30_000;
 const MAX_QUOTED_ERROR = 300;
 const UNAUTHORIZED = new Set([401, 403]);
+/** Most servers answer 400 to a field they do not take, some of those built with FastAPI 422. */
+const REFUSED = new Set([400, 422]);
 const NEVER = new AbortController().signal;
-/**
- * Room for the one letter of a decision, and for the second try. With a single token, a model that
- * thinks first has nothing left for its answer, and the text comes back empty.
- */
-const DECISION_TOKENS = [16, 64];
-/**
- * Fields that switch thinking off, which otherwise uses up those tokens. LM Studio only knows
- * `reasoning_effort`, and the chat templates of vLLM the other one. A server may refuse a field it does
- * not know, so each entry asks for less than the one before.
- */
-const THINKING_OFF: readonly object[] = [
-	{ chat_template_kwargs: { enable_thinking: false }, reasoning_effort: 'none' },
-	{ chat_template_kwargs: { enable_thinking: false } },
-	{},
-];
 
 const completion = z.object({
 	choices: z.array(z.object({
@@ -104,19 +102,11 @@ const completion = z.object({
 				}),
 			})).nullish(),
 		}),
+		finish_reason: z.string().nullish(),
 	})).min(1),
+	usage: z.object({ completion_tokens: z.number().optional() }).nullish(),
 });
 const modelList = z.object({ data: z.array(z.object({ id: z.string().min(1) })) });
-
-/** Y or N from the first word alone, so that “Yellow” is no Y, and a text that only mentions one is no answer. */
-export function parseYesNo(text: string): boolean | undefined {
-	const [first = ''] = text.trim().split(/\s+/u);
-	switch (first.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '').toLowerCase()) {
-		case 'y': case 'yes': return true;
-		case 'n': case 'no': return false;
-		default: return undefined;
-	}
-}
 
 type Attempt =
 	| { readonly kind: 'ok'; readonly body: unknown }
@@ -169,7 +159,7 @@ export function createLlm(options: LlmOptions): Llm {
 			return { kind: 'fail', error: failure(`The model server at ${address} has no ${path} (HTTP 404)${said}. VLLM_URL usually ends in /v1, such as http://vllm:8000/v1.`) };
 		}
 		const refusal = safe(`The model server at ${address} refused the request (HTTP ${response.status})${said}.`);
-		return { kind: 'fail', error: response.status === 400 ? new BadRequest(refusal) : new LlmError(refusal) };
+		return { kind: 'fail', error: REFUSED.has(response.status) ? new BadRequest(refusal, text) : new LlmError(refusal) };
 	}
 
 	/** Tries again after network errors, 429 and 5xx. Other answers will not change by asking again. */
@@ -202,38 +192,29 @@ export function createLlm(options: LlmOptions): Llm {
 	async function complete(body: object, signal: AbortSignal) {
 		const parsed = completion.safeParse(await send('/chat/completions', body, signal));
 		if (!parsed.success) throw failure(`The model server at ${address} answered with something that is not a chat completion.`);
-		return parsed.data.choices[0]?.message;
+		return { choice: parsed.data.choices[0], tokens: parsed.data.usage?.completion_tokens };
 	}
 
-	/** The entry of THINKING_OFF that this server is known to take, so that only the first decision has to find out. */
-	let accepted = 0;
-	async function completeWithoutThinking(body: object, signal: AbortSignal) {
-		for (let entry = accepted; ; entry++) {
-			try {
-				const message = await complete({ ...body, ...THINKING_OFF[entry] }, signal);
-				accepted = entry;
-				return message;
-			} catch (error) {
-				// Refused without any of the fields too, the request has another problem, and nothing was learned about them.
-				if (!(error instanceof BadRequest) || entry >= THINKING_OFF.length - 1) throw error;
-			}
+	/** One question with `fields` beside it, never streamed and without tools. What a model thinks in a field of its own is not read. */
+	async function askOnce(fields: Readonly<Record<string, unknown>>, prompt: string, signal: AbortSignal): Promise<Posted> {
+		try {
+			const { choice, tokens } = await complete({ model: await untilAborted(modelName(), signal), messages: [{ role: 'user', content: prompt }], ...fields }, signal);
+			return { kind: 'answer', content: choice?.message.content ?? '', isCut: choice?.finish_reason === 'length', tokens };
+		} catch (error) {
+			if (!(error instanceof BadRequest)) throw error;
+			return { kind: 'refused', text: errorMessage(error.body), param: errorParam(error.body), error };
 		}
 	}
+	const askYesNo = createDecisionRequest(options.decisions ?? DEFAULT_DECISION_REQUEST, askOnce);
 
 	return {
 		address,
 		async decide(prompt, signal) {
-			const name = await untilAborted(modelName(), signal);
-			let answer = '';
-			for (const maxTokens of DECISION_TOKENS) {
-				// Only the answer itself counts. What a model thinks first comes in a field of its own, and may mention both letters.
-				answer = (await completeWithoutThinking({
-					model: name, messages: [{ role: 'user', content: prompt }], temperature: 0, max_tokens: maxTokens,
-				}, signal))?.content ?? '';
-				const yes = parseYesNo(answer);
-				if (yes !== undefined) return { yes, answer };
-			}
-			throw new UnclearAnswer(`The model server at ${address} gave no usable Y or N, asked twice. If the model thinks before it answers, switch that off.`, answer);
+			const { yes, isThinking, ...rest } = await askYesNo(prompt, signal);
+			if (yes !== undefined) return { yes, ...rest };
+			throw new UnclearAnswer(`The model server at ${address} gave no usable Y or N, asked ${count(rest.tries, 'time')}. ${isThinking
+				? 'The model thinks and the server cannot switch it off: set MCP_DECISION_REQUEST_BODY or serve a non-thinking model.'
+				: 'The model wrote something else. Use another model.'}`, rest.answer);
 		},
 		async chat(messages, tools, signal) {
 			const body = {
@@ -242,7 +223,7 @@ export function createLlm(options: LlmOptions): Llm {
 				temperature: options.temperature ?? 0,
 				...(tools.length > 0 && { tools, tool_choice: 'auto' }),
 			};
-			const message = await complete(body, signal);
+			const message = (await complete(body, signal)).choice?.message;
 			return {
 				content: message?.content ?? null,
 				toolCalls: (message?.tool_calls ?? []).map(call => ({
@@ -282,6 +263,16 @@ function errorMessage(text: string): string {
 		return typeof found === 'string' ? found : text;
 	} catch {
 		return text;
+	}
+}
+
+/** OpenAI, and servers that answer like it, say which field is wrong in `error.param`. */
+function errorParam(text: string): string | undefined {
+	try {
+		const body = JSON.parse(text) as { readonly error?: { readonly param?: unknown } | string } | null;
+		return typeof body?.error === 'object' && typeof body.error?.param === 'string' ? body.error.param : undefined;
+	} catch {
+		return undefined;
 	}
 }
 

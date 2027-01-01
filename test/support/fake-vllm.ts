@@ -14,11 +14,12 @@ export interface ScriptedCall {
 	readonly id?: string;
 }
 
-/** One answer of the model: tool calls, a final text, an answer of any shape, or a function of the request that returns one. */
+/** One answer of the model: tool calls, a final text, an answer of any shape and HTTP status, or a function of the request that returns one. */
 export type Turn =
 	| { readonly calls: readonly ScriptedCall[]; readonly text?: string }
 	| { readonly text: string | null }
 	| { readonly raw: unknown }
+	| { readonly status: number; readonly raw: unknown }
 	| ((request: ChatBody) => Turn | Promise<Turn>);
 
 export interface ChatMessageBody {
@@ -30,6 +31,7 @@ export interface ChatMessageBody {
 }
 
 export interface ChatBody {
+	readonly max_tokens?: number;
 	readonly model: string;
 	readonly messages: readonly ChatMessageBody[];
 	readonly tools?: ReadonlyArray<{ readonly type: string; readonly function: { readonly name: string; readonly description: string; readonly parameters: Record<string, unknown> } }>;
@@ -57,6 +59,8 @@ export interface FakeVllmOptions {
 	/** What `GET /models` lists. */
 	readonly models?: readonly string[];
 	readonly turns?: readonly Turn[];
+	/** Every turn after those. */
+	readonly otherwise?: Turn;
 }
 
 const CHAT = '/chat/completions';
@@ -75,15 +79,15 @@ export async function startFakeVllm(resources: Resources, options: FakeVllmOptio
 	}
 
 	async function nextTurn(body: ChatBody): Promise<Turn> {
-		const [turn = { text: 'The script has ended.' }, ...rest] = turns;
+		const [turn = options.otherwise ?? { text: 'The script has ended.' }, ...rest] = turns;
 		turns = rest;
 		return typeof turn === 'function' ? turn(body) : turn;
 	}
 
-	async function answer(body: ChatBody): Promise<unknown> {
+	async function answer(body: ChatBody): Promise<{ readonly status: number; readonly body: unknown }> {
 		let turn = await nextTurn(body);
 		while (typeof turn === 'function') turn = await turn(body);
-		if ('raw' in turn) return turn.raw;
+		if ('raw' in turn) return { status: 'status' in turn ? turn.status : 200, body: turn.raw };
 		served += 1;
 		const toolCalls = 'calls' in turn
 			? turn.calls.map((call, i) => ({
@@ -91,14 +95,14 @@ export async function startFakeVllm(resources: Resources, options: FakeVllmOptio
 				function: { name: call.name, arguments: typeof call.arguments === 'string' ? call.arguments : JSON.stringify(call.arguments ?? {}) },
 			}))
 			: undefined;
-		return {
+		return { status: 200, body: {
 			id: `chat-${served}`, object: 'chat.completion', created: Math.floor(Date.now() / 1000), model: body.model,
 			choices: [{
 				index: 0,
 				message: { role: 'assistant', content: turn.text ?? null, ...(toolCalls && { tool_calls: toolCalls }) },
 				finish_reason: toolCalls ? 'tool_calls' : 'stop',
 			}],
-		};
+		} };
 	}
 
 	const server = createServer((incoming, outgoing) => {
@@ -118,7 +122,10 @@ export async function startFakeVllm(resources: Resources, options: FakeVllmOptio
 			if (fault?.reset) return void incoming.socket.destroy();
 			if (fault) return send(fault.status ?? 500, fault.body ?? { error: { message: 'Scripted failure' } }, fault.headers);
 			if (incoming.method === 'GET' && path === '/models') return send(200, { object: 'list', data: models.map(id => ({ id, object: 'model' })) });
-			if (incoming.method === 'POST' && path === CHAT) return send(200, await answer(JSON.parse(text) as ChatBody));
+			if (incoming.method === 'POST' && path === CHAT) {
+				const { status, body } = await answer(JSON.parse(text) as ChatBody);
+				return send(status, body);
+			}
 			send(404, { error: { message: `No endpoint for ${incoming.method} ${path}` } });
 		})().catch((error: unknown) => {
 			if (!outgoing.destroyed) outgoing.writeHead(500).end(String(error));
