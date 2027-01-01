@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { untilAborted } from './abort.js';
+import { decideCall, DecisionError, refusedTooOften, withTargetsOnce, type DecisionSettings, type Rejection } from './decision.js';
 import { compactHistory, estimateTokens, toolResult } from './context.js';
 import { ContextLengthError, LlmError, type ChatMessage, type Llm, type ToolCall, type ToolSpec } from './llm.js';
 import { checkCorrections, MALFORMED_STEP, prepareInScope, preview, ScopeError, type Draft } from './plans.js';
@@ -16,6 +17,8 @@ export interface AgentRun {
 	readonly request: string;
 	/** `named` when left out: see `scope.ts`. */
 	readonly changeScope?: ChangeScope;
+	/** Only when the decision layer is on: see `decision.ts`. */
+	readonly decision?: DecisionSettings | undefined;
 	/** During a dry run, collect changes here without running them. */
 	readonly plan?: Draft | undefined;
 	readonly context: ToolContext;
@@ -38,6 +41,9 @@ export async function runAgent(run: AgentRun): Promise<string> {
 	run.signal.throwIfAborted();
 	const specs = run.tools.map(toSpec);
 	const scope: RequestScope = { request: run.request, mode: run.changeScope ?? 'named' };
+	const judge = run.decision && run.llm;
+	// For the whole request, so that a model cannot go on forever by mixing right and wrong calls.
+	let refusedRounds = 0;
 	let messages: readonly ChatMessage[] = [{ role: 'system', content: run.system }, { role: 'user', content: run.request }];
 
 	// Even after dropping every step, the final instruction needs room. Find out before a tool can change NiFi.
@@ -74,16 +80,24 @@ export async function runAgent(run: AgentRun): Promise<string> {
 		}
 
 		messages = [...messages, { role: 'assistant', content: reply.content, tool_calls: reply.toolCalls }];
+		let rejection: Rejection | undefined;
 
 		for (const call of reply.toolCalls) {
 			run.signal.throwIfAborted();
 			run.onProgress?.(`Step ${step}: ${call.function.name}`);
-			const result = await runTool(run.tools, call, run.context, scope, run.plan);
+			const result = await runTool(run.tools, call, run.context, scope, run.plan, judge);
 
 			if (run.plan?.problem) return run.plan.problem;
 
-			messages = [...messages, result];
+			if ('role' in result) {
+				messages = [...messages, result];
+			} else {
+				rejection = result;
+				messages = [...messages, toolResult(call, result.content)];
+			}
 		}
+
+		if (rejection && run.decision && ++refusedRounds >= run.decision.maxRounds) throw refusedTooOften(run.request, refusedRounds, rejection);
 	}
 
 	return finalAnswer(run, messages, 'steps');
@@ -160,13 +174,17 @@ async function finalAnswer(run: AgentRun, messages: readonly ChatMessage[], limi
 /**
  * Runs one tool call and returns what the model reads. Every problem becomes text the model
  * can act on, so the loop goes on: an unknown tool, arguments of the wrong form, an expected error,
- * a change to something the request does not name. A failed change ends a dry run.
+ * a change to something the request does not name. With a `judge`, the decision layer is on: a call
+ * it rejects comes back as such, to be counted. Only cancellation, or a decision that cannot be made, ends the loop.
+ * A failed change ends a dry run.
  */
-export async function callTool(tools: readonly AgentTool[], call: ToolCall, context: ToolContext, scope: RequestScope, plan?: Draft): Promise<string> {
-	return (await runTool(tools, call, context, scope, plan)).content;
+export async function callTool(tools: readonly AgentTool[], call: ToolCall, context: ToolContext, scope: RequestScope, plan?: Draft, judge?: Llm): Promise<string | Rejection> {
+	const result = await runTool(tools, call, context, scope, plan, judge);
+
+	return 'role' in result ? result.content ?? '' : result;
 }
 
-async function runTool(tools: readonly AgentTool[], call: ToolCall, context: ToolContext, scope: RequestScope, plan?: Draft) {
+async function runTool(tools: readonly AgentTool[], call: ToolCall, context: ToolContext, scope: RequestScope, plan?: Draft, judge?: Llm): Promise<ChatMessage | Rejection> {
 	const tool = tools.find(candidate => candidate.name === call.function.name);
 
 	if (!tool) {
@@ -222,6 +240,15 @@ async function runTool(tools: readonly AgentTool[], call: ToolCall, context: Too
 			return toolResult(call, await preview(plan, tool, parsed.data, context, scope));
 		}
 
+		const checked = judge && tool.decide ? withTargetsOnce(tool) : tool;
+		const refusal = await outOfScope(checked, parsed.data, context, scope);
+
+		if (refusal) return toolResult(call, refusal, 'Change refused. Explain the scope limit. Do not retry.');
+
+		const rejection = judge && tool.decide ? await decideCall(judge, checked, parsed.data, context, scope.request) : null;
+
+		if (rejection) return rejection;
+
 		if (tool.changesNiFi && tool.prepare) {
 			const change = await prepareInScope(tool, parsed.data, context, scope);
 
@@ -230,16 +257,14 @@ async function runTool(tools: readonly AgentTool[], call: ToolCall, context: Too
 			return answer(typeof change === 'string' ? change : await change.run());
 		}
 
-		const refusal = await outOfScope(tool, parsed.data, context, scope);
-
-		if (refusal) return toolResult(call, refusal, 'Change refused. Explain the scope limit. Do not retry.');
-
 		const work = tool.run(parsed.data, context);
 
 		// A change runs to its end, so that the log says what it did. Anything else can be left behind.
 		return answer(await (tool.changesNiFi ? work : untilAborted(work, context.signal)));
 	} catch (error) {
 		if (context.signal.aborted) throw context.signal.reason;
+
+		if (error instanceof DecisionError) throw error;
 
 		if (error instanceof ScopeError) return answer(error.message);
 

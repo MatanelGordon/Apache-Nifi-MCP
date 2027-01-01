@@ -182,7 +182,8 @@ describe('the agent', () => {
 	it('applies the same result limit when a tool is called directly', async () => {
 		const args = JSON.stringify({ text: 'x', times: MAX_RESULT_CHARS + 1 });
 		const call = { id: 'a', type: 'function' as const, function: { name: 'echo', arguments: args } };
-		const text = await callTool([echo], call, bareContext(), { request: 'Echo.', mode: 'named' });
+		const result = await callTool([echo], call, bareContext(), { request: 'Echo.', mode: 'named' });
+		const text = typeof result === 'string' ? result : result.content;
 
 		expect(text.indexOf('\n\n[Cut:')).toBe(MAX_RESULT_CHARS);
 	});
@@ -354,7 +355,7 @@ describe('the agent', () => {
 		const signal = new AbortController().signal;
 		const onProgress = vi.fn<(message: string) => void>();
 		const answer = await runAgent({
-			llm: { address: 'test', chat }, tools: [echo], system: 'Test.', request: 'Count.',
+			llm: { address: 'test', chat, decide: async () => { throw new Error('unexpected'); } }, tools: [echo], system: 'Test.', request: 'Count.',
 			context: bareContext(signal), maxSteps: 3, contextTokens: 2200, signal, onProgress,
 		});
 

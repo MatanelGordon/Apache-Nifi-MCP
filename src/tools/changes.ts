@@ -7,6 +7,12 @@ import { connectFields, createGroupFields, createPortFields, importFlowFields, s
 import { watchWrites, type WatchedClient } from '../nifi/writes.js';
 import { componentTarget, placeTarget } from './targets.js';
 
+/** The place at the top level is called the whole flow, which reads as if an import changed all of it. */
+const importNote = ({ version, parent }: { readonly version?: unknown; readonly parent: string }): string => [
+	parent === 'root' ? 'It adds one new group at the top level, which is right only when the request names no other place, and changes nothing that is there.' : 'It adds one new group in that place, and changes nothing that is there.',
+	version === undefined ? 'No version is given, so it takes the latest.' : '',
+].filter(Boolean).join(' ');
+
 /**
  * The tools that change NiFi. Each checks the change against the live flow first, refuses what
  * cannot work, then leaves the write and the log for when it runs.
@@ -16,6 +22,7 @@ export const changeTools: readonly AgentTool[] = [
 		name: 'set_state',
 		description: 'Starts, stops, enables or disables a processor, port, process group or controller service. On a group it acts on everything inside that can be changed, and says what it left out.',
 		input: setStateFields,
+		decide: true,
 		targets: async ({ component }, { client }) => [await componentTarget(client, component, STATE_KINDS)],
 		waitingFor: ({ action, component }) => `${action} ${quoteName(component)}`,
 		prepare: (fields, context) => prepare(context, { do: 'set_state', ...fields }),
@@ -40,6 +47,7 @@ export const changeTools: readonly AgentTool[] = [
 		name: 'import_flow',
 		description: 'Adds a versioned flow from a NiFi Registry bucket as a new process group. Nothing in it is started.',
 		input: importFlowFields,
+		decide: { describe: importNote },
 		// What arrives is the flow, so at the top level the request must name the flow, not only the name the new group gets.
 		targets: async ({ parent, flow }, { client }) => [await placeTarget(client, parent, [flow])],
 		waitingFor: ({ flow }) => `import flow ${quoteName(flow)}`,
@@ -49,6 +57,7 @@ export const changeTools: readonly AgentTool[] = [
 		name: 'connect',
 		description: 'Connects two components on the same canvas: processors, process groups, ports or funnels. For a process group it picks the right port, or creates one when create_missing_ports is true.',
 		input: connectFields,
+		decide: true,
 		targets: async ({ from, to }, { client }) => [await componentTarget(client, from, CONNECT_KINDS), await componentTarget(client, to, CONNECT_KINDS)],
 		waitingFor: ({ from, to }) => `connect ${quoteName(from)} to ${quoteName(to)}`,
 		prepare: (fields, context) => prepare(context, { do: 'connect', ...fields }),

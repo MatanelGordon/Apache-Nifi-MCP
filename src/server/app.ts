@@ -1,5 +1,6 @@
 import express, { type ErrorRequestHandler } from 'express';
 import type { App } from 'nifi-analyzer';
+import { decisionWarning } from '../agent/decision.js';
 import type { McpConfig } from '../config.js';
 import { createMcpEndpoint } from '../mcp/http.js';
 import { createServices } from '../mcp/services.js';
@@ -20,6 +21,10 @@ export function createApp(config: McpConfig): App {
 
 	const services = createServices(config);
 	const mcp = createMcpEndpoint(services);
+	const closed = new AbortController();
+
+	if (config.mcp.decision) void decisionWarning(services.llm, closed.signal).then(problem => problem && console.error(problem));
+
 	const app = express();
 
 	app.disable('x-powered-by');
@@ -35,6 +40,7 @@ export function createApp(config: McpConfig): App {
 	return {
 		express: app,
 		close() {
+			closed.abort();
 			mcp.close();
 			services.close();
 		},

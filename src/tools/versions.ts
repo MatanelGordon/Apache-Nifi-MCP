@@ -55,6 +55,7 @@ export const versionTools: readonly AgentTool[] = [
 			version: z.union([z.number().int().nonnegative(), z.string().trim().min(1).max(100)]).optional()
 				.describe('The version to change to, as show_group_version lists it: a number, or a commit id with a Git registry on NiFi 2. The newest when left out.'),
 		},
+		decide: { describe: ({ version }) => version === undefined ? 'No version is given, so it takes the newest.' : '' },
 		targets: async ({ group }, { client }) => [await componentTarget(client, group, ['PROCESS_GROUP'])],
 		waitingFor: ({ group }) => `change the version of group ${quoteName(group)}`,
 		prepare: ({ group, version }, context) => prepareVersion(context, group, version),

@@ -4,6 +4,7 @@ import { NiFiError, type NiFiConnection } from 'nifi-analyzer';
 import { z } from 'zod';
 import { untilAborted } from '../agent/abort.js';
 import { createChangeLog } from '../agent/change-log.js';
+import { DecisionError } from '../agent/decision.js';
 import { LlmError } from '../agent/llm.js';
 import { runAgent } from '../agent/loop.js';
 import { replay, startPlan } from '../agent/plans.js';
@@ -113,6 +114,7 @@ export async function answerCall(services: Services, input: NifiInput, extra: Ex
 			system: systemPrompt(mode, input.dry_run),
 			request: input.request,
 			changeScope: config.mcp.changeScope,
+			decision: config.mcp.decision,
 			maxSteps: config.agent.maxSteps,
 			contextTokens: config.agent.contextTokens,
 			signal,
@@ -130,7 +132,7 @@ export async function answerCall(services: Services, input: NifiInput, extra: Ex
 	} catch (error) {
 		if (signal.aborted) return fail(stopped(config.agent.timeoutMs, deadline));
 
-		if (error instanceof LlmError || error instanceof ChangeError) return fail(error.message);
+		if (error instanceof LlmError || error instanceof DecisionError || error instanceof ChangeError) return fail(error.message);
 
 		console.error('The nifi tool failed:', detail(error));
 

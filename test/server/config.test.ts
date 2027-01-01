@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { RESERVED_FIELDS } from '../../src/agent/decision-request.js';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import { APP_VERSION, loadConfig, PROJECT_ROOT, SETTING_NAMES } from '../../src/config.js';
 
@@ -21,10 +22,30 @@ describe('the settings', () => {
 		expect(loadConfig({ VLLM_URL })).toMatchObject({
 			port: 3001, host: '127.0.0.1', trustProxy: false,
 			nifi: { verifyTls: false, caFile: undefined },
-			vllm: { url: VLLM_URL, token: undefined, model: undefined },
+			vllm: { url: VLLM_URL, token: undefined, model: undefined, decisions: { maxTokens: 1024, body: {} } },
 			agent: { maxSteps: 30, contextTokens: 16_384, timeoutMs: 600_000 },
-			mcp: { authToken: undefined, readOnly: false, requireProfiles: false, allowProfilesWithoutToken: false, requirePlan: false, planTtlMs: 900_000, plansPerUser: 20, changeScope: 'named' },
+			mcp: { authToken: undefined, readOnly: false, requireProfiles: false, allowProfilesWithoutToken: false, requirePlan: false, planTtlMs: 900_000, plansPerUser: 20, changeScope: 'named', decision: undefined },
 		});
+	});
+
+	it('switch the decision layer on with three rounds, or as many as they say', () => {
+		const decision = (env: NodeJS.ProcessEnv) => loadConfig({ VLLM_URL, ...env }).mcp.decision;
+
+		expect(decision({ MCP_DECISION_LAYER: 'on' })).toEqual({ maxRounds: 3 });
+		expect(decision({ MCP_DECISION_LAYER: 'on', MCP_DECISION_MAX_ROUNDS: '1' })).toEqual({ maxRounds: 1 });
+		expect(decision({ MCP_DECISION_LAYER: 'on', MCP_DECISION_MAX_ROUNDS: '10' })).toEqual({ maxRounds: 10 });
+		expect(decision({ MCP_DECISION_LAYER: 'off', MCP_DECISION_MAX_ROUNDS: '5' })).toBeUndefined();
+	});
+
+	it('say how the decision layer asks', () => {
+		const decisions = (env: NodeJS.ProcessEnv) => loadConfig({ VLLM_URL, ...env }).vllm.decisions;
+
+		expect(decisions({ MCP_DECISION_MAX_TOKENS: '16' }).maxTokens).toBe(16);
+		expect(decisions({ MCP_DECISION_MAX_TOKENS: '8192' }).maxTokens).toBe(8192);
+
+		for (const body of [{ think: false }, { chat_template_kwargs: { thinking: false } }, { reasoning: { effort: 'none' } }, {}]) {
+			expect(decisions({ MCP_DECISION_REQUEST_BODY: JSON.stringify(body) }).body).toEqual(body);
+		}
 	});
 
 	it('are those of the analyzer and its own', () => {
@@ -67,6 +88,14 @@ describe('the settings', () => {
 		['MCP_PLANS_PER_USER', 'many', ''],
 		['MCP_PLANS_PER_USER', '101', 'must not exceed the limit of 100 plans per process'],
 		['MCP_CHANGE_SCOPE', 'everything', String.raw`must be named \(the model changes only what the request names\) or any`],
+		['MCP_DECISION_LAYER', 'maybe', ''],
+		['MCP_DECISION_MAX_ROUNDS', '0', ''],
+		['MCP_DECISION_MAX_ROUNDS', '11', ''],
+		['MCP_DECISION_MAX_ROUNDS', '2.5', ''],
+		['MCP_DECISION_MAX_TOKENS', '15', ''],
+		['MCP_DECISION_MAX_TOKENS', '8193', ''],
+		...['think: false', '[1]', '"think"', 'null', '5'].map(body => ['MCP_DECISION_REQUEST_BODY', body, 'must be a JSON object, such as']),
+		...RESERVED_FIELDS.map(field => ['MCP_DECISION_REQUEST_BODY', `{"think":false,"${field}":true}`, `must not contain ${field}.`]),
 		['PORT', '70000', ''],
 		['NIFI_VERIFY_TLS', 'maybe', ''],
 	])('are refused with the name of the wrong one (%s=%s)', (name, value, message) => {
@@ -84,7 +113,7 @@ describe('the settings', () => {
 	});
 
 	// Docker Compose passes a variable that is not set as empty text.
-	it.each(['PORT', 'VLLM_TOKEN', 'VLLM_MODEL', 'AGENT_MAX_STEPS', 'AGENT_CONTEXT_TOKENS', 'MCP_AUTH_TOKEN', 'MCP_READ_ONLY', 'MCP_REQUIRE_PROFILES', 'MCP_ALLOW_PROFILES_WITHOUT_TOKEN', 'NIFI_PROFILES_FILE', 'MCP_REQUIRE_PLAN', 'MCP_PLAN_TTL_MINUTES', 'MCP_PLANS_PER_USER', 'MCP_CHANGE_SCOPE', 'MCP_TOKEN'])('take an empty %s as not set', name => {
+	it.each(['PORT', 'VLLM_TOKEN', 'VLLM_MODEL', 'AGENT_MAX_STEPS', 'AGENT_CONTEXT_TOKENS', 'MCP_AUTH_TOKEN', 'MCP_READ_ONLY', 'MCP_REQUIRE_PROFILES', 'MCP_ALLOW_PROFILES_WITHOUT_TOKEN', 'NIFI_PROFILES_FILE', 'MCP_REQUIRE_PLAN', 'MCP_PLAN_TTL_MINUTES', 'MCP_PLANS_PER_USER', 'MCP_CHANGE_SCOPE', 'MCP_DECISION_LAYER', 'MCP_DECISION_MAX_ROUNDS', 'MCP_DECISION_MAX_TOKENS', 'MCP_DECISION_REQUEST_BODY', 'MCP_TOKEN'])('take an empty %s as not set', name => {
 		expect(loadConfig({ VLLM_URL, [name]: ' ' })).toEqual(loadConfig({ VLLM_URL }));
 	});
 

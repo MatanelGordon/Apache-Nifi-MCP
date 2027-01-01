@@ -77,6 +77,7 @@ export function createProcessorSettingsTools(timing: Timing = TIMING): readonly 
 			name: 'update_processor_settings',
 			description: 'Changes settings of one processor: property values, scheduling, concurrent tasks, durations, bulletin level, comments or auto-terminated relationships. Give only what should change; a property can be named by its name or display name, and null puts it back to its default. A running processor is stopped, changed and started again; a stopped or disabled one stays so.',
 			input: updateFields,
+			decide: true,
 			targets: async ({ processor }, { client }) => [await componentTarget(client, processor, ['PROCESSOR'])],
 			waitingFor: args => `change the settings of ${quoteName(args.processor)}`,
 			prepare: (args, context) => prepareUpdate(args, context, timing),

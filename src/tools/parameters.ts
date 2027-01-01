@@ -62,6 +62,7 @@ export const parameterTools: readonly AgentTool[] = [
 			context: contextField,
 			parameters: z.array(parameterFields).min(1).max(50).describe('The parameters to set, 1 to 50.'),
 		},
+		decide: true,
 		targets: ({ context, parameters }, { client }) => parameterTargets(client, context, parameters),
 		waitingFor: ({ context }) => `set parameters in context ${quoteName(context)}`,
 		prepare: ({ context, parameters }, toolContext) => prepareParameters(toolContext, context, parameters),
