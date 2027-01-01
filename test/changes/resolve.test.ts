@@ -63,6 +63,22 @@ describe('finding a component', () => {
 		expect(await findComponent(clientFor(nifi), serviceId)).toMatchObject({ kind: 'CONTROLLER_SERVICE', name: 'Orders database' });
 	});
 
+	it('finds a controller service as list_services shows it, with its type behind the name', async () => {
+		const nifi = await resources.nifi();
+		const ids = addSampleFlow(nifi);
+		const client = clientFor(nifi);
+		const writer = nifi.flow.addService({ name: 'JSON writer', groupId: ids.deliverId, type: 'org.apache.nifi.json.JsonRecordSetWriter' });
+		nifi.flow.addService({ name: 'JSON writer', groupId: ids.ingestId, type: 'org.apache.nifi.json.JsonTreeReader' });
+		const literal = nifi.flow.addService({ name: 'Cache (old)', type: 'com.example.Cache' });
+		expect(await findComponent(client, 'json writer (JsonRecordSetWriter)')).toMatchObject({ kind: 'CONTROLLER_SERVICE', id: writer.id, name: 'JSON writer' });
+		expect(await findComponent(client, 'Cache (old)')).toMatchObject({ id: literal.id });
+		// The type has to fit, and two with the same name still need more than the name.
+		expect((await failureOf(findComponent(client, 'JSON writer (XmlWriter)'))).message).toMatch(/^There is no /);
+		expect((await failureOf(findComponent(client, 'JSON writer'))).message).toContain('matches several components');
+		// Only where a controller service is wanted.
+		expect((await failureOf(findComponent(client, 'JSON writer (JsonRecordSetWriter)', ['PROCESSOR']))).message).toMatch(/^There is no processor/);
+	});
+
 	it('says what is missing for an empty or unknown reference', async () => {
 		const { client } = await sample();
 		expect((await failureOf(findComponent(client, '  '))).message).toBe('A component name or id is missing.');
