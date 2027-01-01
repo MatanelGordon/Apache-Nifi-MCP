@@ -11,7 +11,7 @@ const SECRET = 'e2e-secret-token-7f3a9c';
 
 interface ParameterDto { readonly parameter: { readonly name: string; readonly value: string | null; readonly sensitive: boolean } }
 
-const parametersOf = async (stage: Stage): Promise<ReadonlyMap<string, ParameterDto['parameter']>> => {
+export const parametersOf = async (stage: Stage): Promise<ReadonlyMap<string, ParameterDto['parameter']>> => {
 	const { parameters } = await contextOf(stage.http, stage.extras.contextId) as { parameters: readonly ParameterDto[] };
 
 	return new Map(parameters.map(({ parameter }) => [parameter.name, parameter]));

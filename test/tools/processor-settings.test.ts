@@ -1,7 +1,8 @@
 import { NiFiError, type NiFiClient, type RequestOptions } from 'nifi-analyzer';
 import { describe, expect, it } from 'vitest';
+import { preview, replay, startPlan } from '../../src/agent/plans.js';
 import type { AgentTool } from '../../src/agent/tool.js';
-import { ChangeError } from '../../src/changes/resolve.js';
+import { ChangeError, singleLine } from '../../src/changes/resolve.js';
 import type { Timing } from '../../src/nifi/processor-config.js';
 import { createProcessorSettingsTools, processorSettingsTools } from '../../src/tools/processor-settings.js';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
@@ -40,6 +41,74 @@ function tampered(client: NiFiClient, answer: (body: Record<string, unknown>) =>
 }
 
 describe('the processor settings tools', () => {
+	it('refuses to overwrite a property edited after the dry run', async () => {
+		const { nifi, id, context } = await setUp();
+		const draft = startPlan();
+		const scope = { mode: 'named', request: 'Set Batch Size on Enrich to 20' } as const;
+
+		await preview(draft, UPDATE, { processor: 'Enrich', properties: { 'Batch Size': '20' } }, context, scope);
+		nifi.flow.updateProcessor(id, { config: { ...ENRICH.config, properties: { 'Batch Size': '30' } } });
+		await expect(replay(draft.calls, [UPDATE], context, scope)).rejects.toThrow('no longer matches');
+		expect(nifi.changes).toEqual([]);
+	});
+
+	it('uses the checked revision even if another edit slips in just before the write', async () => {
+		const { nifi, id, context, now } = await setUp();
+		const change = await UPDATE.prepare?.({ processor: 'Enrich', comments: 'planned' }, context);
+
+		if (!change || typeof change === 'string') throw new Error('Expected a change.');
+
+		nifi.flow.updateProcessor(id, { config: { comments: 'another edit' } });
+		await expect(change.run()).rejects.toThrow();
+		expect(now().config.comments).toBe('another edit');
+	});
+
+	it.each([400, 502])('hides a sensitive property echoed by NiFi on HTTP %i during confirmation', async status => {
+		const { nifi, context, lines } = await setUp();
+		const draft = startPlan();
+		const scope = { mode: 'named', request: 'Set the password on Enrich' } as const;
+		const value = 'private-test-value';
+
+		await preview(draft, UPDATE, { processor: 'Enrich', properties: { Password: value } }, context, scope);
+		nifi.fail({ method: 'PUT', path: /^\/processors\//, status, body: `Rejected password ${value}` });
+		const error = await failureOf(replay(draft.calls, [UPDATE], context, scope));
+
+		expect(error.message).toContain('Plan stopped at step 1');
+		expect([error.message, ...lines()].join(' ')).not.toContain(value);
+	});
+
+	it('stops confirmation if NiFi accepted only part of the processor settings', async () => {
+		const { context, lines } = await setUp({ afterUpdate: p => ({ config: { ...p.config, concurrentlySchedulableTaskCount: 1 } }) });
+		const draft = startPlan();
+		const scope = { mode: 'named', request: 'Set Batch Size and tasks on Enrich' } as const;
+
+		await preview(draft, UPDATE, { processor: 'Enrich', properties: { 'Batch Size': '5' }, concurrent_tasks: 4 }, context, scope);
+		await expect(replay(draft.calls, [UPDATE], context, scope)).rejects.toThrow('Not confirmed');
+		expect(lines()).toEqual([`Changed ${WHERE}: “Batch Size” to “5”.`]);
+	});
+
+	it('shows the full proposed property and literal whitespace on one line', async () => {
+		const { context } = await setUp();
+		const value = `${'x'.repeat(220)  }\nend`;
+		const change = await UPDATE.prepare?.({ processor: 'Enrich', properties: { 'Remote URL': value }, comments: 'a  b\u202E' }, context);
+
+		if (!change || typeof change === 'string') throw new Error('Expected a change.');
+
+		const summary = singleLine(change.summary);
+
+		expect(summary).toContain(JSON.stringify(value));
+		expect(summary).toContain(String.raw`comments to "a \u0020b\u202e"`);
+	});
+
+	it('previews settings without stopping the processor or showing a secret', async () => {
+		const { nifi, context } = await setUp({ processor: { state: 'RUNNING' } });
+		const prepared = await UPDATE.prepare?.({ processor: 'Enrich', properties: { Password: 'another secret' }, concurrent_tasks: 4 }, context);
+
+		expect(prepared).toMatchObject({ summary: expect.stringContaining('“Password” set, concurrent tasks 1 → 4. Stop it first') });
+		expect(JSON.stringify(prepared)).not.toContain('another secret');
+		expect(nifi.requests.every(request => request.method === 'GET')).toBe(true);
+	});
+
 	it('are registered: show_processor_settings only reads, update_processor_settings changes NiFi', () => {
 		expect(processorSettingsTools.map(tool => [tool.name, tool.changesNiFi])).toEqual([['show_processor_settings', false], ['update_processor_settings', true]]);
 		expect(toolNamed('update_processor_settings')).toBe(processorSettingsTools[1]);

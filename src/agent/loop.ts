@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { untilAborted } from './abort.js';
 import { compactHistory, estimateTokens, toolResult } from './context.js';
 import { ContextLengthError, LlmError, type ChatMessage, type Llm, type ToolCall, type ToolSpec } from './llm.js';
+import { checkCorrections, MALFORMED_STEP, prepareInScope, preview, ScopeError, type Draft } from './plans.js';
 import { outOfScope, type ChangeScope, type RequestScope } from './scope.js';
 import { isExpected, type AgentTool, type ToolContext } from './tool.js';
 import { count } from './words.js';
@@ -15,6 +16,8 @@ export interface AgentRun {
 	readonly request: string;
 	/** `named` when left out: see `scope.ts`. */
 	readonly changeScope?: ChangeScope;
+	/** During a dry run, collect changes here without running them. */
+	readonly plan?: Draft | undefined;
 	readonly context: ToolContext;
 	/** Rounds of tool calls before the model has to answer. */
 	readonly maxSteps: number;
@@ -75,7 +78,9 @@ export async function runAgent(run: AgentRun): Promise<string> {
 		for (const call of reply.toolCalls) {
 			run.signal.throwIfAborted();
 			run.onProgress?.(`Step ${step}: ${call.function.name}`);
-			const result = await runTool(run.tools, call, run.context, scope);
+			const result = await runTool(run.tools, call, run.context, scope, run.plan);
+
+			if (run.plan?.problem) return run.plan.problem;
 
 			messages = [...messages, result];
 		}
@@ -155,16 +160,22 @@ async function finalAnswer(run: AgentRun, messages: readonly ChatMessage[], limi
 /**
  * Runs one tool call and returns what the model reads. Every problem becomes text the model
  * can act on, so the loop goes on: an unknown tool, arguments of the wrong form, an expected error,
- * a change to something the request does not name. Only cancellation ends it.
+ * a change to something the request does not name. A failed change ends a dry run.
  */
-export async function callTool(tools: readonly AgentTool[], call: ToolCall, context: ToolContext, scope: RequestScope): Promise<string> {
-	return (await runTool(tools, call, context, scope)).content;
+export async function callTool(tools: readonly AgentTool[], call: ToolCall, context: ToolContext, scope: RequestScope, plan?: Draft): Promise<string> {
+	return (await runTool(tools, call, context, scope, plan)).content;
 }
 
-async function runTool(tools: readonly AgentTool[], call: ToolCall, context: ToolContext, scope: RequestScope) {
+async function runTool(tools: readonly AgentTool[], call: ToolCall, context: ToolContext, scope: RequestScope, plan?: Draft) {
 	const tool = tools.find(candidate => candidate.name === call.function.name);
 
-	if (!tool) return toolResult(call, `Error: there is no tool called “${call.function.name}”. The tools are: ${tools.map(candidate => candidate.name).join(', ')}.`, 'Unknown tool. Choose a listed tool.');
+	if (!tool) {
+		if (plan) {
+			plan.problem ??= 'The model requested an unavailable tool, so no plan was made. Send the same dry run again.';
+		}
+
+		return toolResult(call, `Error: there is no tool called \u201C${call.function.name}\u201D. The tools are: ${tools.map(candidate => candidate.name).join(', ')}.`, 'Unknown tool. Choose a listed tool.');
+	}
 
 	const before = context.changes.lines().length;
 	const answer = (content: string, failed = false) => {
@@ -172,9 +183,16 @@ async function runTool(tools: readonly AgentTool[], call: ToolCall, context: Too
 
 		return toolResult(call, content, failed ? 'Read failed. Check the call before trying again.' : undefined);
 	};
+	const wrongArguments = (problem: string) => {
+		if (plan && tool.changesNiFi) {
+			plan.problem ??= MALFORMED_STEP;
+		}
+
+		return answer(problem, true);
+	};
 	const args = parseArguments(call.function.arguments);
 
-	if (args === undefined) return answer(`Error: the arguments of ${tool.name} are not a JSON object. ${fieldsOf(tool)}`, true);
+	if (args === undefined) return wrongArguments(`Error: the arguments of ${tool.name} are not a JSON object. ${fieldsOf(tool)}`);
 
 	const parsed = z.object(tool.input).safeParse(args);
 
@@ -182,11 +200,35 @@ async function runTool(tools: readonly AgentTool[], call: ToolCall, context: Too
 		const problems = parsed.error.issues.map(issue => `${issue.path.join('.') || 'arguments'}: ${issue.message}`);
 		const unknown = Object.keys(args).filter(key => !(key in tool.input));
 		const extra = unknown.length > 0 ? ` Unknown fields: ${unknown.join(', ')}.` : '';
+		const message = `Error: wrong arguments for ${tool.name}. ${problems.join('; ')}.${extra} ${fieldsOf(tool)}`;
+		const [issue, ...others] = parsed.error.issues;
+		const field = issue?.path[0];
 
-		return answer(`Error: wrong arguments for ${tool.name}. ${problems.join('; ')}.${extra} ${fieldsOf(tool)}`, true);
+		// Only allow correcting a choice like the action or port direction. Never guess a missing target.
+		if (plan && tool.changesNiFi && others.length === 0 && unknown.length === 0 && typeof field === 'string' && tool.input[field] instanceof z.ZodEnum) {
+			plan.corrections = [...plan.corrections, { name: tool.name, field, args }];
+
+			return toolResult(call, message);
+		}
+
+		return wrongArguments(message);
 	}
 
 	try {
+		if (plan && tool.changesNiFi) {
+			checkCorrections(plan, tool.name, args);
+
+			return toolResult(call, await preview(plan, tool, parsed.data, context, scope));
+		}
+
+		if (tool.changesNiFi && tool.prepare) {
+			const change = await prepareInScope(tool, parsed.data, context, scope);
+
+			context.signal.throwIfAborted();
+
+			return answer(typeof change === 'string' ? change : await change.run());
+		}
+
 		const refusal = await outOfScope(tool, parsed.data, context, scope);
 
 		if (refusal) return toolResult(call, refusal, 'Change refused. Explain the scope limit. Do not retry.');
@@ -197,6 +239,8 @@ async function runTool(tools: readonly AgentTool[], call: ToolCall, context: Too
 		return answer(await (tool.changesNiFi ? work : untilAborted(work, context.signal)));
 	} catch (error) {
 		if (context.signal.aborted) throw context.signal.reason;
+
+		if (error instanceof ScopeError) return answer(error.message);
 
 		if (isExpected(error)) return answer(`Error: ${error.message}`, true);
 
@@ -213,14 +257,15 @@ export function toSpec(tool: AgentTool): ToolSpec {
 }
 
 /** Small models send no arguments as an empty text, and some wrap the object in a second layer of JSON. */
-function parseArguments(text: string): object | undefined {
+function parseArguments(text: string): Record<string, unknown> | undefined {
 	if (!text.trim()) return {};
 
 	try {
 		const value = JSON.parse(text) as unknown;
 		const unwrapped = typeof value === 'string' ? JSON.parse(value) as unknown : value;
 
-		return typeof unwrapped === 'object' && unwrapped !== null && !Array.isArray(unwrapped) ? unwrapped : undefined;
+		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- The preceding checks establish a non-array object; property values stay unknown.
+		return typeof unwrapped === 'object' && unwrapped !== null && !Array.isArray(unwrapped) ? unwrapped as Record<string, unknown> : undefined;
 	} catch {
 		return undefined;
 	}

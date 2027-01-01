@@ -33,6 +33,23 @@ describe('creating a process group', () => {
 		expect(steps[0]?.result).toBe(`Created process group “Archive” in NiFi Flow / Deliver, id ${created?.id}`);
 	});
 
+	it.each([
+		{ do: 'create_group', name: 'Archive' },
+		{ do: 'create_port', name: 'sent', direction: 'output' },
+		{ do: 'import_flow', flow: 'audit-trail' },
+	])('binds $do to the parent even if an earlier addition raised its revision', async step => {
+		const { nifi, client, ids } = await sample();
+		const check = async () => (await planSteps(client, parsed({ ...step, parent: ids.deliverId, group: ids.deliverId })))[0]!.basis;
+		const before = await check();
+
+		await carryOut(client, { do: 'create_group', name: 'Sibling', parent: ids.deliverId });
+		// The fake only bumps a group revision on a rename.
+		nifi.flow.renameGroup(ids.deliverId, 'Deliver');
+		expect(await check()).toBe(before);
+		nifi.flow.renameGroup(ids.deliverId, 'Moved');
+		expect(await check()).not.toBe(before);
+	});
+
 	it('goes to the top level unless told otherwise, and warns about a taken name', async () => {
 		const { nifi, client } = await sample();
 
@@ -165,6 +182,37 @@ describe('a plan of several steps', () => {
 		);
 
 		expect(planned.summaries[1]).toBe('Connect group “Billing” (output port “invoices”) to group “Deliver” (input port “in”) in NiFi Flow');
+	});
+
+	it('checks the canvas even when the connection would create a port', async () => {
+		const { client } = await sample();
+
+		await expect(preview(client, {
+			do: 'connect', from: 'Audit log', to: 'Billing', to_port: 'new', create_missing_ports: true,
+		})).rejects.toThrow('different process groups');
+	});
+
+	it('binds the existing port even when the other port is new', async () => {
+		const { client, nifi, ids } = await sample();
+		const check = () => planSteps(client, parsed({ do: 'connect', from: 'Ingest', to: 'Billing', to_port: 'new', create_missing_ports: true }));
+		const [before] = await check();
+		const port = portCalled(nifi, 'orders')!;
+
+		nifi.flow.ports.delete(port.id);
+		nifi.flow.addPort({ kind: 'OUTPUT_PORT', groupId: ids.ingestId, name: 'orders' });
+		const [after] = await check();
+
+		expect(after?.summary).toEqual(before?.summary);
+		expect(after?.basis).not.toEqual(before?.basis);
+	});
+
+	it('does not redirect a confirmed connection to a port that appeared after the check', async () => {
+		const { client, nifi, ids } = await sample();
+		const [step] = await planSteps(client, parsed({ do: 'connect', from: 'Ingest', to: 'Billing', to_port: 'new', create_missing_ports: true }));
+
+		nifi.flow.addPort({ kind: 'INPUT_PORT', groupId: ids.billingId, name: 'new' });
+		await expect(step!.run(new Map(), true)).rejects.toThrow('appeared after the check');
+		expect(nifi.changes).toEqual([]);
 	});
 
 	it('shows a duplicate group id when a connection will create its port', async () => {

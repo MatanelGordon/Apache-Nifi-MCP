@@ -4,9 +4,11 @@
  */
 import { expect, it } from 'vitest';
 import { eventually } from '../../nifi-analyzer/test/e2e/own-group.js';
+import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import { ARCHIVE, IMPORTED } from './building.js';
 import { flowOf, named, runningIn, versionOf, type Http } from './rest.js';
 import type { Stage } from './stage.js';
+import { dryRun } from './whole-call.js';
 
 /** NiFi compares versioned groups with the registry about once a minute. */
 const REGISTRY_SYNC_MS = 150_000;
@@ -18,6 +20,8 @@ async function groupsOf(http: Http, ownId: string): Promise<{ readonly archiveId
 }
 
 export function versionTests(stage: () => Stage): void {
+	const resources = useResources('each');
+
 	it('lists the imported group as behind, with the newest version', async () => {
 		const { own, http, call, path } = stage();
 		const { importedId } = await groupsOf(http, own.id);
@@ -60,6 +64,22 @@ export function versionTests(stage: () => Stage): void {
 		const { data: logEvent } = await http.get(`/processors/${processor?.id}`);
 
 		expect(logEvent.component).toMatchObject({ name: 'Log event', state: 'RUNNING', config: { comments: 'Second version' } });
+		expect(await runningIn(http, importedId)).toBe(2);
+	});
+
+	it('refuses to change version and stop a processor in that group in one plan', async () => {
+		const current = stage();
+		const { own, http, path } = current;
+		const { importedId } = await groupsOf(http, own.id);
+		const { answer } = await dryRun(resources, current, `Change ${IMPORTED} to version 1 and stop Log event`, [
+			{ name: 'change_group_version', arguments: { group: path(ARCHIVE, IMPORTED), version: 1 } },
+			{ name: 'set_state', arguments: { component: path(ARCHIVE, IMPORTED, 'Log event'), action: 'stop' } },
+		]);
+
+		expect(answer.isError).toBe(true);
+		expect(answer.text).toContain('Two steps would change the same thing.');
+		expect(answer.text).not.toContain('plan_id');
+		expect(String((await versionOf(http, importedId)).version)).toBe('2');
 		expect(await runningIn(http, importedId)).toBe(2);
 	});
 

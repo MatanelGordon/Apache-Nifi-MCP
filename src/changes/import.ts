@@ -1,7 +1,7 @@
 import { describeError, getGroupFlow, type NiFiClient } from 'nifi-analyzer';
 import { importVersionedFlow, renameProcessGroup } from '../nifi/mutations.js';
 import { listBuckets, listFlows, listFlowVersions, listRegistryClients, type FlowVersion } from '../nifi/registry.js';
-import { componentBasis, digest } from './basis.js';
+import { digest, parentBasis } from './basis.js';
 import { freePosition } from './layout.js';
 import { shownName, ChangeError, describe, quoteName, type Found } from './resolve.js';
 import type { Effect } from './state-dependency.js';
@@ -27,7 +27,7 @@ export interface ImportPlan {
 	readonly effect: Partial<Effect>;
 	readonly parentLabel: string | null;
 	readonly importsIntoLabel: string | null;
-	run(created: Created): Promise<{ readonly text: string; readonly created?: Found }>;
+	run(created: Created, requireComplete?: boolean): Promise<{ readonly text: string; readonly created?: Found }>;
 }
 
 export async function planImport(client: NiFiClient, step: StepOf<'import_flow'>, parent: ImportTarget): Promise<ImportPlan> {
@@ -48,9 +48,9 @@ export async function planImport(client: NiFiClient, step: StepOf<'import_flow'>
 			...step, flow: source.flowId, bucket: source.bucketId, registry: source.registryId, version,
 			parent: parent.label ? step.parent : parent.get(new Map()).id,
 		},
-		basis: digest(parent.label ? { label: parent.label } : await componentBasis(client, parent.get(new Map()))),
+		basis: digest(parent.label ? { label: parent.label } : await parentBasis(client, parent.get(new Map()))),
 		within: parent.within, effect: { addsTo: parent.within }, parentLabel: parent.label, importsIntoLabel: parent.label,
-		async run(created) {
+		async run(created, requireComplete) {
 			const flow = await getGroupFlow(client, parent.get(created).id);
 			const reference = { registryId: source.registryId, bucketId: source.bucketId, flowId: source.flowId, version };
 			const { id } = await importVersionedFlow(client, flow.id, reference, freePosition(flow, 'group'));
@@ -58,11 +58,16 @@ export async function planImport(client: NiFiClient, step: StepOf<'import_flow'>
 			const wantedName = step.name;
 			const renaming = wantedName ? await renameProcessGroup(client, id, wantedName)
 				.then(() => '', (error: unknown) => ` It could not be renamed to ${quoteName(wantedName)}: ${describeError(error)}`) : '';
+
+			if (requireComplete && renaming) throw new ChangeError(`Imported ${quoteName(source.flowName)}, id ${id}.${renaming}`);
+
 			let imported: Awaited<ReturnType<typeof getGroupFlow>>;
 
 			try {
 				imported = await getGroupFlow(client, id);
 			} catch (error) {
+				if (requireComplete) throw new ChangeError(`Imported group ${id}, but it could not be read back: ${describeError(error)}`);
+
 				const name = renaming ? source.flowName : wantedName ?? source.flowName;
 				const found = { kind: 'PROCESS_GROUP', id, name, groupId: flow.id, groupPath: pathOf(flow) } as const;
 

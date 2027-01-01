@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { preview, replay, startPlan } from '../../src/agent/plans.js';
 import { versionTools } from '../../src/tools/versions.js';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import { LOGIN } from '../../nifi-analyzer/test/support/client.js';
@@ -26,6 +27,54 @@ async function setUp(version = '1.28.0', behaviour: UpdateBehaviour = {}) {
 }
 
 const REGISTRY = 'in bucket “shared-flows” of registry “Shared registry”';
+
+describe('planning a change of version', () => {
+	it('keeps a version update separate from a stop inside the group', async () => {
+		const { context, nifi } = await setUp();
+		const draft = startPlan();
+		const scope = { mode: 'named', request: 'Upgrade Sales and stop Split orders' } as const;
+
+		await preview(draft, toolNamed('change_group_version'), { group: 'Sales' }, context, scope);
+		await preview(draft, toolNamed('set_state'), { component: 'Split orders', action: 'stop' }, context, scope);
+		expect(draft.problem).toContain('separate dry runs');
+		expect(nifi.requests.every(request => request.method === 'GET')).toBe(true);
+	});
+
+	it('stops confirmation on a failed restart even if the group reached the new version', async () => {
+		const { context } = await setUp('1.28.0', { failure: 'Could not restart Split orders', applies: true });
+		const tool = toolNamed('change_group_version');
+		const draft = startPlan();
+		const scope = { mode: 'named', request: 'Upgrade Sales' } as const;
+
+		await preview(draft, tool, { group: 'Sales' }, context, scope);
+		await expect(replay(draft.calls, [tool], context, scope)).rejects.toThrow('Could not restart Split orders');
+		expect(context.changes.lines()[0]).toContain('Changed version');
+	});
+
+	it('refuses to confirm a different latest version after a new publication', async () => {
+		const { context, nifi } = await setUp();
+		const tool = toolNamed('change_group_version');
+		const draft = startPlan();
+		const scope = { mode: 'named', request: 'Upgrade Sales' } as const;
+
+		await preview(draft, tool, { group: 'Sales' }, context, scope);
+		expect(draft.calls[0]?.summary).toContain('from 3 to 5');
+		const versions = [{ version: 6, timestamp: SAMPLE_NOW }];
+
+		nifi.registry.set([{ id: 'registry-1', name: 'Shared registry', buckets: [{ id: 'bucket-1', name: 'shared-flows', flows: [{ id: 'sales', name: 'sales', versions }] }] }]);
+		await expect(replay(draft.calls, [tool], context, scope)).rejects.toThrow('no longer matches');
+		expect(nifi.changes).toEqual([]);
+	});
+
+	it('chooses a version and checks local changes without starting an update', async () => {
+		const { nifi, context } = await setUp();
+		const tool = toolNamed('change_group_version');
+
+		expect(await tool.prepare?.({ group: 'Sales' }, context)).toMatchObject({ summary: expect.stringContaining('group “Sales” from 3 to 5') });
+		await expect(tool.prepare?.({ group: 'Archive', version: 1 }, context)).rejects.toThrow('local change');
+		expect(nifi.requests.every(request => request.method === 'GET')).toBe(true);
+	});
+});
 
 describe('list_versioned_groups', () => {
 	it('lists the versioned groups at every level, with their state and the newest version of those behind', async () => {

@@ -1,10 +1,13 @@
 import { NiFiError, SqlError, TooManyAnalyses, type JobManager, type NiFiClient } from 'nifi-analyzer';
 import type { z } from 'zod';
 import { ChangeError } from '../changes/resolve.js';
+import { withHeartbeat } from './heartbeat.js';
 import type { ChangeLog } from './change-log.js';
 
 /** What a tool works with during one call of the `nifi` tool. It never holds the password. */
 export interface ToolContext {
+	/** During preview and replay, also check what NiFi might restart before the next step. */
+	readonly forPlan?: boolean;
 	/** Signed in to the NiFi of this call. */
 	readonly client: NiFiClient;
 	/** Same NiFi and same user. Analyses belong to this. */
@@ -28,6 +31,21 @@ export interface ChangeTarget {
 	readonly names: readonly string[];
 }
 
+/** Prepared against the live flow. Only run may write, and the server never saves it between calls. */
+export interface PreparedChange {
+	readonly summary: string;
+	/** What the summary relies on, including the resolved ids. */
+	readonly basis: string;
+	/** Look up scope by the ids this write will use. A second search by name can find another component. */
+	readonly references: Readonly<Record<string, string>>;
+	/** Changes to the same thing need separate dry runs. */
+	readonly touches: readonly string[];
+	/** Several additions can share a parent, but a change to the whole group needs a separate plan. */
+	readonly reads?: readonly string[];
+	/** A partial result can guide the model in a direct call, but must stop a confirmed sequence. */
+	run(requireComplete?: boolean): Promise<string>;
+}
+
 /** A tool the model of this server can call. The AI client never sees these. */
 export interface AgentTool<Shape extends z.ZodRawShape = z.ZodRawShape> {
 	readonly name: string;
@@ -41,6 +59,8 @@ export interface AgentTool<Shape extends z.ZodRawShape = z.ZodRawShape> {
 	 * the model may only change what the request names (see `scope.ts`), and one without it is refused.
 	 */
 	targets?(args: z.output<z.ZodObject<Shape>>, context: ToolContext): Promise<readonly ChangeTarget[]>;
+	/** A dry run stops here. A plain answer means there is nothing to change. */
+	prepare?(args: z.output<z.ZodObject<Shape>>, context: ToolContext): Promise<PreparedChange | string>;
 	/** Returns the text the model reads. Throws an expected error (see `isExpected`) for what the model can fix. */
 	run(args: z.output<z.ZodObject<Shape>>, context: ToolContext): Promise<string>;
 }
@@ -48,6 +68,32 @@ export interface AgentTool<Shape extends z.ZodRawShape = z.ZodRawShape> {
 /** Keeps the type of the arguments for `run`, and gives a tool that fits in any list of tools. */
 export function defineTool<Shape extends z.ZodRawShape>(tool: AgentTool<Shape>): AgentTool {
 	return tool;
+}
+
+/** Direct changes and confirmed changes use the same checks and the same write. */
+export function defineChangeTool<Shape extends z.ZodRawShape>(tool: Omit<AgentTool<Shape>, 'run' | 'changesNiFi'> & {
+	waitingFor(args: z.output<z.ZodObject<Shape>>): string;
+	prepare(args: z.output<z.ZodObject<Shape>>, context: ToolContext): Promise<PreparedChange | string>;
+}): AgentTool {
+	const prepare = async (args: z.output<z.ZodObject<Shape>>, context: ToolContext): Promise<PreparedChange | string> => {
+		const action = tool.waitingFor(args);
+		const message = `Waiting for NiFi to ${action}`;
+		const check = context.forPlan ? `Checking with NiFi: ${action}` : message;
+		const change = await withHeartbeat(context.progress, check, tool.prepare(args, context));
+
+		if (typeof change === 'string') return change;
+
+		return { ...change, run: requireComplete => withHeartbeat(context.progress, message, change.run(requireComplete)) };
+	};
+
+	return defineTool<Shape>({
+		...tool, changesNiFi: true, prepare,
+		async run(args, context) {
+			const change = await prepare(args, context);
+
+			return typeof change === 'string' ? change : change.run();
+		},
+	});
 }
 
 /** Problems the model can act on, such as a name that fits nothing. Anything else is a bug. */

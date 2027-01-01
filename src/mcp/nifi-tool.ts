@@ -6,15 +6,19 @@ import { untilAborted } from '../agent/abort.js';
 import { createChangeLog } from '../agent/change-log.js';
 import { LlmError } from '../agent/llm.js';
 import { runAgent } from '../agent/loop.js';
+import { replay, startPlan } from '../agent/plans.js';
 import { systemPrompt, type ChangeMode } from '../agent/prompt.js';
 import { toolsFor } from '../agent/registry.js';
 import { seconds } from '../agent/words.js';
+import { ChangeError } from '../changes/resolve.js';
+import { planAnswer, planProblem } from './plans.js';
 import type { Services } from './services.js';
 
 export const MAX_REQUEST_LENGTH = 4000;
 
 /** What the AI client fills in. The password only signs in to NiFi: the model of this server never sees it. */
-export const nifiInput = {
+// Silently dropping a misspelled dry_run or confirm_plan_id would let the model write at once.
+export const nifiInput = z.strictObject({
 	nifi: z.url({ protocol: /^https?$/, error: 'must be the address of NiFi, starting with https:// or http://' }).max(2000)
 		.describe('Address of NiFi as in the browser, such as https://nifi.example.com:8443/nifi'),
 	user: z.string().max(500).default('').describe('NiFi username. Empty for a NiFi without login.'),
@@ -23,20 +27,24 @@ export const nifiInput = {
 		.describe('What the user wants, in plain words, such as "Why is the group Deliver slow?" or "Stop the processor Slow enrich".'),
 	allow_changes: z.boolean().default(false)
 		.describe('True only when the user asked to change NiFi. Otherwise nothing in NiFi is changed.'),
-};
+	dry_run: z.boolean().default(false)
+		.describe('With allow_changes, check the changes and return the steps and a plan_id without changing NiFi.'),
+	confirm_plan_id: z.string().trim().min(1).max(100).optional()
+		.describe('After the user approves the steps, send their plan_id with the same address, username, request and allow_changes=true. Leave out dry_run.'),
+});
 
-export type NifiInput = z.output<z.ZodObject<typeof nifiInput>>;
+export type NifiInput = z.output<typeof nifiInput>;
 type Extra = RequestHandlerExtra<ServerRequest, ServerNotification>;
 
-export function nifiDescription(readOnly: boolean): string {
+export function nifiDescription(readOnly: boolean, requirePlan = false): string {
 	const changes = readOnly
 		? 'This server is read-only: it never changes NiFi.'
-		: 'Set allow_changes to true only when the user asked for a change: starting, stopping, enabling or disabling components; creating groups, ports or connections; importing a flow from a registry or changing the version of a group; changing parameters or processor settings. Without it nothing in NiFi is changed.';
+		: `Without allow_changes, nothing changes in NiFi. Set allow_changes to true only when the user asked for a change. You can start, stop, enable or disable components, create groups, ports or connections, import a flow or change a group's version, and set parameters or processor settings. ${requirePlan ? 'A dry run is required.' : 'Changes run at once unless you set dry_run.'} With dry_run=true show the user the planned steps, then use confirm_plan_id only after approval.`;
 
-	return `Answers questions about an Apache NiFi in plain words, and makes the changes that were asked for. A model on this server does the work: it reads the flow, the cluster and its node history, parameter contexts, processor settings and versioned groups, finds out why a flow is slow or failing, and answers in a few sentences, followed by the list of every change it made. Give the NiFi address and login with every call. ${changes}`;
+	return `Answers questions about Apache NiFi. A model on this server reads the flow, cluster and node history, parameter contexts, processor settings and versioned groups. It can diagnose slow or failing flows. Each answer lists any changes made. Give the NiFi address and login with every call. ${changes}`;
 }
 
-/** One call of the `nifi` tool: sign in, let the model work, and add what the change log says. */
+/** One call of the `nifi` tool: sign in, run the model or the confirmed plan, then add the change log. */
 export async function answerCall(services: Services, input: NifiInput, extra: Extra): Promise<CallToolResult> {
 	const { config, connections, jobs, schemaDoc, llm } = services;
 	const deadline = AbortSignal.timeout(config.agent.timeoutMs);
@@ -45,6 +53,10 @@ export async function answerCall(services: Services, input: NifiInput, extra: Ex
 	const changes = createChangeLog();
 	const mode: ChangeMode = config.mcp.readOnly ? 'read-only' : (input.allow_changes ? 'allowed' : 'not-asked');
 	const fail = (problem: string): CallToolResult => ({ ...text(withChanges(problem, changes.lines())), isError: true });
+
+	const problem = planProblem(input, config.mcp, services.plans);
+
+	if (problem) return fail(problem);
 
 	let connection: NiFiConnection;
 
@@ -55,24 +67,41 @@ export async function answerCall(services: Services, input: NifiInput, extra: Ex
 	}
 
 	try {
+		const tools = toolsFor({ allowChanges: input.allow_changes, readOnly: config.mcp.readOnly });
+		const context = { client: connection.client, owner: connection.owner, jobs, schemaDoc, changes, signal, progress };
+
+		if (input.confirm_plan_id !== undefined) {
+			const calls = services.plans.take(input, input.confirm_plan_id);
+
+			await replay(calls, tools, context, { request: input.request, mode: config.mcp.changeScope });
+
+			return text(withChanges('Ran the confirmed plan.', changes.lines()));
+		}
+
+		const plan = input.dry_run ? startPlan() : undefined;
 		const answer = await runAgent({
-			llm,
-			tools: toolsFor({ allowChanges: input.allow_changes, readOnly: config.mcp.readOnly }),
-			system: systemPrompt(mode),
+			llm, tools, context, plan,
+			system: systemPrompt(mode, input.dry_run),
 			request: input.request,
 			changeScope: config.mcp.changeScope,
-			context: { client: connection.client, owner: connection.owner, jobs, schemaDoc, changes, signal, progress },
 			maxSteps: config.agent.maxSteps,
 			contextTokens: config.agent.contextTokens,
 			signal,
 			onProgress: progress,
 		});
 
+		if (plan) {
+			// Use the resolved login so named profiles for the same NiFi user share one limit.
+			const login = { nifi: connection.client.url, user: connection.client.username };
+
+			return text(withChanges(planAnswer(services.plans, input, plan, login), changes.lines()));
+		}
+
 		return text(withChanges(answer, changes.lines()));
 	} catch (error) {
 		if (signal.aborted) return fail(stopped(config.agent.timeoutMs, deadline));
 
-		if (error instanceof LlmError) return fail(error.message);
+		if (error instanceof LlmError || error instanceof ChangeError) return fail(error.message);
 
 		console.error('The nifi tool failed:', error);
 
