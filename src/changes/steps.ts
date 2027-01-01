@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { COORDINATE_LIMIT } from '../nifi/positions.js';
 import { hasInvisible } from './resolve.js';
 
 /** One line only, so that text from a model cannot imitate further lines of a summary or of the change log. */
@@ -13,6 +14,10 @@ const alias = z.string().regex(/^[a-z][a-z0-9_]{0,30}$/i).optional()
 
 export const componentReference = reference
 	.describe('Name, id, or path such as "Deliver / Slow enrich". "root" is the top level.');
+
+const coordinate = z.number().min(-COORDINATE_LIMIT).max(COORDINATE_LIMIT);
+/** The top left corner of a component, or a bend of a connection, in pixels. y grows downwards. */
+export const pointFields = { x: coordinate, y: coordinate };
 
 export const setStateFields = {
 	component: componentReference.describe('Processor, port, process group or controller service: name, id, or path such as "Deliver / Slow enrich".'),

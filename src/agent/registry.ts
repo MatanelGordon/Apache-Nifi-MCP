@@ -3,6 +3,7 @@ import { changeTools } from '../tools/changes.js';
 import { clusterTools } from '../tools/cluster.js';
 import { findProcessorTypes } from '../tools/find-processor-types.js';
 import { findServiceTypes } from '../tools/find-service-types.js';
+import { moveComponents } from '../tools/move-components.js';
 import { parameterTools } from '../tools/parameters.js';
 import { processorSettingsTools } from '../tools/processor-settings.js';
 import { readTools } from '../tools/read.js';
@@ -20,6 +21,7 @@ export const ALL_TOOLS: readonly AgentTool[] = [
 	...clusterTools,
 	findProcessorTypes,
 	findServiceTypes,
+	moveComponents,
 ];
 
 export interface ToolChoice {
