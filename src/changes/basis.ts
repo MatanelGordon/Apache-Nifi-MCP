@@ -49,7 +49,7 @@ export async function componentBasis(client: NiFiClient, { kind, id, groupId }: 
 
 // --- Everything in a group -------------------------------------------------------
 
-export interface GroupItem { readonly id: string; readonly name: string; readonly status: RunStatus; readonly revision: number; readonly mayOperate: boolean }
+export interface GroupItem { readonly id: string; readonly name: string; readonly status: RunStatus; readonly problems: readonly string[]; readonly revision: number; readonly mayOperate: boolean }
 export interface GroupContents { readonly items: readonly GroupItem[]; readonly basis: object }
 
 interface FlowAnswer {
@@ -104,8 +104,8 @@ async function readLevel(client: NiFiClient, id: string): Promise<GroupLevel> {
 	};
 }
 
-const toItem = ({ revision, permissions, operatePermissions }: Entity, { id, name, status }: Pick<GroupItem, 'id' | 'name' | 'status'>): GroupItem =>
-	({ id, name, status, revision: revision?.version ?? 0, mayOperate: permissions?.canWrite === true || operatePermissions?.canWrite === true });
+const toItem = ({ revision, permissions, operatePermissions }: Entity, { id, name, status, validationErrors }: Pick<GroupItem, 'id' | 'name' | 'status'> & { readonly validationErrors: readonly string[] }): GroupItem =>
+	({ id, name, status, problems: validationErrors, revision: revision?.version ?? 0, mayOperate: permissions?.canWrite === true || operatePermissions?.canWrite === true });
 
 /** NiFi does not promise any order. */
 const inOrder = (one: { readonly id?: string }, other: { readonly id?: string }): number => (one.id ?? '').localeCompare(other.id ?? '');

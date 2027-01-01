@@ -187,10 +187,34 @@ describe('a process group', () => {
 		nifi.flow.addProcessor({ groupId: ids.deliverId, name: 'Not ready', validationErrors: ['A value is missing.'] });
 		const change = await plan(nifi, 'Deliver', 'start');
 		expect(change).toMatchObject({ summary: expect.stringContaining('1 component — “Waiting”'), warnings: ['1 invalid component is skipped.'] });
-		await change.run();
+		expect(await change.run()).toBe('Started 1 component in process group “Deliver” in NiFi Flow. Not started: “Not ready” is invalid (A value is missing.).');
 		const sent = nifi.requests.find(request => request.method === 'PUT');
 		expect(sent?.body).toMatchObject({ state: 'RUNNING', components: { [waiting.id]: { version: waiting.revision } } });
 		expect(Object.keys((sent?.body as { components: object }).components)).toEqual([waiting.id]);
+	});
+
+	it('names what a start leaves out and why, and keeps a long list short', async () => {
+		const { nifi } = await sample();
+		const group = nifi.flow.addGroup({ name: 'Mixed' });
+		nifi.flow.addProcessor({ groupId: group.id, name: 'Ready' });
+		nifi.flow.addProcessor({ groupId: group.id, name: 'Off', state: 'DISABLED' });
+		for (let index = 1; index <= 6; index++) nifi.flow.addProcessor({ groupId: group.id, name: `Broken ${index}`, validationErrors: ['Line one\nline two', 'B', 'C', 'D'] });
+		const text = await (await plan(nifi, 'Mixed', 'start')).run();
+		expect(text).toContain('Not started: “Off” is disabled, “Broken 1” is invalid (Line one line two; B; C; and 1 more), ');
+		expect(text).toMatch(/“Broken 4” is invalid \([^)]*\), and 2 more\.$/);
+		expect(text).not.toContain('\n');
+		// With nothing to start at all, the reasons matter even more.
+		for (const [id, processor] of nifi.flow.processors) if (processor.name === 'Ready') nifi.flow.updateProcessor(id, { state: 'DISABLED' });
+		expect(await refusal(nifi, 'Mixed', 'start')).toMatch(/^There is nothing to start in process group “Mixed” [^]* Not started: “Ready” is disabled, “Off” is disabled, “Broken 1” is invalid/);
+	});
+
+	it('says nothing of the kind about a stop', async () => {
+		const { nifi } = await sample();
+		const group = nifi.flow.addGroup({ name: 'Mixed' });
+		nifi.flow.addProcessor({ groupId: group.id, name: 'Ready', state: 'RUNNING' });
+		nifi.flow.addProcessor({ groupId: group.id, name: 'Off', state: 'DISABLED' });
+		// A stop leaves nothing out that matters.
+		expect(await (await plan(nifi, 'Mixed', 'stop')).run()).toBe('Stopped 1 component in process group “Mixed” in NiFi Flow');
 	});
 
 	it('is not changed at all when one component was edited after the plan', async () => {
