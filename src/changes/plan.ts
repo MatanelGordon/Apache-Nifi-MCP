@@ -1,6 +1,6 @@
 import { describeError, getGroupFlow, type NiFiClient } from 'nifi-analyzer';
 import { createConnection, createPort, createProcessGroup } from '../nifi/mutations.js';
-import { componentBasis, digest, readContents, type Located } from './basis.js';
+import { componentBasis, digest, parentBasis, readContents, type Located } from './basis.js';
 import { ensurePort, findEnd, looseEnds, planConnection, relationshipsOf, type CreatedPortInfo, type End, type Side } from './connect.js';
 import { bendsFor, freePosition } from './layout.js';
 import { planImport } from './import.js';
@@ -18,25 +18,29 @@ export interface PlannedStep {
 	/** What the step does, in words. The change log names a failed step with it. */
 	readonly summary: string;
 	readonly warnings: readonly string[];
+	/** A group action or connection can also touch the processors or ports inside a group. */
+	readonly affectedIds?: readonly string[];
+	readonly coveredIds?: readonly string[];
+	/** Ids of the existing groups this step puts something in, directly or through a group that is new itself. */
+	readonly within: readonly string[];
+	/** The actual group name of an import may differ from its registry id. */
+	readonly createdName?: string;
 	readonly label: string | null;
 	/** The same request with references and defaults fixed to what the summary says. */
 	readonly step: Step;
 	/** A digest of everything in NiFi that the summary relies on. */
 	readonly basis: string;
 	/** Changes NiFi. */
-	run(created: Created): Promise<StepResult>;
+	run(created: Created, requireComplete?: boolean): Promise<StepResult>;
 }
 
 interface Draft extends PlannedStep {
-	/** Ids of the existing groups this step puts something in, directly or through a group that is new itself. */
-	readonly within: readonly string[];
 	readonly effect?: Partial<Effect>;
 	/** A new group or imported flow is placed directly inside this earlier label. */
 	readonly parentLabel?: string | null;
 	/** An import adds unknown content under this label. */
 	readonly importsIntoLabel?: string | null;
 	readonly createdPorts?: readonly { readonly group: Target; readonly kind: 'INPUT_PORT' | 'OUTPUT_PORT'; readonly name: string }[];
-	readonly createdName?: string;
 }
 
 const ALIAS = /^\$([a-z][a-z0-9_]*)$/i;
@@ -179,12 +183,13 @@ async function planSetState(client: NiFiClient, step: StepOf<'set_state'>, { lab
 
 		return {
 			...plan,
+			coveredIds: plan.coveredIds ?? affects.map(item => item.id),
 			label: null,
 			step: { ...step, component: known.id },
 			basis: digest(plan.basis),
 			within: [],
 			effect: { affects, action: step.action },
-			run: async () => ({ text: await plan.run() }),
+			run: async (_created, requireComplete) => ({ text: await plan.run(requireComplete) }),
 		};
 	}
 
@@ -352,9 +357,10 @@ async function planConnect(client: NiFiClient, step: StepOf<'connect'>, { labels
 		summary: `Connect ${source.label} to ${destination.label}${via}${place}`,
 		warnings: [...(preview?.warnings ?? []), ...fromPort.warnings, ...toPort.warnings],
 		label: null,
+		affectedIds: ends.map(end => end.id),
 		step: explicit,
 		basis: digest({ components: await basisOfAll(client, [...known, ...ends]), from: from.label, to: to.label, canvasId, relationships, ports: [fromPort.name, toPort.name] }),
-		within,
+		within: canvasId ? [...within, canvasId] : within,
 		effect: { affects: known, addsTo: step.create_missing_ports ? within : [] },
 		createdPorts: [
 			...(from.kind === 'PROCESS_GROUP' && fromPort.createdByConnection && fromPort.name
@@ -362,14 +368,14 @@ async function planConnect(client: NiFiClient, step: StepOf<'connect'>, { labels
 			...(to.kind === 'PROCESS_GROUP' && toPort.createdByConnection && toPort.name
 				? [{ group: to, kind: 'INPUT_PORT' as const, name: toPort.name }] : []),
 		],
-		async run(created) {
+		async run(created, requireComplete) {
 			// What was planned is done as the summary says, also if the ports of a group changed since.
 			const plan = preview ?? await planConnection(client, from.get(created), to.get(created), { ...resolved, relationships: [...relationships] });
 			const made: CreatedPortInfo[] = [];
 
 			try {
-				const sourceEnd = await ensurePort(client, plan.source, made);
-				const destinationEnd = await ensurePort(client, plan.destination, made);
+				const sourceEnd = await ensurePort(client, plan.source, made, requireComplete);
+				const destinationEnd = await ensurePort(client, plan.destination, made, requireComplete);
 				const bends = bendsFor(await getGroupFlow(client, plan.source.canvasId), sourceEnd, destinationEnd);
 				const { id } = await createConnection(client, plan.source.canvasId, sourceEnd, destinationEnd, plan.relationships, bends);
 				const chosen = plan.relationships.length > 0 ? ` (${plan.relationships.join(', ')})` : '';
@@ -394,7 +400,7 @@ function basisOfAll(client: NiFiClient, components: readonly Located[]): Promise
 	return Promise.all(unique.map(component => componentBasis(client, component)));
 }
 
-const targetBasis = async (client: NiFiClient, { known, label }: Target): Promise<string> => digest(known ? await componentBasis(client, known) : { label });
+const targetBasis = async (client: NiFiClient, { known, label }: Target): Promise<string> => digest(known ? await parentBasis(client, known) : { label });
 
 interface PortChoice {
 	readonly name: string | undefined;
@@ -437,7 +443,8 @@ async function choosePort(
 		throw new ChangeError(`Group ${quoteName(name)} has several ${word} ports called ${quoteName(wanted)}. Set ${option} to exactly one port.`);
 	}
 
-	if (wanted && createMissing) return { name: wanted, open: true, createdByConnection: true, warnings: [] };
+	// A new port on a known group already has a canvas. Only a port from an earlier step has to wait.
+	if (wanted && createMissing) return { name: wanted, open: !group.known, createdByConnection: true, warnings: [] };
 
 	if (wanted && imported) return { name: wanted, open: true, createdByConnection: false, warnings: [] };
 

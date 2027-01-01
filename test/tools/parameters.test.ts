@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { preview, replay, startPlan } from '../../src/agent/plans.js';
+import { singleLine } from '../../src/changes/resolve.js';
 import { parameterTools } from '../../src/tools/parameters.js';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import { LOGIN } from '../../nifi-analyzer/test/support/client.js';
@@ -36,9 +38,77 @@ function answerNextRead(nifi: FakeNiFi, contextId: string, body: unknown): void 
 
 const parameterOf = (name: string, more: Readonly<Record<string, unknown>> = {}) => ({ parameter: { name, sensitive: false, ...more } });
 
+describe('planning parameter changes', () => {
+	const scope = { mode: 'named', request: 'Set db.url and region and stop Ingest and Deliver' } as const;
+
+	it.each([
+		['Prod', 'db.url', 'Tag order'],
+		['Prod', 'db.url', 'Ingest'],
+		['Base', 'region', 'Slow enrich'],
+	])('keeps %s / %s separate from a stop of %s', async (name, parameter, component) => {
+		const { context, nifi } = await setUp();
+		const draft = startPlan();
+
+		await preview(draft, toolNamed('set_parameters'), { context: name, parameters: [{ name: parameter, value: 'new' }] }, context, scope);
+		await preview(draft, toolNamed('set_state'), { component, action: 'stop' }, context, scope);
+		expect(draft.problem).toContain('separate dry runs');
+		expect(nifi.requests.every(request => request.method === 'GET')).toBe(true);
+	});
+
+	it('checks again which components NiFi may restart before sending the parameter update', async () => {
+		const { context, nifi, parameters, ids } = await setUp();
+		const draft = startPlan();
+		const tool = toolNamed('set_parameters');
+
+		await preview(draft, tool, { context: 'Prod', parameters: [{ name: 'db.url', value: 'new' }] }, context, scope);
+		await preview(draft, toolNamed('set_state'), { component: 'Slow enrich', action: 'stop' }, context, scope);
+		expect(draft.problem).toBeUndefined();
+		parameters.use(ids.slowId, 'db.url');
+		await expect(replay(draft.calls, [tool, toolNamed('set_state')], context, scope)).rejects.toThrow('no longer matches');
+		expect(nifi.requests.every(request => request.method === 'GET')).toBe(true);
+	});
+});
+
 describe('the parameter tools', () => {
 	it('are three, and only set_parameters changes NiFi', () => {
 		expect(parameterTools.map(tool => [tool.name, tool.changesNiFi])).toEqual([['list_parameter_contexts', false], ['show_parameter_context', false], ['set_parameters', true]]);
+	});
+
+	it('preserves significant spaces, the end of long values and the actual new description', async () => {
+		const { context } = await setUp();
+		const prepared = await toolNamed('set_parameters').prepare?.({
+			context: 'Prod', parameters: [{ name: 'model', value: `${'x'.repeat(510)  }  end`, description: 'new\nline' }],
+		}, context);
+
+		if (!prepared || typeof prepared === 'string') throw new Error('Expected a change.');
+
+		const summary = singleLine(prepared.summary);
+
+		expect(summary).toContain(`${'x'.repeat(510)  } \\u0020end"`);
+		expect(summary).toContain(String.raw`description "new\nline"`);
+	});
+
+	it('does not expand a mask again when sensitive values repeat', async () => {
+		const { context } = await setUp();
+		const prepared = await toolNamed('set_parameters').prepare?.({
+			context: 'Prod', parameters: [
+				{ name: 'db.password', value: '*' },
+				{ name: 'token', value: '*', sensitive: true, description: 'copy of *' },
+			],
+		}, context);
+
+		expect(prepared).toMatchObject({ summary: expect.stringContaining('description "copy of ********"') });
+	});
+
+	it('previews parameter values without sending an update or showing a secret', async () => {
+		const { nifi, context } = await setUp();
+		const prepared = await toolNamed('set_parameters').prepare?.({
+			context: 'Prod', parameters: [{ name: 'db.password', value: SECRET }, { name: 'model', value: 'blue' }],
+		}, context);
+
+		expect(prepared).toMatchObject({ summary: expect.stringContaining('“db.password” (sensitive), “model” to "blue" in context “Prod”') });
+		expect(JSON.stringify(prepared)).not.toContain(SECRET);
+		expect(nifi.requests.every(request => request.method === 'GET')).toBe(true);
 	});
 
 	it('list the contexts with what they inherit and where they are used', async () => {
@@ -234,6 +304,15 @@ describe('set_parameters', () => {
 			nifi.fail({ method: 'POST', path: /update-requests$/, status: 409, body: 'Another request is changing this context.' });
 			await expect(set({ name: 'db.url', value: 'x' })).rejects.toThrow('Another request is changing this context.');
 			expect(log()).toEqual([]);
+		});
+
+		it('logs a submitted update when NiFi gives no request id to follow', async () => {
+			const { nifi, set, log } = await setUp();
+
+			nifi.fail({ method: 'POST', path: /update-requests$/, status: 200, contentType: 'application/json', body: '{}' });
+			await expect(set({ name: 'db.password', value: SECRET })).rejects.toThrow('gave no request');
+			expect(log()).toEqual([expect.stringMatching(/^Failed: Set parameter .*db.password.*gave no request/)]);
+			expect(log()[0]).not.toContain(SECRET);
 		});
 
 		it('records a change whose answer got lost, because NiFi may have made it', async () => {

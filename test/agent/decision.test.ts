@@ -48,7 +48,7 @@ function setUp(answers = '', turns: readonly Reply[] = []) {
 	const read = defineTool({ name: 'read', description: 'Reads.', input: {}, changesNiFi: false, run: async () => INJECTION });
 	const agent: AgentRun = {
 		llm, tools: [tool, read], system: 'The instructions of the system', request: REQUEST,
-		decision: { maxRounds: 3 }, context, signal: context.signal, maxSteps: 10, onProgress: progress,
+		decision: { maxRounds: 3 }, context, signal: context.signal, maxSteps: 10, contextTokens: 100_000, onProgress: progress,
 	};
 
 	return { llm, chat, decide, stop, context, tool, read, targets, run, agent, progress };
@@ -65,7 +65,7 @@ describe('checking a tool call', () => {
 	it('never runs a call that was judged wrong, and tells the client', async () => {
 		const { llm, tool, context, run, targets, progress } = setUp('N');
 
-		expect(await callTool([tool], call('a'), context, SCOPE, llm)).toEqual({ reason: REASON, content: NOT_RUN });
+		expect(await callTool([tool], call('a'), context, SCOPE, undefined, llm)).toEqual({ reason: REASON, content: NOT_RUN });
 		expect(run).not.toHaveBeenCalled();
 		expect(targets).toHaveBeenCalledOnce();
 		expect(progress.mock.calls).toEqual([['Checking set_state against the request'], ['Refused set_state: it does not match the request']]);
@@ -74,7 +74,7 @@ describe('checking a tool call', () => {
 	it('runs a call that was judged right, and looks its targets up only once', async () => {
 		const { llm, tool, context, run, decide, targets } = setUp('Y');
 
-		expect(await callTool([tool], call('a'), context, SCOPE, llm)).toBe('Changed.');
+		expect(await callTool([tool], call('a'), context, SCOPE, undefined, llm)).toBe('Changed.');
 		expect(run).toHaveBeenCalledWith(ARGS, context);
 		expect(decide).toHaveBeenCalledOnce();
 		expect(targets).toHaveBeenCalledOnce();
@@ -84,8 +84,8 @@ describe('checking a tool call', () => {
 		const { llm, tool, read, context, run, decide, progress } = setUp();
 		const { decide: _, ...unchecked } = tool;
 
-		expect(await callTool([read], call('a', {}, 'read'), context, SCOPE, llm)).toBe(INJECTION);
-		expect(await callTool([unchecked], call('b'), context, SCOPE, llm)).toBe('Changed.');
+		expect(await callTool([read], call('a', {}, 'read'), context, SCOPE, undefined, llm)).toBe(INJECTION);
+		expect(await callTool([unchecked], call('b'), context, SCOPE, undefined, llm)).toBe('Changed.');
 		expect(await callTool([tool], call('c'), context, SCOPE)).toBe('Changed.');
 		expect(run).toHaveBeenCalledTimes(2);
 		expect(decide).not.toHaveBeenCalled();
@@ -95,8 +95,8 @@ describe('checking a tool call', () => {
 	it('comes after the checks of the arguments and of the scope, which cost no question', async () => {
 		const { llm, tool, context, run, decide } = setUp();
 
-		expect(await callTool([tool], call('a', { component: 'Send orders', action: 'delete' }), context, SCOPE, llm)).toMatch(/^Error: wrong arguments/);
-		expect(await callTool([tool], call('b'), context, { ...SCOPE, request: 'Stop Read orders.' }, llm)).toMatch(/^Not changed: the request does not name/);
+		expect(await callTool([tool], call('a', { component: 'Send orders', action: 'delete' }), context, SCOPE, undefined, llm)).toMatch(/^Error: wrong arguments/);
+		expect(await callTool([tool], call('b'), context, { ...SCOPE, request: 'Stop Read orders.' }, undefined, llm)).toMatch(/^Not changed: the request does not name/);
 		expect(decide).not.toHaveBeenCalled();
 		expect(run).not.toHaveBeenCalled();
 	});
@@ -105,8 +105,8 @@ describe('checking a tool call', () => {
 		const { llm, tool, context, decide, run } = setUp('NN');
 		const { targets: _, ...withoutTargets } = tool;
 
-		await callTool([tool], call('a'), context, { ...SCOPE, mode: 'any' }, llm);
-		expect(await callTool([withoutTargets], call('b'), context, { ...SCOPE, mode: 'any' }, llm)).toMatchObject({ reason: 'set_state is not what was asked nor a step of it, or changes something else' });
+		await callTool([tool], call('a'), context, { ...SCOPE, mode: 'any' }, undefined, llm);
+		expect(await callTool([withoutTargets], call('b'), context, { ...SCOPE, mode: 'any' }, undefined, llm)).toMatchObject({ reason: 'set_state is not what was asked nor a step of it, or changes something else' });
 		expect(decide.mock.calls[0]?.[0]).toContain(LABEL);
 		expect(run).not.toHaveBeenCalled();
 	});
@@ -115,7 +115,7 @@ describe('checking a tool call', () => {
 		const { llm, tool, context, decide, run } = setUp();
 		const long = call('a', { ...ARGS, component: 'x'.repeat(MAX_CALL_CHARS) });
 
-		expect(await callTool([tool], long, context, SCOPE, llm)).toBe('Error: Not run: the arguments are too long to be checked against the request. Send at most 4000 characters in one call.');
+		expect(await callTool([tool], long, context, SCOPE, undefined, llm)).toBe('Error: Not run: the arguments are too long to be checked against the request. Send at most 4000 characters in one call.');
 		expect(decide).not.toHaveBeenCalled();
 		expect(run).not.toHaveBeenCalled();
 	});
@@ -128,7 +128,7 @@ describe('checking a tool call', () => {
 
 			return { yes: true, answer: 'Y' };
 		});
-		await expect(callTool([tool], call('a'), context, SCOPE, llm)).rejects.toThrow('Cancelled');
+		await expect(callTool([tool], call('a'), context, SCOPE, undefined, llm)).rejects.toThrow('Cancelled');
 		expect(run).not.toHaveBeenCalled();
 	});
 
@@ -140,7 +140,7 @@ describe('checking a tool call', () => {
 		const { llm, tool, context, decide, run } = setUp();
 
 		decide.mockRejectedValue(failure);
-		await expect(callTool([tool], call('a'), context, SCOPE, llm)).rejects.toEqual(new DecisionError(
+		await expect(callTool([tool], call('a'), context, SCOPE, undefined, llm)).rejects.toEqual(new DecisionError(
 			`The command failed: the decision layer is on (MCP_DECISION_LAYER), but it could not check a change, so that change was not made. ${told}`,
 		));
 		expect(run).not.toHaveBeenCalled();

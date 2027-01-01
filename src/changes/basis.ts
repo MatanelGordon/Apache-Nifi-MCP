@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { mapLimit, type NiFiClient, type PortEntityDto, type ProcessorEntityDto, type RunStatus, toPort, toProcessor } from 'nifi-analyzer';
-import type { ComponentKind } from './resolve.js';
+import type { ComponentKind, Found } from './resolve.js';
 
 /**
  * What a planned change relies on in NiFi. It is read when the change is planned and again right
@@ -25,6 +25,8 @@ export interface Entity {
 	readonly operatePermissions?: { readonly canWrite?: boolean };
 	readonly component?: {
 		readonly parentGroupId?: string; readonly name?: string; readonly state?: string; readonly validationErrors?: readonly string[];
+		readonly parameterContext?: { readonly id?: string };
+		readonly executionEngine?: string;
 		readonly relationships?: readonly { readonly name?: string; readonly autoTerminate?: boolean }[];
 	};
 }
@@ -41,6 +43,17 @@ export function entityBasis(kind: ComponentKind, id: string, { revision, compone
 	};
 }
 
+// Creating a child sends a new revision of its own. An earlier addition on the same canvas
+// may raise the parent's revision without changing where the next child goes.
+export async function parentBasis(client: NiFiClient, parent: Found): Promise<object> {
+	const { component } = await client.get<Entity>(`/process-groups/${parent.id}`);
+
+	return {
+		parent, name: component?.name, groupId: component?.parentGroupId,
+		context: component?.parameterContext?.id, engine: component?.executionEngine,
+	};
+}
+
 export async function componentBasis(client: NiFiClient, { kind, id, groupId }: Located): Promise<object> {
 	// A funnel has no settings. That it still exists there is all there is to know.
 	if (kind === 'FUNNEL') return { kind, id, groupId };
@@ -51,7 +64,7 @@ export async function componentBasis(client: NiFiClient, { kind, id, groupId }: 
 // --- Everything in a group -------------------------------------------------------
 
 export interface GroupItem { readonly id: string; readonly name: string; readonly status: RunStatus; readonly revision: number; readonly mayOperate: boolean }
-export interface GroupContents { readonly items: readonly GroupItem[]; readonly basis: object }
+export interface GroupContents { readonly groupIds: readonly string[]; readonly items: readonly GroupItem[]; readonly basis: object }
 
 interface FlowAnswer {
 	readonly processGroupFlow?: {
@@ -73,6 +86,7 @@ export async function readContents(client: NiFiClient, rootId: string): Promise<
 	const groups = await readLevels(client, [rootId]);
 
 	return {
+		groupIds: groups.map(group => group.basis.id),
 		items: groups.flatMap(group => group.items),
 		basis: { rootId, groups: groups.map(group => group.basis).sort((one, other) => one.id.localeCompare(other.id)) },
 	};

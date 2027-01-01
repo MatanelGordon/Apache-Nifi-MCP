@@ -1,6 +1,7 @@
 import type { JobManager, NiFiClient } from 'nifi-analyzer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LlmError, type Llm, type Reply } from '../../src/agent/llm.js';
+import type { ToolContext } from '../../src/agent/tool.js';
 import { loadConfig } from '../../src/config.js';
 import { answerCall } from '../../src/mcp/nifi-tool.js';
 import type { Services } from '../../src/mcp/services.js';
@@ -21,17 +22,24 @@ function setUp(env: NodeJS.ProcessEnv = {}) {
 	const chat = vi.fn<Llm['chat']>().mockResolvedValue(done);
 	const decide = vi.fn<Llm['decide']>().mockResolvedValue(NO);
 	const tool = toolNamed('set_state');
-	const run = vi.spyOn(tool, 'run').mockImplementation(async ({ component, action }, { changes }) => {
-		changes.record(`${action === 'start' ? 'Started' : 'Stopped'} “${component as string}”.`);
+	const run = vi.fn();
 
-		return 'Changed.';
-	});
+	vi.spyOn(tool, 'prepare').mockImplementation(async ({ component, action }: Record<string, unknown>, context: ToolContext) => ({
+		summary: `Changed “${component as string}”.`, basis: '', references: {}, touches: [String(component)],
+		run: async () => {
+			context.changes.record(`${action === 'start' ? 'Started' : 'Stopped'} “${component as string}”.`);
+			run();
+
+			return 'Changed.';
+		},
+	}));
 
 	vi.spyOn(tool, 'targets').mockImplementation(async ({ component }) => [{ label: `processor “${component as string}”`, names: [String(component)] }]);
 	const services: Services = {
 		config: loadConfig({ VLLM_URL: 'http://model/v1', MCP_DECISION_LAYER: 'on', ...env }),
 		connections: { open: async () => ({ owner: 'test', client: {} as NiFiClient, nifi: { version: '2.2.0', majorVersion: 2, timezone: 'UTC' } }), close: () => {} },
 		jobs: {} as JobManager, schemaDoc: async () => '', llm: { address: 'http://model/v1', chat, decide }, close: () => {},
+		plans: { save: () => { throw new Error('unexpected'); }, check: () => null, take: () => { throw new Error('unexpected'); }, close: () => {} },
 	};
 	const sendNotification = vi.fn<Parameters<typeof answerCall>[2]['sendNotification']>().mockImplementation(async () => {});
 	const ask = () => answerCall(services, { nifi: 'http://nifi', user: '', password: '', request: REQUEST, allow_changes: true }, {

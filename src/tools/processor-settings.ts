@@ -1,10 +1,10 @@
 import { describeError, getGroupFlow, type NiFiClient } from 'nifi-analyzer';
 import { z } from 'zod';
 import type { ChangeLog } from '../agent/change-log.js';
-import { withHeartbeat } from '../agent/heartbeat.js';
-import { defineTool, type AgentTool, type ToolContext } from '../agent/tool.js';
+import { defineChangeTool, defineTool, type PreparedChange, type AgentTool, type ToolContext } from '../agent/tool.js';
 import { count, seconds } from '../agent/words.js';
-import { ChangeError, describe, findComponent, hasInvisible, quoteName, shownName, singleLine, type Found } from '../changes/resolve.js';
+import { digest } from '../changes/basis.js';
+import { ChangeError, describe, findComponent, hasInvisible, hideValues, previewValue, quoteName, shownName, singleLine, type Found } from '../changes/resolve.js';
 import { componentReference } from '../changes/steps.js';
 import { componentTarget } from './targets.js';
 import {
@@ -73,14 +73,14 @@ export function createProcessorSettingsTools(timing: Timing = TIMING): readonly 
 			changesNiFi: false,
 			run: ({ processor }, { client }) => show(client, processor),
 		}),
-		defineTool({
+		defineChangeTool({
 			name: 'update_processor_settings',
 			description: 'Changes settings of one processor: property values, scheduling, concurrent tasks, durations, bulletin level, comments or auto-terminated relationships. Give only what should change; a property can be named by its name or display name, and null puts it back to its default. A running processor is stopped, changed and started again; a stopped or disabled one stays so.',
 			input: updateFields,
-			changesNiFi: true,
 			decide: true,
 			targets: async ({ processor }, { client }) => [await componentTarget(client, processor, ['PROCESSOR'])],
-			run: (args, context) => withHeartbeat(context.progress, `Waiting for NiFi to change the settings of ${quoteName(args.processor)}`, update(args, context, timing)),
+			waitingFor: args => `change the settings of ${quoteName(args.processor)}`,
+			prepare: (args, context) => prepareUpdate(args, context, timing),
 		}),
 	];
 }
@@ -148,7 +148,7 @@ const bullets = (lines: readonly string[]): string => lines.map(line => `- ${sin
 
 // --- Planning: everything is checked before anything changes ---------------------------------
 
-async function update(args: UpdateArgs, { client, changes: log }: ToolContext, timing: Timing): Promise<string> {
+async function prepareUpdate(args: UpdateArgs, { client, changes: log }: ToolContext, timing: Timing): Promise<PreparedChange | string> {
 	const isEmpty = Object.keys(args.properties ?? {}).length === 0 && args.auto_terminate === undefined && SETTINGS.every(({ field }) => args[field] === undefined);
 
 	if (isEmpty) throw new ChangeError(`Give at least one setting to change: properties, ${SETTINGS.map(s => s.field).join(', ')} or auto_terminate.`);
@@ -163,7 +163,19 @@ async function update(args: UpdateArgs, { client, changes: log }: ToolContext, t
 
 	if (plan.changes.length === 0) return `Nothing to change: ${text} already has these settings.`;
 
-	return report(await updateProcessor(client, before, plan.config, timing), plan.changes, { text, log, timing, before });
+	const restart = before.state === 'RUNNING' ? ' Stop it first and start it again afterwards.' : '';
+
+	return {
+		summary: `Change ${text}: ${plan.changes.map(c => phrase(c, before, true)).join(', ')}.${restart}`,
+		basis: digest([found.id, before.revision, before.state, before.isStarting, plan.config]),
+		references: { processor: before.id },
+		touches: [found.id],
+		async run(requireComplete = false) {
+			const applied = await updateProcessor(client, before, plan.config, timing);
+
+			return report(hideSecrets(applied, plan.changes), plan.changes, { text, log, timing, before, requireComplete });
+		},
+	};
 }
 
 async function planChange(client: NiFiClient, before: ProcessorSettings, args: UpdateArgs, found: Found): Promise<Plan> {
@@ -332,7 +344,29 @@ async function refuseConnectedEnds(client: NiFiClient, found: Found, changes: re
 
 // --- Reporting: only what NiFi shows afterwards is recorded ---------------------------------
 
-interface Reporting { readonly text: string; readonly log: ChangeLog; readonly timing: Timing; readonly before: ProcessorSettings }
+// A rejection or validation message can repeat the supplied value. Mask it before building either report.
+function hideSecrets(applied: Applied, changes: readonly Change[]): Applied {
+	const secrets = changes.flatMap(c => c.kind === 'property' && c.property.current.sensitive && c.value ? [c.value] : []);
+
+	if (secrets.length === 0) return applied;
+
+	const hide = hideValues(secrets);
+
+	if (applied.kind === 'not-stopped') return { ...applied, error: hide(applied.error) };
+
+	const restart = applied.restart.kind === 'invalid' ? { ...applied.restart, problems: applied.restart.problems.map(hide) }
+		: (applied.restart.kind === 'not-started' ? { ...applied.restart, reason: hide(applied.restart.reason) } : applied.restart);
+
+	if (applied.kind === 'busy') return { ...applied, restart };
+
+	if (applied.kind !== 'sent') return { ...applied, error: hide(applied.error), restart };
+
+	const after = { ...applied.after, validationErrors: applied.after.validationErrors.map(hide) };
+
+	return { ...applied, after, failure: applied.failure && hide(applied.failure), restart };
+}
+
+interface Reporting { readonly requireComplete: boolean; readonly text: string; readonly log: ChangeLog; readonly timing: Timing; readonly before: ProcessorSettings }
 
 const RESTART_LOG: Readonly<Record<Restart['kind'], string>> = {
 	'was-not-running': '', 'waits-until-valid': '; NiFi starts it once it is valid, as it was waiting to', started: '; stopped and started again',
@@ -371,7 +405,7 @@ function report(applied: Applied, changes: readonly Change[], reporting: Reporti
 	}
 }
 
-function sent({ after, failure, restart }: Extract<Applied, { kind: 'sent' }>, changes: readonly Change[], { text, log, before }: Reporting): string {
+function sent({ after, failure, restart }: Extract<Applied, { kind: 'sent' }>, changes: readonly Change[], { text, log, before, requireComplete }: Reporting): string {
 	// When NiFi answered with an error, what showed already before proves nothing, such as a secret that was set.
 	const isProven = (change: Change): boolean => took(change, after) && (failure === null || !took(change, before));
 	const confirmed = changes.filter(isProven);
@@ -392,8 +426,11 @@ function sent({ after, failure, restart }: Extract<Applied, { kind: 'sent' }>, c
 	const line = `Changed ${text}: ${confirmed.map(c => phrase(c, after)).join(', ')}${RESTART_LOG[restart.kind]}.`;
 
 	log.record(line);
+	const result = [line, missed && `Not confirmed:\n${missed}`, failure && `NiFi answered with an error all the same: ${failure}`, state].filter(Boolean).join('\n');
 
-	return [line, missed && `Not confirmed:\n${missed}`, failure && `NiFi answered with an error all the same: ${failure}`, state].filter(Boolean).join('\n');
+	if (requireComplete && (missed || failure || LEFT_STOPPED[restart.kind])) throw new ChangeError(result);
+
+	return result;
 }
 
 function restartText(restart: Restart): string {
@@ -441,8 +478,10 @@ function shows(change: Change, after: ProcessorSettings): string {
 	}
 }
 
-/** How the change log and the result name one change. Sensitive values never appear. */
-function phrase(change: Change, after: ProcessorSettings): string {
+/** A preview must show the exact value. The change log and the result can abbreviate it. */
+function phrase(change: Change, after: ProcessorSettings, preview = false): string {
+	const showValue = preview ? previewValue : quoteName;
+
 	switch (change.kind) {
 		case 'property': {
 			const label = quoteName(change.property.displayName);
@@ -452,11 +491,13 @@ function phrase(change: Change, after: ProcessorSettings): string {
 
 			if (change.value === null) return `${label} ${change.property.dynamic ? 'removed' : 'back to its default'}`;
 
-			return `${label} to ${quoteName(change.value)}`;
+			return `${label} to ${showValue(change.value)}`;
 		}
 
 		case 'setting':
-			if (change.key === 'comments') return change.to === '' ? 'comments removed' : `comments to ${quoteName(String(change.to))}`;
+			if (change.key === 'comments') return change.to === '' ? 'comments removed' : `comments to ${showValue(String(change.to))}`;
+
+			if (preview && typeof change.to === 'string') return `${change.label} ${shownName(String(change.from))} → ${showValue(change.to)}`;
 
 			return `${change.label} ${shownName(String(change.from))}${change.unit} → ${shownName(String(change.to))}${change.unit}`;
 		case 'ends': return `${quoteName(change.relationship)} ${change.ends ? 'auto-terminated' : 'no longer auto-terminated'}`;
