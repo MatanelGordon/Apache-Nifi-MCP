@@ -48,8 +48,8 @@ describe('a NiFi profile', () => {
 		}
 
 		expect(Object.keys(tool?.inputSchema.properties ?? {})).toEqual(required
-			? ['profile', 'request', 'allow_changes']
-			: ['profile', 'nifi', 'user', 'password', 'request', 'allow_changes']);
+			? ['profile', 'request', 'allow_changes', 'dry_run', 'confirm_plan_id']
+			: ['profile', 'nifi', 'user', 'password', 'request', 'allow_changes', 'dry_run', 'confirm_plan_id']);
 		expect(tool?.inputSchema.required).toEqual(required ? ['profile', 'request'] : ['request']);
 	});
 

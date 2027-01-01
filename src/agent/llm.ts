@@ -6,7 +6,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { untilAborted } from './abort.js';
+import { LlmError } from './llm-error.js';
 import { seconds } from './words.js';
+
+export { LlmError } from './llm-error.js';
 
 export interface ToolCall {
 	readonly id: string;
@@ -33,9 +36,9 @@ export interface Llm {
 	chat(messages: readonly ChatMessage[], tools: readonly ToolSpec[], signal: AbortSignal): Promise<Reply>;
 }
 
-/** The model server cannot be used. The message says why in plain words and names its address, never the token. */
-export class LlmError extends Error {
-	override readonly name = 'LlmError';
+// Sending the same messages again will fail. The agent can try a smaller question without tools.
+export class ContextLengthError extends LlmError {
+	override readonly name = 'ContextLengthError';
 }
 
 export interface LlmOptions {
@@ -56,6 +59,8 @@ const DEFAULT_RETRY_DELAYS_MS = [1000, 3000];
 const MAX_RETRY_AFTER_MS = 30_000;
 const MAX_QUOTED_ERROR = 300;
 const UNAUTHORIZED = new Set([401, 403]);
+// A bad setting can also mention max_model_len. Only a length refusal calls for a smaller prompt.
+const CONTEXT_LENGTH = /maximum context length|context[_ ]length[_ ]exceeded|(?:longer than|exceeds?) (?:the )?(?:maximum model length|max_model_len)/i;
 const NEVER = new AbortController().signal;
 
 const completion = z.object({
@@ -135,7 +140,13 @@ export function createLlm(options: LlmOptions): Llm {
 			return { kind: 'fail', error: failure(`The model server at ${address} has no ${path} (HTTP 404)${said}. VLLM_URL usually ends in /v1, such as http://vllm:8000/v1.`) };
 		}
 
-		return { kind: 'fail', error: failure(`The model server at ${address} refused the request (HTTP ${response.status})${said}.`) };
+		const refusal = safe(`The model server at ${address} refused the request (HTTP ${response.status})${said}.`);
+
+		if (path === '/chat/completions' && response.status === 400 && CONTEXT_LENGTH.test(text)) {
+			return { kind: 'fail', error: new ContextLengthError(`${refusal} Ask for less at a time or increase the model's context length.`) };
+		}
+
+		return { kind: 'fail', error: new LlmError(refusal) };
 	}
 
 	/** Tries again after network errors, 429 and 5xx. Other answers will not change by asking again. */
@@ -226,10 +237,16 @@ function quoted(text: string): string {
 /** vLLM and OpenAI put the reason into `error.message` or `message`. */
 function errorMessage(text: string): string {
 	try {
-		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- This best-effort JSON boundary is inside a try/catch and only returns a message after a string check.
-		const body = JSON.parse(text) as { readonly error?: { readonly message?: unknown } | string; readonly message?: unknown };
-		const nested = typeof body.error === 'object' ? body.error.message : body.error;
-		const found = [nested, body.message].find(value => typeof value === 'string');
+		const body: unknown = JSON.parse(text);
+
+		if (body === null || typeof body !== 'object') return text;
+
+		const error = 'error' in body ? body.error : undefined;
+
+		if (error === null) return text;
+
+		const nested = typeof error === 'object' && 'message' in error ? error.message : error;
+		const found = [nested, 'message' in body ? body.message : undefined].find(value => typeof value === 'string');
 
 		return typeof found === 'string' ? found : text;
 	} catch {

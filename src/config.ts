@@ -16,6 +16,8 @@ const DEFAULT_PORT = '3001';
 /** Without MCP_AUTH_TOKEN anybody who reaches the port can use the server, so only this computer can by default. */
 const DEFAULT_HOST = '127.0.0.1';
 const MIN_TOKEN_LENGTH = 16;
+export const MAX_PLANS = 100;
+export const DEFAULT_PLANS_PER_USER = 20;
 const MAX_STEPS = 200;
 const MAX_TIMEOUT_SECONDS = 24 * 3600;
 
@@ -32,12 +34,17 @@ const current = z.object({
 	VLLM_TOKEN: z.string().trim().optional(),
 	VLLM_MODEL: z.string().trim().optional(),
 	AGENT_MAX_STEPS: z.coerce.number().int().min(1).max(MAX_STEPS).default(30),
+	// Leave room for the longest plain ASCII request. The loop checks the actual size in every language.
+	AGENT_CONTEXT_TOKENS: z.coerce.number().int().min(4096, 'must be at least 4096 to fit the instructions, request and final question').default(16_384),
 	AGENT_TIMEOUT_SECONDS: z.coerce.number().positive().max(MAX_TIMEOUT_SECONDS).default(600),
 	MCP_AUTH_TOKEN: z.string().trim().min(MIN_TOKEN_LENGTH, `must have at least ${MIN_TOKEN_LENGTH} characters`).optional(),
 	MCP_READ_ONLY: flag.default(false),
 	MCP_REQUIRE_PROFILES: flag.default(false),
 	MCP_ALLOW_PROFILES_WITHOUT_TOKEN: flag.default(false),
 	NIFI_PROFILES_FILE: z.string().trim().optional(),
+	MCP_REQUIRE_PLAN: flag.default(false),
+	MCP_PLAN_TTL_MINUTES: z.coerce.number().int().min(1).max(1440).default(15),
+	MCP_PLANS_PER_USER: z.coerce.number().int().min(1).max(MAX_PLANS, `must not exceed the limit of ${MAX_PLANS} plans per process`).default(DEFAULT_PLANS_PER_USER),
 	MCP_CHANGE_SCOPE: z.enum(CHANGE_SCOPES, { error: 'must be named (the model changes only what the request names) or any' }).default('named'),
 });
 
@@ -65,7 +72,7 @@ export interface McpConfig {
 	/** How to reach every NiFi, for profiles and for addresses given by the caller. */
 	readonly nifi: { readonly verifyTls: boolean; readonly caFile: string | undefined; readonly localhostAddress: string | undefined };
 	readonly vllm: { readonly url: string; readonly token: string | undefined; readonly model: string | undefined };
-	readonly agent: { readonly maxSteps: number; readonly timeoutMs: number };
+	readonly agent: { readonly maxSteps: number; readonly contextTokens: number; readonly timeoutMs: number };
 	/** `changeScope`: whether a change must be named by the request (see `agent/scope.ts`). */
 	readonly mcp: {
 		readonly authToken: string | undefined;
@@ -73,6 +80,9 @@ export interface McpConfig {
 		readonly requireProfiles: boolean;
 		readonly allowProfilesWithoutToken: boolean;
 		readonly changeScope: ChangeScope;
+		readonly requirePlan: boolean;
+		readonly planTtlMs: number;
+		readonly plansPerUser: number;
 	};
 }
 
@@ -97,13 +107,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
 		profiles: own.NIFI_PROFILES_FILE ? loadProfiles(own.NIFI_PROFILES_FILE, env) : new Map(),
 		nifi: { verifyTls: base.nifi.verifyTls, caFile: base.nifi.caFile, localhostAddress: base.nifi.localhostAddress },
 		vllm: { url: own.VLLM_URL, token: own.VLLM_TOKEN, model: own.VLLM_MODEL },
-		agent: { maxSteps: own.AGENT_MAX_STEPS, timeoutMs: own.AGENT_TIMEOUT_SECONDS * 1000 },
+		agent: { maxSteps: own.AGENT_MAX_STEPS, contextTokens: own.AGENT_CONTEXT_TOKENS, timeoutMs: own.AGENT_TIMEOUT_SECONDS * 1000 },
 		mcp: {
 			authToken: own.MCP_AUTH_TOKEN,
 			readOnly: own.MCP_READ_ONLY,
 			requireProfiles: own.MCP_REQUIRE_PROFILES,
 			allowProfilesWithoutToken: own.MCP_ALLOW_PROFILES_WITHOUT_TOKEN,
 			changeScope: own.MCP_CHANGE_SCOPE,
+			requirePlan: own.MCP_REQUIRE_PLAN,
+			planTtlMs: own.MCP_PLAN_TTL_MINUTES * 60_000,
+			plansPerUser: own.MCP_PLANS_PER_USER,
 		},
 	};
 }

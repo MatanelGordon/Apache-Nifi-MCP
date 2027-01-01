@@ -38,6 +38,33 @@ describe('a processor', () => {
 		expect(nifi.changes).toEqual([`PUT /processors/${ids.slowId}/run-status`]);
 	});
 
+	it('does not use a newer revision to confirm a stop after another edit', async () => {
+		const { nifi, ids } = await sample();
+		const change = await plan(nifi, 'Slow enrich', 'stop');
+
+		nifi.flow.updateProcessor(ids.slowId, { name: 'Renamed' });
+		await expect(change.run(true)).rejects.toThrow();
+		expect(nifi.flow.processors.get(ids.slowId)?.state).toBe('RUNNING');
+	});
+
+	it('does not add an unplanned stop when confirming disable', async () => {
+		const { nifi } = await sample();
+		const { id } = nifi.flow.addProcessor({ name: 'Waiting' });
+		const change = await plan(nifi, id, 'disable');
+
+		nifi.flow.updateProcessor(id, { state: 'RUNNING' });
+		await expect(change.run(true)).rejects.toThrow();
+		expect(nifi.flow.processors.get(id)?.state).toBe('RUNNING');
+	});
+
+	it('confirms both parts of a planned stop and disable', async () => {
+		const { nifi, ids } = await sample();
+		const change = await plan(nifi, 'Slow enrich', 'disable');
+
+		await change.run(true);
+		expect(nifi.flow.processors.get(ids.slowId)).toMatchObject({ state: 'DISABLED', revision: 2 });
+	});
+
 	it('can be started, disabled and enabled again', async () => {
 		const { nifi } = await sample();
 		const { id } = nifi.flow.addProcessor({ name: 'Extra' });
@@ -139,11 +166,21 @@ describe('a port', () => {
 });
 
 describe('a process group', () => {
+	it('shows the same summary when NiFi lists the members in a different order', async () => {
+		const { nifi, ids } = await sample();
+		const change = await plan(nifi, 'Deliver', 'stop');
+		const slow = nifi.flow.processors.get(ids.slowId)!;
+
+		nifi.flow.processors.delete(ids.slowId);
+		nifi.flow.processors.set(ids.slowId, slow);
+		expect((await plan(nifi, 'Deliver', 'stop')).summary).toBe(change.summary);
+	});
+
 	it('is stopped with everything in it, and says how many before and after', async () => {
 		const { nifi } = await sample();
 		const change = await plan(nifi, 'Deliver', 'stop');
 
-		expect(change).toMatchObject({ summary: 'Stop everything in process group “Deliver” in NiFi Flow: 3 components — “Slow enrich”, “Audit log”, “in”', warnings: [] });
+		expect(change).toMatchObject({ summary: 'Stop everything in process group “Deliver” in NiFi Flow: 3 components — “Audit log”, “in”, “Slow enrich”', warnings: [] });
 		expect(await change.run()).toBe('Stopped 3 components in process group “Deliver” in NiFi Flow');
 	});
 
@@ -336,6 +373,17 @@ describe.each(VERSIONS)('on NiFi %s, a state change that NiFi does not carry out
 		expect(sent.map(components => Object.keys(components).length)).toEqual([3, 1]);
 		expect(sent[1]).toEqual({ [ids.slowId]: { version: before + 1 } });
 		expect([ids.slowId, ids.auditId].map(id => nifi.flow.processors.get(id)?.state)).toEqual(['STOPPED', 'STOPPED']);
+	});
+
+	it('stops a confirmed plan if only part of a group started', async () => {
+		const { nifi, planFast } = await atWork({ invalidOnStart: { 'Call API': ['Missing URL'] } }, version);
+		const sales = nifi.flow.addGroup({ name: 'Sales' });
+
+		for (const name of ['Read orders', 'Call API']) nifi.flow.addProcessor({ groupId: sales.id, name });
+
+		const change = await planFast('Sales', 'start');
+
+		await expect(change.run(true)).rejects.toThrow('Started 1 of 2 components');
 	});
 
 	it('in a group where one processor turns out invalid when it starts, says which and why', async () => {

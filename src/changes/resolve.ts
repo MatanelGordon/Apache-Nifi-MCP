@@ -192,6 +192,30 @@ export function singleLine(text: string): string {
 	return text.replaceAll(INVISIBLE, '').replaceAll(/[\s\p{Cc}]+/gu, ' ').trim();
 }
 
+// Insert the masks last. A secret may itself be part of the mask, so replacing it again can
+// multiply the length of an error or preview with every sensitive field.
+export function hideValues(values: readonly string[]): (text: string) => string {
+	const secrets = [...new Set(values)].filter(Boolean).sort((a, b) => b.length - a.length);
+
+	return text => {
+		let parts = [text];
+
+		for (const secret of secrets) {
+			if (text.includes(secret)) parts = parts.flatMap(part => part.split(secret));
+		}
+
+		return parts.join('********');
+	};
+}
+
+// A value can contain significant spaces, line breaks or invisible characters. Keep them visible
+// even after the whole step is put on one line. JSON escapes use two code units for some characters.
+export function previewValue(value: string): string {
+	return JSON.stringify(value).replaceAll(/(?<= ) |[^\S ]|[\p{Cc}\p{Default_Ignorable_Code_Point}]/gu, char =>
+		// oxlint-disable-next-line unicorn/prefer-code-point -- JSON Unicode escapes must encode each UTF-16 code unit.
+		char.split('').map(unit => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''));
+}
+
 /** Makes untrusted names unable to close or dominate the quotes of a summary, a result or the change log. */
 export function shownName(text: string): string {
 	const safe = singleLine(text).replaceAll(QUOTES, "'");

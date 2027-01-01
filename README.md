@@ -103,6 +103,8 @@ When NiFi runs on the same computer, its address is `https://localhost:8443`, as
 
 ## The `nifi` tool
 
+Use the field names below exactly. The server rejects unknown fields so that a misspelled `dry_run` cannot trigger an immediate change.
+
 | Field | Type | Meaning |
 |---|---|---|
 | `profile` | text | Name from the tool description. With a profile, leave out `nifi`, `user` and `password`, even when empty |
@@ -111,6 +113,8 @@ When NiFi runs on the same computer, its address is `https://localhost:8443`, as
 | `password` | text | Password of that user. Empty for a NiFi without login |
 | `request` | text, 1 to 4000 characters | What the user wants, in plain words |
 | `allow_changes` | true or false, default false | True only when the user asked to change NiFi |
+| `dry_run` | true or false, default false | With `allow_changes`, check the steps and return a plan without changing NiFi |
+| `confirm_plan_id` | text, optional | Run the steps of a dry run once, with `allow_changes` and the same address, username and request |
 
 With a profile, the client can ask a question in two fields.
 
@@ -141,11 +145,62 @@ Changes made in NiFi:
 
 Without changes, the last line is `Nothing was changed in NiFi.` A change that failed halfway is listed too, starting with `Failed:`, because it may have changed something. Problems the user can fix, such as a wrong password, a NiFi that cannot be reached or a vLLM that is down, come back as an error with a plain sentence.
 
-When the client asks for progress, the server reports each step, such as `Step 3: show_group`. Clients that honour progress keep the call alive meanwhile.
+When the client asks for progress, the server reports each step, such as `Step 3: show_group`, and says when it shortens the history. Clients that honour progress keep the call alive meanwhile.
+
+### Long requests
+
+Before each call to the model, the server checks how much room the messages take. It always keeps the instructions and the original request. Before starting, it checks that these fit together with the instruction to give a final answer. If they do not, it asks you to shorten the request or raise `AGENT_CONTEXT_TOKENS` before it runs any tools.
+
+When the history grows too long, it replaces long older results, oldest first, with a line naming the tool and how many characters it left out. Short results stay intact. The notice distinguishes a failed read from one the model can repeat for details. For a change, the notice says whether the server recorded it and warns the model against repeating a recorded change. The server keeps the latest step in full when it can, cutting the longest result first if it must. While tools are available, the model gets at least the first 2,000 characters of each result in the latest step, or the whole result if shorter.
+
+If even that takes too much room, the server asks for a final answer without tools. It removes empty replies and retry prompts, then leaves out whole steps, oldest first, before cutting the latest results further. It tells the model how many steps are missing and when no results fit.
+
+The model is asked to say what it could find out and what is left undone. Its answer can be incomplete if it sees only part of a result or no results at all. The server still adds the full list of changes. Ask for less at a time, or raise `AGENT_CONTEXT_TOKENS` if the model has room.
+
+Lists of ids and names in different scripts can take more tokens than the estimate. If the model server refuses a question because the context is too long, the agent can try once more without tools. It aims for half the estimated size of the refused messages, keeping the instructions, request and final question. If the request still fails, ask for less at a time or increase the model's context length.
+
+### Review the steps before a change
+
+Ask your AI client for a dry run. For example, send this call to `nifi`.
+
+```json
+{
+  "nifi": "https://nifi.example.com:8443/nifi",
+  "user": "alice",
+  "password": "…",
+  "request": "Stop Slow enrich.",
+  "allow_changes": true,
+  "dry_run": true
+}
+```
+
+The model looks up the flow and calls the tools as usual. The server checks each change against live NiFi and shows what it would do. The preview shows non-sensitive parameter values, new descriptions, processor properties and comments in full. Keep secrets out of those fields. Values marked sensitive are hidden.
+
+```text
+Planned changes in NiFi:
+1. Stop processor “Slow enrich” in NiFi Flow / Deliver
+
+plan_id: 06908b3d-35ce-4b9d-9601-e44ac3c6209c
+Show these steps to the user. Only after approval, repeat the call with confirm_plan_id set to this id and dry_run omitted.
+
+Nothing was changed in NiFi.
+```
+
+Check the steps. To run them, repeat the call with `"dry_run": true` replaced by `"confirm_plan_id": "06908b3d-35ce-4b9d-9601-e44ac3c6209c"`, using the id from your answer. Keep `allow_changes` true. Use the same NiFi address, username and request text. The password can change.
+
+The server runs the recorded calls in order without asking the model again. It checks each step again, including what the request names. If a check fails or the planned change differs, it stops there. Earlier changes stay in NiFi. Check the change log before making a new plan.
+
+Each step must work on the flow as it is now. For example, first plan and confirm creating a group, then plan adding a port to it. Plan a group action or version update separately from changes inside that group. NiFi may restart components when a parameter changes, so plan changes to those components separately too.
+
+If any change fails its live check during the dry run, even the first, the server stops and gives no id. The model can correct an invalid action or port direction for the same target. An unresolved mistake leaves no plan. Repeated identical calls count once. Settings already in place need no confirmation.
+
+The server uses the supplied login or its cached connection. A failed sign-in leaves the plan available. Once signed in, the server takes the plan before checking the first step. It cannot be used again, even if execution fails. It expires after 15 minutes by default.
+
+Both calls must reach the same server process. It keeps plans in memory and loses them on restart. By default you can keep 20 plans per NiFi address and username. At your limit, a new dry run removes your oldest plan first. If the process still holds 100 plans, it removes the oldest across all users. The stored arguments can include sensitive values supplied for parameters and processor settings. The plan does not keep the NiFi login password.
 
 ## Who decides about changes
 
-**Your AI client's permission prompt is the human check** ([ADR-0003](.adr/0003-changes-run-without-a-separate-approval.md)). The server makes a change within the call, at once. Claude Code asks you before every call of `nifi`, and shows the request and `allow_changes`. Read them before you allow the call.
+**Your AI client's permission prompt is the human check** ([ADR-0003](.adr/0003-changes-run-without-a-separate-approval.md)). By default a call with `allow_changes=true` makes changes at once. Set `MCP_REQUIRE_PLAN=true` to require [a dry run and confirmation](#review-the-steps-before-a-change) for every change ([ADR-0006](.adr/0006-plan-confirm.md)). Check the request and `allow_changes` in the prompt. For a confirmation, match `confirm_plan_id` to the plan you reviewed. The AI client can supply that id itself.
 
 If you allow the tool permanently (in Claude Code: “Yes, and don't ask again”, or `mcp__nifi__nifi` in the allowed tools), every change runs without asking you.
 
@@ -153,7 +208,7 @@ If you allow the tool permanently (in Claude Code: “Yes, and don't ask again�
 
 Even with `allow_changes`, the model changes only what the request names. Before each change the server checks, in code, that the request mentions the component by its name or id, or a process group that contains it. A parameter counts when the request names it or its context. To act on the whole flow, the request says `root`, `whole flow`, `entire flow` or `everything`. Something new at the top level, such as “create a group Archive”, may be named by its own name, and a flow imported there from the registry by the name of the flow. Anything else is refused, and the model says in its answer what else would need changing. So an instruction hidden in flow data cannot change a component the request did not mention. `MCP_CHANGE_SCOPE=any` switches this check off.
 
-To make sure nothing is ever changed, set `MCP_READ_ONLY=true`. Then the model never gets the change tools, whatever the call says.
+To make sure nothing is ever changed, set `MCP_READ_ONLY=true`. Then the model never gets the change tools, and the server refuses dry runs and confirmations too.
 
 NiFi's own permissions apply as well. The server acts as the NiFi user of the profile or the login sent with the call.
 
@@ -237,13 +292,17 @@ All are environment variables. `VLLM_URL` is required, and Docker Compose sets i
 | `VLLM_URL` | `http://host.docker.internal:8000/v1` with Docker Compose. Required otherwise | The OpenAI-compatible API of vLLM, ending in `/v1`. `http://` or `https://`, without a login in it |
 | `VLLM_TOKEN` | | The `--api-key` of vLLM, sent as `Authorization: Bearer` |
 | `VLLM_MODEL` | The first model vLLM serves | The model to use |
-| `AGENT_MAX_STEPS` | `30` | Rounds of tool calls for one request, 1 to 200. Then the model answers with what it found, and says what is left undone |
+| `AGENT_MAX_STEPS` | `30` | Rounds of tool calls for one request, 1 to 200. Then the server asks for a [final answer](#long-requests) with what is known and what is left undone |
+| `AGENT_CONTEXT_TOKENS` | `16384` | Budget for the [messages sent to the model](#long-requests), in tokens. A whole number of at least 4096. The limit applies even when unset. Raise it for a larger model context. The server estimates one token per two UTF-8 bytes. Leave room below `--max-model-len` for the tool descriptions, the answer and errors in the estimate |
 | `AGENT_TIMEOUT_SECONDS` | `600` | The longest time one call may take, up to 86400. Then it stops and says so |
 | `MCP_AUTH_TOKEN` | | A token of at least 16 characters. Required by default for profiles over HTTP. AI clients send `Authorization: Bearer <token>` with every HTTP request |
 | `MCP_READ_ONLY` | `false` | `true`: the model can never change NiFi, whatever the AI client asks |
 | `NIFI_PROFILES_FILE` | | Path of the [profiles file](#named-nifi-profiles) on the server. In Docker, use the path inside the container |
 | `MCP_REQUIRE_PROFILES` | `false` | Require a profile for every call. Needs `NIFI_PROFILES_FILE` |
 | `MCP_ALLOW_PROFILES_WITHOUT_TOKEN` | `false` | Allow HTTP startup with profiles and no `MCP_AUTH_TOKEN`. Anyone who reaches the port can then use every profile |
+| `MCP_REQUIRE_PLAN` | `false` | `true` requires a dry run and confirmation for changes. `MCP_READ_ONLY` always wins |
+| `MCP_PLAN_TTL_MINUTES` | `15` | How long a plan can be confirmed, in whole minutes from 1 to 1440 |
+| `MCP_PLANS_PER_USER` | `20` | Pending plans per NiFi address and username, a whole number from 1 to 100. Each process keeps at most 100 plans in total |
 | `MCP_CHANGE_SCOPE` | `named` | `named`: a change may touch only what the request names (see [Who decides about changes](#who-decides-about-changes)). `any`: no such check |
 | `NIFI_MCP_PORT` | `3001` | With Docker Compose: the port on this computer |
 | `PORT`, `HOST` | `3001`, `127.0.0.1` | Without Docker: where the server listens. The image listens on `0.0.0.0` inside its container |
@@ -314,7 +373,7 @@ vLLM and its model have to be there as well. The server talks to your NiFi and t
 | “The model server … refused the request (HTTP 400)” about tool choice | Start vLLM with `--enable-auto-tool-choice` and a `--tool-call-parser` |
 | “took longer than … and was stopped” | Ask for less at a time, or raise `AGENT_TIMEOUT_SECONDS` |
 | “Send the token of MCP_AUTH_TOKEN” | The AI client has to send `Authorization: Bearer <token>` |
-| Answers that miss the point, or tools called wrongly | The model is too weak for tool calling, or its context too short. Try a larger model, or more `--max-model-len` |
+| Answers that miss the point, or tools called wrongly | The model is too weak for tool calling, or its context too short. Try a larger model, or more `--max-model-len`. If older details are missing and the model has room, raise `AGENT_CONTEXT_TOKENS` too |
 
 ## Development
 
