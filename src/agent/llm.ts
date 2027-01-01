@@ -46,6 +46,9 @@ export class LlmError extends Error {
 	override readonly name = 'LlmError';
 }
 
+/** HTTP 400: the server does not take the request as it is. */
+class BadRequest extends LlmError {}
+
 /** The model answered a question with neither Y nor N, twice. */
 export class UnclearAnswer extends LlmError {
 	constructor(message: string, readonly answer: string) {
@@ -77,6 +80,16 @@ const NEVER = new AbortController().signal;
  * thinks first has nothing left for its answer, and the text comes back empty.
  */
 const DECISION_TOKENS = [16, 64];
+/**
+ * Fields that switch thinking off, which otherwise uses up those tokens. LM Studio only knows
+ * `reasoning_effort`, and the chat templates of vLLM the other one. A server may refuse a field it does
+ * not know, so each entry asks for less than the one before.
+ */
+const THINKING_OFF: readonly object[] = [
+	{ chat_template_kwargs: { enable_thinking: false }, reasoning_effort: 'none' },
+	{ chat_template_kwargs: { enable_thinking: false } },
+	{},
+];
 
 const completion = z.object({
 	choices: z.array(z.object({
@@ -155,7 +168,8 @@ export function createLlm(options: LlmOptions): Llm {
 		if (response.status === 404) {
 			return { kind: 'fail', error: failure(`The model server at ${address} has no ${path} (HTTP 404)${said}. VLLM_URL usually ends in /v1, such as http://vllm:8000/v1.`) };
 		}
-		return { kind: 'fail', error: failure(`The model server at ${address} refused the request (HTTP ${response.status})${said}.`) };
+		const refusal = safe(`The model server at ${address} refused the request (HTTP ${response.status})${said}.`);
+		return { kind: 'fail', error: response.status === 400 ? new BadRequest(refusal) : new LlmError(refusal) };
 	}
 
 	/** Tries again after network errors, 429 and 5xx. Other answers will not change by asking again. */
@@ -191,6 +205,21 @@ export function createLlm(options: LlmOptions): Llm {
 		return parsed.data.choices[0]?.message;
 	}
 
+	/** The entry of THINKING_OFF that this server is known to take, so that only the first decision has to find out. */
+	let accepted = 0;
+	async function completeWithoutThinking(body: object, signal: AbortSignal) {
+		for (let entry = accepted; ; entry++) {
+			try {
+				const message = await complete({ ...body, ...THINKING_OFF[entry] }, signal);
+				accepted = entry;
+				return message;
+			} catch (error) {
+				// Refused without any of the fields too, the request has another problem, and nothing was learned about them.
+				if (!(error instanceof BadRequest) || entry >= THINKING_OFF.length - 1) throw error;
+			}
+		}
+	}
+
 	return {
 		address,
 		async decide(prompt, signal) {
@@ -198,10 +227,8 @@ export function createLlm(options: LlmOptions): Llm {
 			let answer = '';
 			for (const maxTokens of DECISION_TOKENS) {
 				// Only the answer itself counts. What a model thinks first comes in a field of its own, and may mention both letters.
-				answer = (await complete({
+				answer = (await completeWithoutThinking({
 					model: name, messages: [{ role: 'user', content: prompt }], temperature: 0, max_tokens: maxTokens,
-					// For the chat templates that know it. vLLM and LM Studio ignore it for the others.
-					chat_template_kwargs: { enable_thinking: false },
 				}, signal))?.content ?? '';
 				const yes = parseYesNo(answer);
 				if (yes !== undefined) return { yes, answer };

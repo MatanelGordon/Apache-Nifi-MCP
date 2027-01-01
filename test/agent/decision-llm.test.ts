@@ -28,13 +28,49 @@ describe('the answer to a yes or no question', () => {
 	});
 });
 
+/** Which of the fields that switch thinking off each request had. */
+const fieldsOf = (requests: readonly object[]): readonly string[] =>
+	requests.map(request => ['chat_template_kwargs', 'reasoning_effort'].filter(field => field in request).join(' '));
+const BOTH = 'chat_template_kwargs reasoning_effort';
+const refused = { status: 400, body: { error: { message: 'Unknown field' } } };
+
+describe('a server that refuses the fields that switch thinking off', () => {
+	it.each([
+		[1, [BOTH, 'chat_template_kwargs'], 'chat_template_kwargs'],
+		[2, [BOTH, 'chat_template_kwargs', ''], ''],
+	])('is asked with fewer of them after %i refusals, and from then on right away', async (times, first, later) => {
+		const { vllm, llm } = await setUp({ text: 'Y' }, { text: '' }, { text: 'N' });
+		vllm.fail({ ...refused, times });
+		expect(await llm.decide(PROMPT, NEVER)).toEqual({ yes: true, answer: 'Y' });
+		expect(fieldsOf(vllm.requests)).toEqual(first);
+		// Also when the answer has to be asked for twice.
+		expect(await llm.decide(PROMPT, NEVER)).toEqual({ yes: false, answer: 'N' });
+		expect(fieldsOf(vllm.requests)).toEqual([...first, later, later]);
+	});
+
+	it('is not taken for one when it refuses the request without them too', async () => {
+		const { vllm, llm } = await setUp({ text: 'Y' });
+		vllm.fail({ ...refused, times: 3 });
+		await expect(llm.decide(PROMPT, NEVER)).rejects.toThrow('refused the request (HTTP 400): Unknown field.');
+		await llm.decide(PROMPT, NEVER);
+		expect(fieldsOf(vllm.requests)).toEqual([BOTH, 'chat_template_kwargs', '', BOTH]);
+	});
+
+	it('is not taken for one when it fails in another way', async () => {
+		const { vllm, llm } = await setUp();
+		vllm.fail({ status: 401 });
+		await expect(llm.decide(PROMPT, NEVER)).rejects.toThrow('refused access (HTTP 401)');
+		expect(vllm.requests).toHaveLength(1);
+	});
+});
+
 describe('a decision of the model', () => {
 	it.each([['Y', true], ['No.', false]])('takes one short question without randomness (%s)', async (text, yes) => {
 		const { vllm, llm } = await setUp({ text });
 		expect(await llm.decide(PROMPT, NEVER)).toEqual({ yes, answer: text });
 		expect(vllm.requests).toEqual([{
 			model: 'test-model', messages: [{ role: 'user', content: PROMPT }], temperature: 0, max_tokens: 16,
-			chat_template_kwargs: { enable_thinking: false },
+			chat_template_kwargs: { enable_thinking: false }, reasoning_effort: 'none',
 		}]);
 	});
 

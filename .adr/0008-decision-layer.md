@@ -72,9 +72,13 @@ One field of each tool, `decide`, says so:
   each model with `pnpm eval:decision`. No numbers for a real model are known yet.
 - A single question has no protection against a model that prefers the option it reads first, or Y in
   general. The wording names both outcomes, and the cases are half right and half wrong to show it.
-- The question carries `chat_template_kwargs`, to switch thinking off. vLLM and LM Studio ignore what
-  they do not know. A server that refuses unknown fields answers HTTP 400, and then no checked change
-  is made.
+- The question carries two fields that switch thinking off: `chat_template_kwargs` for the chat
+  templates of vLLM, and `reasoning_effort: "none"` for LM Studio, which ignores the first. Without
+  the second, Qwen 3.5 9B and Gemma 4 E4B thought until the tokens ran out and never answered. A
+  server that refuses the fields with HTTP 400 is asked without `reasoning_effort`, then without
+  both, and what worked is remembered until the server restarts.
+- A model that thinks in spite of this gives no usable answer, and no checked change is made. It needs
+  thinking switched off in the model server, or more tokens than the 64 of the second try.
 - There is no borderline: a doubtful call is a Y or an N, and nobody sees the doubt.
 - The question has about 200 tokens besides the request and the arguments, so it fits a context of
   8k tokens even with the longest request and call in English.

@@ -243,7 +243,7 @@ vLLM and its model have to be there as well. The server talks to your NiFi and t
 | “The model server … has no /chat/completions (HTTP 404)” | `VLLM_URL` has to end in `/v1` |
 | “The model server … refused access (HTTP 401)” | `VLLM_TOKEN` is missing or is not the `--api-key` of vLLM |
 | “The model server … refused the request (HTTP 400)” about tool choice | Start vLLM with `--enable-auto-tool-choice` and a `--tool-call-parser` |
-| “gave no usable Y or N” | `MCP_DECISION_LAYER` is on, and the model writes something else, or uses up its tokens on thinking. Switch thinking off for it in the model server, or use another model |
+| “gave no usable Y or N” | `MCP_DECISION_LAYER` is on, and the model writes something else, or uses up its tokens on thinking. The server asks for no thinking, in LM Studio with `reasoning_effort`. If the model thinks anyway, switch that off in the model server, or use another model |
 | “the decision layer refused it 3 times” | The model kept proposing a change that it did not find in the request. Say exactly what should change, and to what |
 | “took longer than … and was stopped” | Ask for less at a time, or raise `AGENT_TIMEOUT_SECONDS` |
 | “Send the token of MCP_AUTH_TOKEN” | The AI client has to send `Authorization: Bearer <token>` |
@@ -304,6 +304,8 @@ How often a model decides rightly is measured without NiFi. `scripts/decision-ca
 VLLM_URL=http://localhost:8000/v1 VLLM_MODEL=Qwen/Qwen3-32B pnpm eval:decision            # right answers of each kind
 VLLM_URL=http://localhost:8000/v1 VLLM_MODEL=Qwen/Qwen3-32B pnpm eval:decision --verbose  # and every case with its answer
 ```
+
+This works with LM Studio too, such as `VLLM_URL=http://localhost:5000/v1`. `reasoning_effort: "none"` is what switches thinking off there, and the server sends it.
 
 A false accept is a wrong change that would have been made. A false reject is a right one that would have been refused. Add cases of your own, or give the path of another file.
 
