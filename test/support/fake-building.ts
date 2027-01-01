@@ -71,6 +71,7 @@ export async function startFakeBuildingNiFi(resources: Resources, { major = 2, v
 	const version = major === 2 ? '2.2.0' : '1.28.0';
 	const building = createBuilding(major, version, validatingMs);
 	const nifi = await startFakeNiFiPlus(resources, { version, routes: [building.routes] });
+
 	return Object.assign(nifi, building.controls(nifi.flow));
 }
 
@@ -89,7 +90,9 @@ function createBuilding(major: 1 | 2, version: string, validatingMs: number) {
 	const controls = (flow: FakeFlow) => ({
 		addLabel(label: Partial<FakeLabel> & { readonly text: string }): FakeLabel {
 			const added = { id: `76100000-01a2-4000-9000-${String(labels.size + 1).padStart(12, '0')}`, groupId: flow.rootId, x: 0, y: 0, revision: 0, ...label };
+
 			labels.set(added.id, added);
+
 			return added;
 		},
 		label: (id: string) => labels.get(id),
@@ -108,7 +111,9 @@ function createBuilding(major: 1 | 2, version: string, validatingMs: number) {
 		})(nifi);
 		const configRoute = (method: string, path: string): ExtraRoute => {
 			const route = configRoutes.find(candidate => candidate.method === method && candidate.path.test(path));
+
 			if (!route) throw new Error(`No route for ${method} ${path}.`);
+
 			return route;
 		};
 
@@ -117,6 +122,7 @@ function createBuilding(major: 1 | 2, version: string, validatingMs: number) {
 			const options = api
 				? [...flow.services.values()].filter(service => SERVICE_TYPES.find(one => one.type === service.type)?.apis?.includes(api)).map(({ id, name }) => ({ value: id, displayName: name }))
 				: (allowed ?? []).map(value => ({ value, displayName: value }));
+
 			return [descriptor.name, { ...descriptor, ...api && { identifiesControllerService: api }, ...options.length > 0 && { allowableValues: options.map(allowableValue => ({ allowableValue, canRead: true })) } }];
 		}));
 		const definition = (type: FakeType): object => ({
@@ -126,6 +132,7 @@ function createBuilding(major: 1 | 2, version: string, validatingMs: number) {
 		});
 
 		const serviceType = (id: string): FakeType | undefined => SERVICE_TYPES.find(type => type.type === flow.services.get(id)?.type);
+
 		function serviceOf(id: string): object {
 			const service = flow.find(flow.services, id, 'controller service');
 			const given = values.get(id) ?? {};
@@ -133,12 +140,17 @@ function createBuilding(major: 1 | 2, version: string, validatingMs: number) {
 			const known = serviceType(id)?.descriptors ?? [];
 			const own = Object.keys(given).filter(name => !known.some(descriptor => descriptor.name === name));
 			const entity = serviceEntity(flow, service);
+
 			return {
 				...entity,
 				component: {
 					...entity.component,
 					properties: {
-						...Object.fromEntries(known.map(({ name, sensitive, defaultValue }) => [name, given[name] != null && sensitive ? '********' : given[name] ?? defaultValue ?? null])),
+						...Object.fromEntries(known.map(({ name, sensitive, defaultValue }) => {
+							const value = given[name];
+
+							return [name, value !== null && value !== undefined && sensitive ? '********' : value ?? defaultValue ?? null];
+						})),
 						...Object.fromEntries(own.map(name => [name, given[name]])),
 					},
 					descriptors: { ...descriptors, ...Object.fromEntries(own.map(name => [name, { name, displayName: name, dynamic: true }])) },
@@ -149,25 +161,30 @@ function createBuilding(major: 1 | 2, version: string, validatingMs: number) {
 		/** NiFi takes a change only with the latest revision. Somebody else may just have raised it. */
 		function checkRevision(request: FakeRequest, item: { readonly id: string; readonly revision: number }, raise: () => void): void {
 			const left = interruptions.get(item.id) ?? 0;
+
 			if (left > 0) {
 				interruptions.set(item.id, left - 1);
 				raise();
-			} else if (at(request.body, 'revision', 'version') === item.revision) return;
+			} else if (at(request.body, 'revision', 'version') === item.revision) { return; }
+
 			throw new HttpReply(400, `[${String(at(request.body, 'revision', 'version'))}, ${textAt(request.body, 'revision', 'clientId')}, ${item.id}] is not the most up-to-date revision. This component appears to have been modified`);
 		}
 
 		/** Anything with a place, in whichever map it is. */
 		function place(request: FakeRequest, map: Map<string, Point & { readonly id: string; readonly revision: number }>, id: string): void {
 			const item = flow.find(map, id, 'component');
-			checkRevision(request, item, () => map.set(id, { ...item, revision: item.revision + 1 }));
+
+			checkRevision(request, item, () => { map.set(id, { ...item, revision: item.revision + 1 }); });
 			map.set(id, { ...item, x: Number(at(request.body, 'component', 'position', 'x')), y: Number(at(request.body, 'component', 'position', 'y')), revision: item.revision + 1 });
 		}
+
 		const placed = ({ id, x, y, revision }: Point & { readonly id: string; readonly revision: number }): object => ({ id, revision: { version: revision }, position: { x, y }, permissions: { canRead: true, canWrite: true } });
 		const isMove = (request: FakeRequest): boolean => at(request.body, 'component', 'position') !== undefined;
 
 		const editProcessor = configRoute('PUT', '/processors/x');
 		const bendable = (id: string) => {
 			const connection = flow.find(flow.connections, id, 'connection');
+
 			return { ...connectionEntity(flow, connection), bends: bends.get(id) ?? [] };
 		};
 		const newRevision = (request: FakeRequest): void => {
@@ -176,7 +193,9 @@ function createBuilding(major: 1 | 2, version: string, validatingMs: number) {
 		const typeIn = (types: readonly FakeType[], request: FakeRequest): FakeType => {
 			const type = types.find(candidate => candidate.type === textAt(request.body, 'component', 'type'));
 			const wanted = textAt(request.body, 'component', 'bundle', 'version') ?? '';
+
 			if (!type || !(type.versions ?? [version]).includes(wanted)) throw new HttpReply(409, 'Unable to create component: no such type in that bundle.');
+
 			return type;
 		};
 
@@ -187,7 +206,9 @@ function createBuilding(major: 1 | 2, version: string, validatingMs: number) {
 				method: 'GET', path: /^\/flow\/(processor|controller-service)-definition\/([^/]+)\/([^/]+)\/([^/]+)\/([^/]+)$/,
 				reply(_, kind = '', group = '', artifact = '', bundleVersion = '', type = '') {
 					const found = (kind === 'processor' ? PROCESSOR_TYPES : SERVICE_TYPES).find(candidate => candidate.type === type);
+
 					if (major === 1 || !found) throw new HttpReply(404, `Unable to find definition for [${group}:${artifact}:${bundleVersion}:${type}]`);
+
 					return json(definition(found));
 				},
 			},
@@ -206,7 +227,9 @@ function createBuilding(major: 1 | 2, version: string, validatingMs: number) {
 						relationships: (type.relationships ?? []).map(name => ({ name })), validatingUntil: Date.now() + validatingMs, revision: 1,
 						config: { properties: Object.fromEntries((type.descriptors ?? []).map(({ name, defaultValue }) => [name, defaultValue ?? null])), descriptors: descriptorsOf(type) },
 					});
+
 					flow.processors.set(created.id, { ...created, validationErrors: processorProblems(created) });
+
 					return json(processorEntity(created), 201);
 				},
 			},
@@ -216,7 +239,9 @@ function createBuilding(major: 1 | 2, version: string, validatingMs: number) {
 					newRevision(request);
 					const type = typeIn(SERVICE_TYPES, request);
 					const { id } = flow.addService({ groupId: flow.find(flow.groups, groupId, 'process group').id, name: textAt(request.body, 'component', 'name') ?? '', type: type.type, revision: 1 });
+
 					flow.services.set(id, { ...flow.find(flow.services, id, 'controller service'), validationErrors: serviceProblems(type, {}) });
+
 					return json(serviceOf(id), 201);
 				},
 			},
@@ -225,11 +250,16 @@ function createBuilding(major: 1 | 2, version: string, validatingMs: number) {
 				method: 'PUT', path: /^\/controller-services\/([^/]+)$/,
 				reply(request, id = '') {
 					const service = flow.find(flow.services, id, 'controller service');
+
 					checkRevision(request, service, () => void flow.updateService(id, {}));
+
 					if (service.state !== 'DISABLED') throw new HttpReply(409, `${id} is not disabled.`);
+
 					values.set(id, { ...values.get(id), ...at(request.body, 'component', 'properties') as Readonly<Record<string, string | null>> });
 					const type = serviceType(id);
+
 					flow.updateService(id, { validationErrors: type ? serviceProblems(type, values.get(id) ?? {}) : [] });
+
 					return json(serviceOf(id));
 				},
 			},
@@ -237,21 +267,25 @@ function createBuilding(major: 1 | 2, version: string, validatingMs: number) {
 				method: 'PUT', path: editProcessor.path,
 				reply(request, id = '') {
 					if (!isMove(request)) return editProcessor.reply(request, id);
-					place(request, flow.processors as Map<string, never>, id);
+
+					place(request, flow.processors, id);
+
 					return json(processorEntity(flow.find(flow.processors, id, 'processor')));
 				},
 			},
 			{
 				method: 'PUT', path: /^\/process-groups\/([^/]+)$/,
 				reply(request, id = '') {
-					place(request, flow.groups as Map<string, never>, id);
+					place(request, flow.groups, id);
+
 					return json(placed(flow.find(flow.groups, id, 'process group')));
 				},
 			},
 			{
 				method: 'PUT', path: /^\/(?:input|output)-ports\/([^/]+)$/,
 				reply(request, id = '') {
-					place(request, flow.ports as Map<string, never>, id);
+					place(request, flow.ports, id);
+
 					return json(placed(flow.find(flow.ports, id, 'port')));
 				},
 			},
@@ -260,7 +294,8 @@ function createBuilding(major: 1 | 2, version: string, validatingMs: number) {
 				{
 					method: 'PUT', path: new RegExp(`^/${resource}/([^/]+)$`),
 					reply(request, id = '') {
-						place(request, map as Map<string, never>, id);
+						place(request, map, id);
+
 						return json(placed(flow.find(map as ReadonlyMap<string, FakeLabel>, id, resource)));
 					},
 				},
@@ -270,11 +305,15 @@ function createBuilding(major: 1 | 2, version: string, validatingMs: number) {
 				method: 'PUT', path: /^\/connections\/([^/]+)$/,
 				reply(request, id = '') {
 					const connection = flow.find(flow.connections, id, 'connection');
+
 					checkRevision(request, connection, () => void flow.connections.set(id, { ...connection, revision: connection.revision + 1 }));
 					// Left out, NiFi keeps the bends as they are.
 					const wanted = at(request.body, 'component', 'bends') as readonly Point[] | undefined;
+
 					if (wanted) bends.set(id, wanted);
+
 					flow.connections.set(id, { ...connection, revision: connection.revision + 1 });
+
 					return json(bendable(id));
 				},
 			},
@@ -294,16 +333,23 @@ function createBuilding(major: 1 | 2, version: string, validatingMs: number) {
 							component: { id: label.id, label: label.text, position: { x: label.x, y: label.y }, ...label.width && { width: label.width, height: label.height } },
 						})),
 					};
+
 					return json({ ...entity, processGroupFlow: { ...entity.processGroupFlow, flow: content } });
 				},
 			},
 			...configRoutes,
 		];
 	};
+
 	return { routes, controls };
 }
 
-const isMissing = (descriptor: Descriptor, given: Readonly<Record<string, unknown>>): boolean => descriptor.required === true && given[descriptor.name] == null && descriptor.defaultValue === undefined;
+function isMissing(descriptor: Descriptor, given: Readonly<Record<string, unknown>>): boolean {
+	const value = given[descriptor.name];
+
+	return descriptor.required === true && (value === null || value === undefined) && descriptor.defaultValue === undefined;
+}
+
 const required = ({ displayName }: Descriptor): string => `'${displayName}' is invalid because ${displayName} is required`;
 
 function serviceProblems(type: FakeType, given: Readonly<Record<string, string | null>>): readonly string[] {
@@ -313,6 +359,7 @@ function serviceProblems(type: FakeType, given: Readonly<Record<string, string |
 function processorProblems({ type, config, relationships }: FakeProcessor): readonly string[] {
 	const known = PROCESSOR_TYPES.find(candidate => candidate.type === type);
 	const given = (config.properties ?? {}) as Readonly<Record<string, unknown>>;
+
 	return [
 		...(known?.descriptors ?? []).filter(descriptor => isMissing(descriptor, given)).map(required),
 		...relationships.filter(relationship => !relationship.autoTerminate)

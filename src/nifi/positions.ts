@@ -27,14 +27,16 @@ export interface Moved<T> {
 /** A fixed place, or one that depends on where it is now. */
 type Goal<T> = T | ((from: T) => T);
 
-interface CanvasEntity extends RevisionedEntity { readonly position?: Partial<Point>; readonly bends?: ReadonlyArray<Partial<Point>> }
+interface CanvasEntity extends RevisionedEntity { readonly position?: Partial<Point>; readonly bends?: readonly Partial<Point>[] }
 
 export const showPoint = ({ x, y }: Point): string => `${x}, ${y}`;
 export const showBends = (bends: readonly Point[]): string => bends.length === 0 ? 'none' : bends.map(bend => `(${showPoint(bend)})`).join(' ');
 
 export function checkPoint(point: Point): Point {
 	const isUsable = [point.x, point.y].every(value => Number.isFinite(value) && Math.abs(value) <= COORDINATE_LIMIT);
+
 	if (!isUsable) throw new ChangeError(`${showPoint(point)} is not a usable position. Both coordinates have to be numbers from -${COORDINATE_LIMIT} to ${COORDINATE_LIMIT}.`);
+
 	return point;
 }
 
@@ -70,32 +72,42 @@ interface Edit<T> {
 	readonly show: (value: T) => string;
 }
 
-async function edit<T>(client: NiFiClient, path: string, { read, next, body, isSame, show }: Edit<T>): Promise<Moved<T>> {
+async function edit<T>(client: NiFiClient, path: string, { read, next: goalFor, body, isSame, show }: Edit<T>): Promise<Moved<T>> {
 	// The revision and the old position come from the same answer, so the position cannot be older than the revision says.
 	const attempt = async (): Promise<Moved<T> & { readonly lost: unknown }> => {
 		const entity = await client.get<CanvasEntity>(path);
 		const from = read(entity);
-		const to = next(from);
+		const to = goalFor(from);
+
 		if (isSame(from, to)) return { from, to, changed: false, lost: null };
+
 		const revision = { version: entity.revision?.version ?? 0, clientId: CLIENT_ID };
+
 		try {
 			await change(client.put(path, { revision, component: body(to) }));
+
 			return { from, to, changed: true, lost: null };
 		} catch (error) {
 			// Only the answer got lost, so what NiFi shows now tells whether it moved.
 			if (mayHaveHappened(error)) return { from, to, changed: true, lost: error };
+
 			throw error;
 		}
 	};
 	const { lost, ...moved } = await attempt().catch((error: unknown) => {
 		if (!isOutdated(error)) throw error;
+
 		return attempt();
 	});
+
 	if (!moved.changed) return moved;
+
 	const now = await client.get<CanvasEntity>(path).then(read).catch((error: unknown) => {
 		throw new ChangeError(`${lost ? describeError(lost) : 'NiFi accepted the change.'} Where it is now could not be read: ${describeError(error)}`);
 	});
+
 	if (!isSame(now, moved.to)) throw new ChangeError(lost ? describeError(lost) : `NiFi accepted ${show(moved.to)}, but shows ${show(now)}.`);
+
 	return moved;
 }
 

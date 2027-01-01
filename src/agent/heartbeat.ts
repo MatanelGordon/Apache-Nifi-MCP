@@ -7,6 +7,7 @@ export const HEARTBEAT_MS = 5000;
  */
 export async function withHeartbeat<T>(progress: (message: string) => void, message: string, work: Promise<T>, intervalMs: number = HEARTBEAT_MS): Promise<T> {
 	const timer = setInterval(() => progress(message), intervalMs);
+
 	try {
 		return await work;
 	} finally {

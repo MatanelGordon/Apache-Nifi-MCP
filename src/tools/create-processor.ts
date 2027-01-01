@@ -22,6 +22,7 @@ const fields = {
 	auto_terminate: updateFields.auto_terminate.describe('Relationships whose FlowFiles end here, such as ["failure"].'),
 	position: z.object(pointFields).optional().describe('Where its top left corner goes. A free spot when left out.'),
 };
+
 type Args = z.output<z.ZodObject<typeof fields>>;
 
 /** With other timing in tests, which cannot wait for real checks. */
@@ -40,8 +41,10 @@ export const createProcessor: AgentTool = createProcessorTool();
 
 async function createOne(args: Args, context: ToolContext, timing: Timing): Promise<string> {
 	const { scheduling } = args;
+
 	// This needs no processor to check, so it is refused before there is one.
 	if (scheduling) checkPeriod(scheduling.strategy ?? DEFAULT_STRATEGY, scheduling.period ?? DEFAULT_PERIOD);
+
 	return create(context, {
 		kind: 'processor', args,
 		place: flow => args.position ?? freePosition(flow, 'processor'),
@@ -59,17 +62,25 @@ async function applySettings({ id }: Found, { properties, scheduling, auto_termi
 		...scheduling?.period && { scheduling_period: scheduling.period },
 		...auto_terminate && auto_terminate.length > 0 && { auto_terminate },
 	};
+
 	if (Object.keys(settings).length === 0) return null;
+
 	const update = createProcessorSettingsTools(timing).find(tool => tool.name === 'update_processor_settings');
+
 	if (!update) throw new Error('There is no tool update_processor_settings.');
+
 	return update.run({ processor: id, ...settings }, context);
 }
 
 async function outlook(client: NiFiClient, { id }: Found, said: string, timing: Timing): Promise<string> {
 	const now = await waitFor(() => readProcessor(client, id), ({ runStatus }) => runStatus !== 'Validating', timing.checkMs, timing.pollMs);
 	const schedule = `It is stopped. Once started it runs ${now.config.schedulingStrategy} every ${quoteName(now.config.schedulingPeriod)}.`;
+
 	if (now.runStatus === 'Validating') return `${schedule} NiFi is still checking its settings.`;
+
 	if (now.validationErrors.length === 0) return `${schedule} It is valid.`;
+
 	const unsaid = now.validationErrors.filter(problem => !said.includes(singleLine(problem)));
+
 	return unsaid.length === 0 ? schedule : `${schedule} It is not valid yet. What is missing:\n${problemList(unsaid)}`;
 }

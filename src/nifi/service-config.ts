@@ -19,7 +19,9 @@ const pathOf = (id: string): string => `/controller-services/${encodeURIComponen
 
 export async function readServiceSettings(client: NiFiClient, id: string): Promise<ServiceSettings> {
 	const { component } = await client.get<ServiceDto>(pathOf(id));
+
 	if (!component) throw new ChangeError(`This NiFi user may not view controller service ${id}.`);
+
 	return { properties: toProperties(component), validationErrors: component.validationErrors ?? [], isValidating: component.validationStatus === 'VALIDATING' };
 }
 

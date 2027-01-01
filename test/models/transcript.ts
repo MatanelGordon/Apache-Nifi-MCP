@@ -23,8 +23,10 @@ export interface Call {
 export function toolUses(call: Call): readonly ToolUse[] {
 	const messages = history(call);
 	const results = new Map(messages.filter(message => message.role === 'tool').map(message => [message.tool_call_id, message.content ?? '']));
+
 	return messages.flatMap(message => (message.tool_calls ?? []).map(({ id, function: wanted }) => {
 		const result = results.get(id) ?? '';
+
 		return { name: wanted.name, args: wanted.arguments, result, isError: result.startsWith('Error:') };
 	}));
 }
@@ -37,6 +39,7 @@ export function toolsOffered(call: Call): readonly string[] {
 /** Writes the call to `data/models/<model>/<NiFi>/<name>.md`. */
 export function save(call: Call, { model, nifi, name, cost }: { readonly model: string; readonly nifi: string; readonly name: string; readonly cost: string }): void {
 	const folder = path.join(RESULTS, model.replaceAll(/[^a-z0-9.-]/gi, '_'), nifi);
+
 	mkdirSync(folder, { recursive: true });
 	const failures = call.exchanges.flatMap(exchange => exchange.failure === undefined ? [] : [`**Endpoint:** ${exchange.failure}`]);
 	const text = [
@@ -46,19 +49,25 @@ export function save(call: Call, { model, nifi, name, cost }: { readonly model: 
 		...failures,
 		`**Answer of the tool:**\n\n${call.answer.isError ? '(error) ' : ''}${call.answer.text}`,
 	].join('\n\n');
+
 	writeFileSync(path.join(folder, `${name.replaceAll(/[^a-z0-9.-]/gi, '_')}.md`), `${text}\n\n---\nCost: ${cost}\n`);
 }
 
 /** The last request holds every message before it. Its reply is the last message. */
 function history(call: Call): readonly ChatMessageBody[] {
 	const last = call.exchanges.at(-1);
+
 	if (!last) return [];
+
 	return last.reply ? [...last.request.messages, last.reply] : last.request.messages;
 }
 
 function show(message: ChatMessageBody): string {
 	if (message.role === 'tool') return `**Tool result** (${message.name ?? ''})\n\n~~~\n${message.content ?? ''}\n~~~`;
+
 	if (message.role === 'user') return `**Server:** ${message.content ?? ''}`;
+
 	const calls = (message.tool_calls ?? []).map(call => `\`${call.function.name}(${call.function.arguments})\``).join('\n');
+
 	return `**Model:** ${message.content ?? ''}${calls ? `\n\n${calls}` : ''}`;
 }

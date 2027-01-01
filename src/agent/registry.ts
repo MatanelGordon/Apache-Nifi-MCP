@@ -38,5 +38,6 @@ export interface ToolChoice {
 /** The tools for one call. Without changes allowed, the model does not even know the change tools. */
 export function toolsFor({ allowChanges, readOnly }: ToolChoice): readonly AgentTool[] {
 	const mayChange = allowChanges && !readOnly;
+
 	return ALL_TOOLS.filter(tool => mayChange || !tool.changesNiFi);
 }

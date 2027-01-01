@@ -6,7 +6,7 @@
 /** `allowed`: change tools are offered. `not-asked`: the caller did not set allow_changes. `read-only`: MCP_READ_ONLY. */
 export type ChangeMode = 'allowed' | 'not-asked' | 'read-only';
 
-const INTRODUCTION = `You operate one Apache NiFi through the tools you have. The request comes from another AI assistant that acts for its user. Find out what is needed with the tools, then answer.`;
+const INTRODUCTION = 'You operate one Apache NiFi through the tools you have. The request comes from another AI assistant that acts for its user. Find out what is needed with the tools, then answer.';
 
 const HOW_TO_WORK = `How to work:
 - Refer to components by name, or by path such as "Deliver / Slow enrich". Use an id only when a name fits several components.

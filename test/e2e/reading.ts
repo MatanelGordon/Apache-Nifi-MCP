@@ -14,6 +14,7 @@ export function readingTests(stage: () => Stage): void {
 		const { text } = await call('overview');
 		const { version } = (await http.get('/flow/about')).data.about;
 		const { clusterSummary } = (await http.get('/flow/cluster/summary')).data;
+
 		expect(text).toContain(`NiFi ${version} at ${target.url}`);
 		expect(text).toContain(clusterSummary.clustered ? `cluster with ${clusterSummary.connectedNodeCount} of ${clusterSummary.totalNodeCount} nodes connected` : 'standalone');
 		expect(text).toContain(own.name);
@@ -23,6 +24,7 @@ export function readingTests(stage: () => Stage): void {
 		const { own, http, call } = stage();
 		const { text } = await call('find', { text: 'Slow enrich' });
 		const { component } = await processorOf(http, own.seeded.slowId);
+
 		expect(component.name).toBe('Slow enrich');
 		expect(text).toMatch(new RegExp(`Slow enrich · processor in .*${own.name} / Deliver.* · id ${own.seeded.slowId}`));
 	});
@@ -31,8 +33,11 @@ export function readingTests(stage: () => Stage): void {
 		const { own, http, call, path } = stage();
 		const { text } = await call('show_group', { group: path() });
 		const flow = await flowOf(http, own.id);
+
 		expect(text).toContain(`id ${own.id}`);
-		for (const item of [...flow.processGroups, ...flow.processors]) expect(text).toContain(`${item.component.name}`);
+
+		for (const item of [...flow.processGroups, ...flow.processors]) expect(text).toContain((item.component.name));
+
 		expect(text).toMatch(/Ingest: \d+ running, 0 stopped, 0 invalid/);
 		expect(text).toContain('- Greeter (GenerateFlowFile): Running');
 	});
@@ -41,6 +46,7 @@ export function readingTests(stage: () => Stage): void {
 		const { own, http, call, path } = stage();
 		const { text } = await call('show_component', { component: path('Deliver', 'Slow enrich') });
 		const { component } = await processorOf(http, own.seeded.slowId);
+
 		expect(component.state).toBe('RUNNING');
 		expect(text).toContain('Status: Running');
 		expect(text).toContain(`Command Path = ${component.config.properties['Command Path']}`);
@@ -51,6 +57,7 @@ export function readingTests(stage: () => Stage): void {
 		const { http, extras, call, path } = stage();
 		const { text } = await call('list_services', { group: path() });
 		const { component } = (await http.get(`/controller-services/${extras.serviceId}`)).data;
+
 		expect(component.state).toBe('DISABLED');
 		expect(text).toContain(`- Order reader (JsonTreeReader): DISABLED, used by nothing · id ${extras.serviceId}`);
 	});
@@ -59,7 +66,8 @@ export function readingTests(stage: () => Stage): void {
 		const { own, call } = stage();
 		const { text } = await call('browse_buckets', { bucket: own.seeded.bucketId, versions: true });
 		const bucket = await (await fetch(`${REGISTRY_URL}/nifi-registry-api/buckets/${own.seeded.bucketId}`)).json() as { name: string };
-		const versions = await (await fetch(`${REGISTRY_URL}/nifi-registry-api/buckets/${own.seeded.bucketId}/flows/${own.seeded.flowId}/versions`)).json() as ReadonlyArray<{ version: number }>;
+		const versions = await (await fetch(`${REGISTRY_URL}/nifi-registry-api/buckets/${own.seeded.bucketId}/flows/${own.seeded.flowId}/versions`)).json() as readonly { version: number }[];
+
 		expect(versions.map(v => v.version).toSorted()).toEqual([1, 2]);
 		expect(text).toContain(`Registry ${own.registryName}\n- bucket ${bucket.name}\n  - audit-trail: Logs every event`);
 		expect(text).toMatch(/version 2, \d{4}-\d\d-\d\d, anonymous: Second version/);
@@ -68,9 +76,11 @@ export function readingTests(stage: () => Stage): void {
 
 	it('reports the messages of a group with everything inside it', async () => {
 		const { own, http, call, path } = stage();
+
 		await eventually('the failing processor has complained', async () =>
 			(await call('messages', { component: path('Billing') })).text.includes('Write invoice'), FIRST_MESSAGE_MS);
 		const { bulletinBoard } = (await http.get('/flow/bulletin-board', { params: { sourceId: own.seeded.failingId } })).data;
+
 		expect(bulletinBoard.bulletins.length).toBeGreaterThan(0);
 		expect((await call('messages', { component: path() })).text).toContain('Write invoice');
 	});

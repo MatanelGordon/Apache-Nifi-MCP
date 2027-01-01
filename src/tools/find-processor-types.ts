@@ -15,12 +15,15 @@ export const typeSearchFields = {
 /** Descriptions and tags come from whoever wrote the extension, so they are quoted like any other flow data. */
 export function typeList(types: readonly ComponentType[], query: string, limit: number): string {
 	const found = searchTypes(types, query);
+
 	if (found.length === 0) return `No type fits ${quoteName(query)}. Try fewer or other words.`;
+
 	const lines = found.slice(0, limit).map(({ type, bundle, tags, description }) => [
 		`- ${quoteName(shortType(type))}`, quoteName(type), `bundle ${quoteName(bundleName(bundle))}`,
 		tags.length > 0 && `tags ${quoteName(tags.slice(0, MAX_TAGS).join(', '))}`, description && quoteName(description),
 	].filter(Boolean).join(' · '));
 	const hidden = found.length - lines.length;
+
 	return [count(found.length, 'type'), ...lines, ...hidden > 0 ? [`- and ${hidden} more, narrow the search`] : []].join('\n');
 }
 

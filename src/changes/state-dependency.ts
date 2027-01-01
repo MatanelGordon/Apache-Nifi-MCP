@@ -25,9 +25,12 @@ export type PathReader = (groupId: string) => Promise<readonly string[]>;
 /** Plans ask for the same few groups over and over, so each is read once. */
 export function createPathReader(client: NiFiClient): PathReader {
 	const paths = new Map<string, Promise<readonly string[]>>();
+
 	return groupId => {
 		const path = paths.get(groupId) ?? getGroupFlow(client, groupId).then(flow => flow.path.map(group => group.id));
+
 		paths.set(groupId, path);
+
 		return path;
 	};
 }
@@ -35,17 +38,20 @@ export function createPathReader(client: NiFiClient): PathReader {
 const REFERENCE_KINDS: Readonly<Record<string, ComponentKind>> = { Processor: 'PROCESSOR', ControllerService: 'CONTROLLER_SERVICE' };
 
 interface ServiceDto {
-	readonly component?: { readonly referencingComponents?: ReadonlyArray<{ readonly id?: string; readonly component?: { readonly groupId?: string; readonly referenceType?: string } }> };
+	readonly component?: { readonly referencingComponents?: readonly { readonly id?: string; readonly component?: { readonly groupId?: string; readonly referenceType?: string } }[] };
 }
 
 /** Changing a service also changes whether the components that use it are valid. */
 export async function affectedByState(client: NiFiClient, component: Located): Promise<readonly Located[]> {
 	if (component.kind !== 'CONTROLLER_SERVICE') return [component];
+
 	const service = await client.get<ServiceDto>(`/controller-services/${component.id}`);
 	const users = (service.component?.referencingComponents ?? []).flatMap(({ id, component: user }) => {
 		const kind = REFERENCE_KINDS[user?.referenceType ?? ''];
+
 		return id && kind ? [{ kind, id, groupId: user?.groupId ?? null }] : [];
 	});
+
 	return [component, ...users];
 }
 
@@ -56,6 +62,7 @@ export async function stateDependency(
 	const touches = (one: Located, effect: Effect): Promise<boolean> => some(effect.affects, other => isSameOrInside(readPath, one, other));
 	const addsTo = async (effect: Effect): Promise<boolean> =>
 		component.kind === 'PROCESS_GROUP' && some(effect.addsTo, async id => (await readPath(id)).includes(component.id));
+
 	return {
 		depends: await some(earlier, async effect => await addsTo(effect) || some(affected, one => touches(one, effect))),
 		startsBefore: await some(earlier.filter(effect => effect.action === 'start'), effect => touches(component, effect)),
@@ -64,15 +71,19 @@ export async function stateDependency(
 
 async function isSameOrInside(readPath: PathReader, one: Located, other: Located): Promise<boolean> {
 	if (one.id === other.id) return true;
+
 	return await isInside(readPath, one, other) || isInside(readPath, other, one);
 }
 
 async function isInside(readPath: PathReader, component: Located, group: Located): Promise<boolean> {
 	if (group.kind !== 'PROCESS_GROUP') return false;
+
 	const place = component.kind === 'PROCESS_GROUP' ? component.id : component.groupId;
+
 	return place !== null && (await readPath(place)).includes(group.id);
 }
 
 async function some<T>(items: readonly T[], test: (item: T) => boolean | Promise<boolean>): Promise<boolean> {
+	// oxlint-disable-next-line typescript/await-thenable -- Promise.all supports mixtures of immediate booleans and promises.
 	return (await Promise.all(items.map(test))).some(Boolean);
 }

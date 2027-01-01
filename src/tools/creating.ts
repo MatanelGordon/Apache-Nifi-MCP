@@ -23,6 +23,7 @@ export const creationFields = {
 	name: createGroupFields.name.optional().describe('Its name, which nothing else in the group may have. The short type name when left out.'),
 	properties: updateFields.properties.describe('Property values by name or display name, such as {"Number of Records": "10"}. A controller service is given by its name or id.'),
 };
+
 type CreationArgs = z.output<z.ZodObject<typeof creationFields>>;
 
 /** How a request says that something goes on the top level, besides naming the whole flow. */
@@ -54,12 +55,15 @@ export async function create({ client, changes }: ToolContext, { kind, args, pla
 	const group = await findComponent(client, args.group, ['PROCESS_GROUP']);
 	const flow = await getGroupFlow(client, group.id);
 	const name = args.name ?? shortType(type.type);
+
 	await refuseTakenName(client, flow, kind, name);
 	const definition = Object.keys(args.properties ?? {}).length > 0 ? await readDefinition(client, kind, type) : null;
+
 	// A wrong property name is better refused now than found on a component that is there already.
 	if (definition) {
 		planProperties(definition.properties, args.properties ?? {}, definition.acceptsOwn, `type ${quoteName(shortType(type.type))}`);
 	}
+
 	const position = place(flow);
 
 	const made: Omit<Found, 'id'> = { kind: kind === 'processor' ? 'PROCESSOR' : 'CONTROLLER_SERVICE', name, groupId: flow.id, groupPath: pathOf(flow) };
@@ -68,6 +72,7 @@ export async function create({ client, changes }: ToolContext, { kind, args, pla
 	const id = await createComponent(watched.client, flow.id, kind, type, name, position).catch((error: unknown) => {
 		// What NiFi refused is not there. What it may have made all the same is listed.
 		if (watched.mayHaveChanged()) changes.record(`Failed: Create ${text}. ${singleLine(describeError(error))}`);
+
 		throw error;
 	});
 	const created: Found = { ...made, id };
@@ -75,15 +80,19 @@ export async function create({ client, changes }: ToolContext, { kind, args, pla
 
 	// From here on it exists. So nothing below may end as a failure that reads as if it did not.
 	const details = createChangeLog();
+
 	try {
 		const settings = await setUp(created, details, definition?.acceptsOwn ?? null).catch((error: unknown) => {
 			if (!isExpected(error)) throw error;
+
 			return `It was created, but not everything was set: ${describeError(error)}\n${advice}`;
 		});
 		const problems = await outlook(created, settings ?? '').catch((error: unknown) => {
 			if (!isExpected(error)) throw error;
+
 			return `What it still needs could not be read: ${describeError(error)}`;
 		});
+
 		return [`Done: ${line}`, settings, problems].filter(Boolean).join('\n');
 	} finally {
 		changes.record([line, ...details.lines()].join(' '));

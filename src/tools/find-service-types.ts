@@ -15,7 +15,9 @@ export const findServiceTypes = defineTool({
 	async run({ query, limit, api }, { client }) {
 		const types = await componentTypes(client, 'controller-service');
 		const fitting = types.filter(({ apis }) => !api || apis.some(candidate => candidate.toLowerCase().includes(api.toLowerCase())));
+
 		if (api && fitting.length === 0) return `No controller service type is a ${quoteName(api)}.`;
+
 		return typeList(fitting, query, limit);
 	},
 });

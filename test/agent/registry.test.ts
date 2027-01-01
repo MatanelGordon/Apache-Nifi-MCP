@@ -19,8 +19,10 @@ describe('the tools of a call', () => {
 		['both', { allowChanges: false, readOnly: true }],
 	])('have no change tools when %s', (_, choice) => {
 		const tools = toolsFor(choice);
+
 		expect(tools.some(tool => tool.changesNiFi)).toBe(false);
 		const changing = [...names(changeTools), 'create_processor', 'create_controller_service', 'move_components'];
+
 		expect(names(tools).filter(name => changing.includes(name))).toEqual([]);
 		// Looking up types changes nothing.
 		expect(names(tools)).toEqual(expect.arrayContaining(['find_processor_types', 'find_service_types']));
@@ -29,6 +31,7 @@ describe('the tools of a call', () => {
 
 	it('have names that are unique, short and of the form the APIs allow', () => {
 		const all = names(ALL_TOOLS);
+
 		expect(new Set(all).size).toBe(all.length);
 		expect(all.every(name => /^[a-z][a-z_]{1,40}$/.test(name))).toBe(true);
 		expect(ALL_TOOLS.every(tool => tool.description.length > 20)).toBe(true);
@@ -53,8 +56,10 @@ describe('the system prompt', () => {
 describe('the change log', () => {
 	it('keeps lines in order, and a copy it gave out does not change', () => {
 		const log = createChangeLog();
+
 		log.record('Started “A”.');
 		const before = log.lines();
+
 		log.record('Stopped “B”.');
 		expect(before).toEqual(['Started “A”.']);
 		expect(log.lines()).toEqual(['Started “A”.', 'Stopped “B”.']);
@@ -64,13 +69,15 @@ describe('the change log', () => {
 describe('waiting until aborted', () => {
 	it('settles like the work when nothing is aborted', async () => {
 		const signal = new AbortController().signal;
+
 		await expect(untilAborted(Promise.resolve('done'), signal)).resolves.toBe('done');
 		await expect(untilAborted(Promise.reject(new Error('broke')), signal)).rejects.toThrow('broke');
 	});
 
 	it('rejects with the reason, also when aborted before', async () => {
 		const stop = new AbortController();
-		const waiting = untilAborted(new Promise(() => undefined), stop.signal);
+		const waiting = untilAborted(new Promise(() => {}), stop.signal);
+
 		stop.abort(new Error('Cancelled'));
 		await expect(waiting).rejects.toThrow('Cancelled');
 		await expect(untilAborted(Promise.resolve('late'), stop.signal)).rejects.toThrow('Cancelled');

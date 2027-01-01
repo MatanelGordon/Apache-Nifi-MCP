@@ -64,7 +64,7 @@ export interface ComponentChanges {
 	readonly componentType: string;
 	readonly componentId: string;
 	readonly componentName: string;
-	readonly differences: ReadonlyArray<{ readonly type: string; readonly text: string }>;
+	readonly differences: readonly { readonly type: string; readonly text: string }[];
 }
 
 /**
@@ -107,16 +107,17 @@ interface UpdateRequestDto {
 }
 
 interface LocalModificationsDto {
-	readonly componentDifferences?: ReadonlyArray<{
+	readonly componentDifferences?: readonly {
 		readonly componentType?: string;
 		readonly componentId?: string;
 		readonly componentName?: string;
-		readonly differences?: ReadonlyArray<{ readonly differenceType?: string; readonly difference?: string }>;
-	}>;
+		readonly differences?: readonly { readonly differenceType?: string; readonly difference?: string }[];
+	}[];
 }
 
 function toControl(dto: VersionControlDto | undefined, entityState?: string): VersionControl | null {
 	if (!dto?.flowId || dto.version === undefined) return null;
+
 	return {
 		registryId: dto.registryId ?? '',
 		registryName: dto.registryName ?? dto.registryId ?? '',
@@ -137,6 +138,7 @@ export async function readVersioning(client: NiFiClient, groupId: string): Promi
 	const entity = await client.get<{ processGroupRevision?: { version?: number }; versionControlInformation?: VersionControlDto }>(
 		`/versions/process-groups/${segment(groupId)}`
 	);
+
 	return {
 		revision: { version: entity.processGroupRevision?.version ?? 0, clientId: CLIENT_ID },
 		control: toControl(entity.versionControlInformation),
@@ -153,12 +155,15 @@ export async function findVersionedGroups(client: NiFiClient, start: { readonly 
 
 interface Child { readonly id: string; readonly path: string; readonly control: VersionControl | null }
 
-async function walk(client: NiFiClient, level: ReadonlyArray<{ readonly id: string; readonly path: string }>, left: number, found: VersionedGroupScan): Promise<VersionedGroupScan> {
+async function walk(client: NiFiClient, level: readonly { readonly id: string; readonly path: string }[], left: number, found: VersionedGroupScan): Promise<VersionedGroupScan> {
 	if (level.length === 0) return found;
+
 	if (left <= 0) return { ...found, isCut: true };
+
 	const read = level.slice(0, left);
 	const parts = await mapLimit(read, MAX_PARALLEL_READS, parent => readChildren(client, parent));
 	const children = parts.flatMap(part => part.visible);
+
 	return walk(client, children, left - read.length, {
 		groups: [...found.groups, ...children.flatMap(({ id, path, control }) => control ? [{ id, path, control }] : [])],
 		groupsRead: found.groupsRead + read.length,
@@ -176,12 +181,14 @@ async function readChildren(client: NiFiClient, parent: { readonly id: string; r
 	const visible = all.flatMap(({ id, component, versionedFlowState }) => id && component
 		? [{ id, path: `${parent.path} / ${component.name ?? id}`, control: toControl(component.versionControlInformation, versionedFlowState) }]
 		: []);
+
 	return { visible, hidden: all.length - visible.length };
 }
 
 /** What differs from the version in the registry, per component. Empty when nothing does. */
 export async function listLocalChanges(client: NiFiClient, groupId: string): Promise<readonly ComponentChanges[]> {
 	const { componentDifferences = [] } = await client.get<LocalModificationsDto>(`/process-groups/${segment(groupId)}/local-modifications`);
+
 	return componentDifferences
 		.map(component => ({
 			componentType: component.componentType ?? 'Component',
@@ -195,12 +202,14 @@ export async function listLocalChanges(client: NiFiClient, groupId: string): Pro
 /** Processors and ports that run in the group and the groups inside it. */
 export async function countRunning(client: NiFiClient, groupId: string): Promise<number> {
 	const { runningCount = 0 } = await client.get<{ runningCount?: number }>(`/process-groups/${segment(groupId)}`);
+
 	return runningCount;
 }
 
 /** Newest first. On NiFi 2 a Git-based registry has branches, and only the group's own branch counts. */
 export function listVersionsOf(client: NiFiClient, control: VersionControl): Promise<FlowVersionInfo[]> {
 	const source = control.branch === null ? client : onBranch(client, control.branch);
+
 	return listFlowVersions(source, control.registryId, control.bucketId, control.flowId);
 }
 
@@ -219,10 +228,13 @@ export async function updateGroupVersion(
 	const body = { processGroupRevision: current.revision, versionControlInformation: { ...current.control.sent, version } };
 	const started = await change(client.post<UpdateRequestDto>(`/versions/update-requests/process-groups/${segment(groupId)}`, body));
 	const requestId = started.request?.requestId;
+
 	if (!requestId) return { state: 'lost', reason: 'NiFi started the change without naming the request to follow it.', leftover: 'it has no request id.' };
+
 	const path = `/versions/update-requests/${segment(requestId)}`;
 	const outcome = await untilComplete(client, path, started, timing);
 	const leftover = await client.delete(path).then(() => null, (error: unknown) => describeError(error));
+
 	return { ...outcome, leftover };
 }
 
@@ -230,17 +242,23 @@ async function untilComplete(client: NiFiClient, path: string, first: UpdateRequ
 	const deadline = Date.now() + timing.timeoutMs;
 	let latest = first;
 	let wait = timing.firstWaitMs;
+
 	while (!latest.request?.complete) {
 		const left = deadline - Date.now();
+
 		if (left <= 0) return { state: 'timed-out' };
+
 		await sleep(Math.min(wait, left));
 		wait = Math.min(wait * 2, timing.longestWaitMs);
+
 		try {
 			latest = await client.get<UpdateRequestDto>(path);
 		} catch (error) {
 			return { state: 'lost', reason: `NiFi could not say how the change went: ${describeError(error)}` };
 		}
 	}
+
 	const reason = latest.request.failureReason;
+
 	return reason ? { state: 'failed', reason } : { state: 'done' };
 }

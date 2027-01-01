@@ -46,8 +46,9 @@ const CONNECTION_FIELDS = [
 ] as const;
 
 /** The fields of the node status history, which differ between NiFi 1 and 2. */
-function nodeFields(isNiFi1: boolean): ReadonlyArray<readonly [string, string, string]> {
+function nodeFields(isNiFi1: boolean): readonly (readonly [string, string, string])[] {
 	const collectors = isNiFi1 ? ['G1 Young Generation', 'G1 Old Generation'] : ['G1 Young Generation', 'G1 Concurrent GC', 'G1 Old Generation'];
+
 	return [
 		['freeHeap', 'Free Heap', 'DATA_SIZE'], ['usedHeap', 'Used Heap', 'DATA_SIZE'], ['heapUtilization', 'Heap Utilization', 'COUNT'],
 		['freeNonHeap', 'Free Non Heap', 'DATA_SIZE'], ['usedNonHeap', 'Used Non Heap', 'DATA_SIZE'], ['openFileHandles', 'Open File Handles', 'COUNT'],
@@ -66,7 +67,7 @@ function nodeFields(isNiFi1: boolean): ReadonlyArray<readonly [string, string, s
 	];
 }
 
-const descriptors = (fields: ReadonlyArray<readonly [string, string, string]>): Dto[] =>
+const descriptors = (fields: readonly (readonly [string, string, string])[]): Dto[] =>
 	fields.map(([field, label, formatter]) => ({ field, label, description: `About ${label}.`, formatter }));
 
 /** Readings a minute apart, the last one at SAMPLE_NOW. Nodes measure a moment apart, as real ones do. */
@@ -82,10 +83,13 @@ function together(perNode: readonly Metrics[], readings: number, averaged: Reado
 	const names = [...new Set(perNode.flatMap(metrics => Object.keys(metrics)))];
 	const at = (metrics: Metrics, name: string, k: number): number => {
 		const value = metrics[name] ?? 0;
+
 		return typeof value === 'number' ? value : value[k] ?? 0;
 	};
+
 	return Object.fromEntries(names.map(name => [name, Array.from({ length: readings }, (_, k) => {
 		const total = perNode.reduce((sum, metrics) => sum + at(metrics, name, k), 0);
+
 		return averaged.has(name) ? Math.round(total / perNode.length) : total;
 	})]));
 }
@@ -96,6 +100,7 @@ function systemSnapshot(i: number, version: string): Dto {
 		...(identifier && { identifier }), freeSpace: '30 GB', totalSpace: '100 GB', usedSpace: `${70 - 10 * i} GB`,
 		freeSpaceBytes: (30 + 10 * i) * GB, totalSpaceBytes: 100 * GB, usedSpaceBytes: (70 - 10 * i) * GB, utilization: `${70 - 10 * i}.0%`,
 	});
+
 	return {
 		usedHeap: `${300 + 100 * i} MB`, usedHeapBytes: usedHeap, maxHeap: '1 GB', maxHeapBytes: GB, totalHeapBytes: 512 * MB, heapUtilization: `${Math.round(usedHeap / GB * 100)}.0%`,
 		availableProcessors: 8, processorLoadAverage: 1.5 + i, totalThreads: 120 + i, daemonThreads: 50, uptime: `${String(2 + 30 * i).padStart(2, '0')}:05:09.326`,
@@ -107,6 +112,7 @@ function systemSnapshot(i: number, version: string): Dto {
 
 export function createFakeCluster(options: FakeClusterOptions = {}) {
 	const version = options.version ?? '1.28.0';
+	// oxlint-disable-next-line unicorn/prefer-number-coercion -- parseInt reads the major version from a dotted version string.
 	const isNiFi1 = Number.parseInt(version, 10) === 1;
 	let nodeChanges: ReadonlyMap<string, Dto> = new Map();
 	let nodeHistory: { readonly perNode: readonly Metrics[]; readonly readings: number } | null = null;
@@ -126,11 +132,12 @@ export function createFakeCluster(options: FakeClusterOptions = {}) {
 	}
 
 	/** On a cluster one entry per node, with the history of all nodes together too; on a standalone NiFi only that. */
-	function history(nifi: FakeNiFi, fields: ReadonlyArray<readonly [string, string, string]>, details: Dto, kept: typeof nodeHistory, averaged: ReadonlySet<string>, fixTotal: (total: Metrics) => Metrics = total => total): Dto {
+	function history(nifi: FakeNiFi, fields: readonly (readonly [string, string, string])[], details: Dto, kept: typeof nodeHistory, averaged: ReadonlySet<string>, fixTotal: (total: Metrics) => Metrics = total => total): Dto {
 		const perNode = kept?.perNode ?? [];
 		const readings = kept?.readings ?? 0;
 		const isCluster = nifi.nodes.length > 0;
 		const total = isCluster ? fixTotal(together(perNode, readings, averaged)) : perNode[0] ?? {};
+
 		return {
 			statusHistory: {
 				generated: '19:55:10 UTC', componentDetails: details, fieldDescriptors: descriptors(fields),
@@ -146,19 +153,26 @@ export function createFakeCluster(options: FakeClusterOptions = {}) {
 		};
 	}
 
-	function componentDetails(nifi: FakeNiFi, kind: string, id: string): readonly [Dto, ReadonlyArray<readonly [string, string, string]>] {
+	function componentDetails(nifi: FakeNiFi, kind: string, id: string): readonly [Dto, readonly (readonly [string, string, string])[]] {
 		const { flow } = nifi;
+
 		if (kind === 'processors') {
 			const processor = flow.find(flow.processors, id, 'processor');
+
 			if (!processor.readable) throw new HttpReply(403, `Unable to view Processor with ID ${id}. Contact the system administrator.`);
+
 			return [{ Id: id, 'Group Id': processor.groupId, Name: processor.name, Type: processor.type.split('.').at(-1) }, PROCESSOR_FIELDS];
 		}
+
 		if (kind === 'process-groups') {
 			const group = flow.find(flow.groups, id, 'process group');
+
 			return [{ Id: id, Name: group.name, ...(group.groupId && { 'Group Id': group.groupId }) }, GROUP_FIELDS];
 		}
+
 		const connection = flow.find(flow.connections, id, 'connection');
 		const ends = { 'Source Name': flow.endOf(connection.sourceId)?.name, 'Destination Name': flow.endOf(connection.destinationId)?.name };
+
 		return [{ Id: id, 'Group Id': connection.groupId, Name: connection.name, ...ends }, CONNECTION_FIELDS];
 	}
 
@@ -167,6 +181,7 @@ export function createFakeCluster(options: FakeClusterOptions = {}) {
 			method: 'GET', path: /^\/controller\/cluster$/,
 			reply: () => {
 				if (nifi.nodes.length === 0) throw new HttpReply(404, STANDALONE);
+
 				return json({ cluster: { nodes: nifi.nodes.map(nodeDto), generated: '19:55:10 UTC' } });
 			},
 		},
@@ -184,6 +199,7 @@ export function createFakeCluster(options: FakeClusterOptions = {}) {
 				const aggregate = nifi.nodes.length > 1
 					? { ...systemSnapshot(0, version), usedHeapBytes: nifi.nodes.reduce((sum, _, i) => sum + (300 + 100 * i) * MB, 0), maxHeapBytes: nifi.nodes.length * GB }
 					: systemSnapshot(0, version);
+
 				return json({
 					systemDiagnostics: {
 						aggregateSnapshot: aggregate,
@@ -201,6 +217,7 @@ export function createFakeCluster(options: FakeClusterOptions = {}) {
 			method: 'GET', path: /^\/flow\/(processors|process-groups|connections)\/([^/]+)\/status\/history$/,
 			reply: (_, kind = '', id = '') => {
 				const [details, fields] = componentDetails(nifi, kind, id);
+
 				return json(history(nifi, fields, details, componentHistories.get(id) ?? null, new Set()));
 			},
 		},

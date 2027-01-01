@@ -34,7 +34,7 @@ export interface Usage {
 }
 
 interface Completion {
-	readonly choices?: ReadonlyArray<{ readonly message?: ChatMessageBody }>;
+	readonly choices?: readonly { readonly message?: ChatMessageBody }[];
 	readonly usage?: { readonly prompt_tokens?: number; readonly completion_tokens?: number; readonly cost?: number };
 }
 
@@ -62,19 +62,25 @@ export async function startRelay(resources: Resources, { url, token, budget }: R
 	/** What OpenRouter says this key has spent in total, so that several runs stay below the budget together. */
 	async function spentByKey(): Promise<number | undefined> {
 		if (!openRouter) return undefined;
+
 		const response = await fetch(`${base}/key`, { headers: auth, signal: AbortSignal.timeout(KEY_TIMEOUT_MS) });
 		const body = await response.json().catch(() => ({})) as { readonly data?: { readonly usage?: unknown } };
+
 		return typeof body.data?.usage === 'number' ? body.data.usage : undefined;
 	}
+
 	const spentBefore = (await spentByKey()) ?? 0;
 	const spentNow = async (): Promise<number> => Math.max(spentBefore + (totalUsage(exchanges).cost ?? 0), (await spentByKey()) ?? 0);
 
 	async function chat(text: string): Promise<Forwarded> {
 		const spent = await spentNow();
+
 		if (spent >= budget) {
 			const message = `The budget of the model test, $${budget}, is used up: $${spent.toFixed(4)} spent. Raise MODELS_BUDGET to go on`;
+
 			return { status: BUDGET_SPENT, type: 'application/json', body: JSON.stringify({ error: { message } }) };
 		}
+
 		const request = JSON.parse(text) as ChatBody;
 		// Cost in every answer. Other servers do not know this field. OpenRouter already sends a request with
 		// tools only to providers that can call tools; requiring every field as well left some models none.
@@ -83,7 +89,9 @@ export async function startRelay(resources: Resources, { url, token, budget }: R
 		const completion = parse(answer.body);
 		const reply = completion?.choices?.[0]?.message;
 		const failure = reply ? undefined : `HTTP ${answer.status}: ${answer.body.slice(0, MAX_FAILURE)}`;
+
 		exchanges = [...exchanges, { request, status: answer.status, reply, failure, usage: usageOf(completion) }];
+
 		return answer;
 	}
 
@@ -95,28 +103,34 @@ export async function startRelay(resources: Resources, { url, token, budget }: R
 				...(body !== undefined && { body }),
 				signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 			});
+
 			return { status: response.status, type: response.headers.get('content-type') ?? 'application/json', body: await response.text() };
 		} catch (error) {
 			const message = `The relay of the model test could not reach ${base}: ${error instanceof Error ? error.message : String(error)}`;
+
 			return { status: BAD_GATEWAY, type: 'application/json', body: JSON.stringify({ error: { message } }) };
 		}
 	}
 
 	const server = createServer((incoming, outgoing) => {
 		const chunks: Buffer[] = [];
-		incoming.on('data', (chunk: Buffer) => chunks.push(chunk));
+
+		incoming.on('data', (chunk: Buffer) => { chunks.push(chunk); });
 		incoming.on('end', () => void (async () => {
 			const text = Buffer.concat(chunks).toString('utf8');
 			const path = (incoming.url ?? '/').split('?')[0] ?? '/';
 			const method = incoming.method ?? 'GET';
+
 			sent = [...sent, text];
 			const answer = method === 'POST' && path === CHAT ? await chat(text) : await forward(method, path, method === 'GET' ? undefined : text);
+
 			outgoing.writeHead(answer.status, { 'content-type': answer.type }).end(answer.body);
 		})().catch((error: unknown) => {
 			if (!outgoing.headersSent) outgoing.writeHead(BAD_GATEWAY, { 'content-type': 'text/plain' }).end(String(error));
 		}));
 	});
-	await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+
+	await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve); });
 	resources.defer(() => new Promise<void>(resolve => {
 		server.closeAllConnections();
 		server.close(() => resolve());
@@ -146,6 +160,7 @@ export function totalUsage(exchanges: readonly Exchange[]): Usage {
 
 function usageOf(completion: Completion | undefined): Usage {
 	const reported = completion?.usage;
+
 	return { cost: reported?.cost, promptTokens: reported?.prompt_tokens ?? 0, completionTokens: reported?.completion_tokens ?? 0 };
 }
 

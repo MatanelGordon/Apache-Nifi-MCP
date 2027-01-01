@@ -24,7 +24,7 @@ interface TypeDto {
 	readonly bundle?: Partial<Bundle>;
 	readonly tags?: readonly string[];
 	readonly description?: string;
-	readonly controllerServiceApis?: ReadonlyArray<{ readonly type?: string }>;
+	readonly controllerServiceApis?: readonly { readonly type?: string }[];
 }
 
 const MAX_SIMILAR = 5;
@@ -36,6 +36,7 @@ export const bundleName = ({ group, artifact, version }: Bundle): string => `${g
 
 export async function componentTypes(client: NiFiClient, kind: TypeKind): Promise<readonly ComponentType[]> {
 	const { processorTypes, controllerServiceTypes } = await client.get<{ readonly processorTypes?: readonly TypeDto[]; readonly controllerServiceTypes?: readonly TypeDto[] }>(`/flow/${kind}-types`);
+
 	return ((kind === 'processor' ? processorTypes : controllerServiceTypes) ?? [])
 		.flatMap(toType)
 		// NiFi does not promise any order, and a list that is cut off should always be cut at the same place.
@@ -45,7 +46,9 @@ export async function componentTypes(client: NiFiClient, kind: TypeKind): Promis
 /** Without a class or its bundle nothing can be created from it. */
 function toType({ type, bundle, tags = [], description = '', controllerServiceApis = [] }: TypeDto): ComponentType[] {
 	const { group, artifact, version } = bundle ?? {};
+
 	if (!type || !group || !artifact || !version) return [];
+
 	return [{ type, bundle: { group, artifact, version }, tags, description, apis: controllerServiceApis.flatMap(api => api.type ?? []) }];
 }
 
@@ -54,12 +57,16 @@ export function searchTypes(types: readonly ComponentType[], query: string): rea
 	const words = query.toLowerCase().split(/\s+/).filter(Boolean);
 	const rank = ({ type }: ComponentType): number => {
 		const short = shortType(type).toLowerCase();
+
 		if (short === words.join('')) return 0;
+
 		return words.every(word => short.includes(word)) ? 1 : 2;
 	};
+
 	return types
 		.filter(({ type, tags, description }) => {
 			const text = [type, ...tags, description].join('\n').toLowerCase();
+
 			return words.every(word => text.includes(word));
 		})
 		.sort((a, b) => rank(a) - rank(b));
@@ -75,11 +82,16 @@ export async function resolveType(client: NiFiClient, kind: TypeKind, name: stri
 	const named = types.filter(({ type }) => [type, shortType(type)].some(candidate => candidate.toLowerCase() === name.trim().toLowerCase()));
 	const matches = bundle ? named.filter(type => bundleName(type.bundle) === bundle.trim()) : named;
 	const [only, ...others] = matches;
+
 	if (only && others.length === 0) return only;
+
 	if (only) throw new ChangeError(`${quoteName(name)} fits several ${word} types. Unless the user said which, ask which one is meant. Then give its full class as type, and its bundle:\n${listed(matches)}`);
+
 	if (named.length > 0) throw new ChangeError(`The ${word} type ${quoteName(name)} is not in bundle ${quoteName(bundle ?? '')}. It is in:\n${listed(named)}`);
+
 	const similar = searchTypes(types, shortType(name)).slice(0, MAX_SIMILAR);
 	const hint = similar.length > 0 ? ` Did you mean one of these?\n${listed(similar)}` : '';
+
 	throw new ChangeError(`This NiFi has no ${word} type ${quoteName(name)}. Search with ${SEARCH_TOOLS[kind]}.${hint}`);
 }
 
@@ -98,11 +110,11 @@ interface DefinitionDto {
 	readonly supportsDynamicProperties?: boolean;
 	readonly propertyDescriptors?: Readonly<Record<string, {
 		readonly name?: string; readonly displayName?: string; readonly defaultValue?: string | null; readonly required?: boolean; readonly sensitive?: boolean;
-		readonly allowableValues?: ReadonlyArray<{ readonly value?: string; readonly displayName?: string }>;
+		readonly allowableValues?: readonly { readonly value?: string; readonly displayName?: string }[];
 	}>>;
 }
 type ManifestPart = Readonly<{ processors?: readonly DefinitionDto[]; controllerServices?: readonly DefinitionDto[] }>;
-type Manifest = Readonly<{ runtimeManifest?: { readonly bundles?: ReadonlyArray<Partial<Bundle> & { readonly componentManifest?: ManifestPart }> } }>;
+type Manifest = Readonly<{ runtimeManifest?: { readonly bundles?: readonly (Partial<Bundle> & { readonly componentManifest?: ManifestPart })[] } }>;
 
 /**
  * The properties of a type, so that a wrong name or value is refused before anything is created.
@@ -112,9 +124,11 @@ type Manifest = Readonly<{ runtimeManifest?: { readonly bundles?: ReadonlyArray<
 export async function readDefinition(client: NiFiClient, kind: TypeKind, { type, bundle }: Pick<ComponentType, 'type' | 'bundle'>): Promise<TypeDefinition | null> {
 	try {
 		if ((await getInfo(client)).majorVersion < 2) return (await manifestOf(client)).get(definitionKey(kind, type, bundle)) ?? null;
+
 		return toDefinition(await client.get<DefinitionDto>(`/flow/${kind}-definition/${[bundle.group, bundle.artifact, bundle.version, type].map(encodeURIComponent).join('/')}`));
 	} catch (error) {
 		if (error instanceof NiFiError) return null;
+
 		throw error;
 	}
 }
@@ -127,19 +141,25 @@ const definitionKey = (kind: TypeKind, type: string, { group, artifact, version 
 
 function manifestOf(client: NiFiClient): Promise<Definitions> {
 	const known = manifests.get(client);
+
 	if (known) return known;
+
 	const reading = readManifest(client);
+
 	manifests.set(client, reading);
 	// A failed read is tried again next time.
 	reading.catch(() => manifests.delete(client));
+
 	return reading;
 }
 
 async function readManifest(client: NiFiClient): Promise<Definitions> {
 	const { runtimeManifest } = await client.get<Manifest>('/flow/runtime-manifest');
+
 	return new Map((runtimeManifest?.bundles ?? []).flatMap(bundle => {
 		const { processors = [], controllerServices = [] } = bundle.componentManifest ?? {};
 		const entries = (kind: TypeKind, definitions: readonly DefinitionDto[]) => definitions.map(definition => [definitionKey(kind, definition.type ?? '', bundle), toDefinition(definition)] as const);
+
 		return [...entries('processor', processors), ...entries('controller-service', controllerServices)];
 	}));
 }
@@ -147,8 +167,10 @@ async function readManifest(client: NiFiClient): Promise<Definitions> {
 /** As a new component would show it: with its defaults, and each allowed value wrapped once more. */
 function toDefinition({ propertyDescriptors, supportsDynamicProperties }: DefinitionDto): TypeDefinition | null {
 	if (!propertyDescriptors) return null;
+
 	const descriptors = Object.fromEntries(Object.entries(propertyDescriptors).map(([name, { allowableValues = [], ...descriptor }]) =>
 		[name, { ...descriptor, allowableValues: allowableValues.map(allowableValue => ({ allowableValue })) }]));
 	const properties = Object.fromEntries(Object.entries(propertyDescriptors).map(([name, { defaultValue = null }]) => [name, defaultValue]));
+
 	return { properties: toProperties({ descriptors, properties }), acceptsOwn: supportsDynamicProperties ?? null };
 }

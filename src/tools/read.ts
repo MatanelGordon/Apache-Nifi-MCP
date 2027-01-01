@@ -25,6 +25,7 @@ export const readTools: readonly AgentTool[] = [
 		changesNiFi: false,
 		async run(_args, { client }) {
 			const [info, cluster, status, root] = await Promise.all([getInfo(client), getCluster(client), getFlowStatus(client), getGroupFlow(client, 'root')]);
+
 			return [
 				`NiFi ${info.version} at ${client.url}, ${cluster.clustered ? `cluster with ${cluster.connectedNodes} of ${cluster.totalNodes} nodes connected` : 'standalone'}`,
 				`${status.running} running, ${status.stopped} stopped, ${status.invalid} invalid, ${status.disabled} disabled. ${status.queuedCount} FlowFiles queued (${bytes(status.queuedBytes)}), ${status.activeThreads} threads active.`,
@@ -40,13 +41,17 @@ export const readTools: readonly AgentTool[] = [
 		changesNiFi: false,
 		async run({ text }, { client }) {
 			const hits = await searchFlow(client, text);
+
 			if (hits.length === 0) return `Nothing matches “${text}”.`;
+
 			const shown = hits.slice(0, MAX_SEARCH_RESULTS);
 			const paths = await pathsOf(client, shown);
 			const lines = shown.map(hit => {
 				const place = paths.get(hit.groupId ?? '') ?? hit.groupName;
+
 				return `- ${hit.name || '(no name)'} · ${hit.kind.toLowerCase().replaceAll('_', ' ')}${place ? ` in ${place}` : ''} · ${hit.matches.slice(0, 2).join('; ')} · id ${hit.id}`;
 			});
+
 			return `${hits.length} results\n${lines.join('\n')}${hits.length > MAX_SEARCH_RESULTS ? '\n- and more, narrow the search' : ''}`;
 		},
 	}),
@@ -61,6 +66,7 @@ export const readTools: readonly AgentTool[] = [
 		changesNiFi: false,
 		async run({ group, positions }, { client }) {
 			const flow = await getGroupFlow(client, (await findComponent(client, group, ['PROCESS_GROUP'])).id);
+
 			return [groupOutline(flow), positions && canvasOutline(flow)].filter(Boolean).join('\n\n');
 		},
 	}),
@@ -87,6 +93,7 @@ export const readTools: readonly AgentTool[] = [
 			const bulletins = isInnerGroup
 				? await getBulletinsWithin(client, found.id, limit)
 				: await getBulletins(client, { limit, ...(found?.groupId && { sourceId: found.id }) });
+
 			return bulletins.length === 0 ? 'No messages in the last five minutes.' : bulletins.map(bulletinLine).join('\n');
 		},
 	}),
@@ -99,8 +106,11 @@ export const readTools: readonly AgentTool[] = [
 		async run({ processor }, { client }) {
 			const found = await findComponent(client, processor, ['PROCESSOR']);
 			const { total } = await getStatusHistory(client, found.id);
+
 			if (total.length === 0) return `NiFi has no history for “${found.name}” yet.`;
+
 			const every = Math.ceil(total.length / HISTORY_POINTS);
+
 			return historyTable(total.filter((_, i) => (total.length - 1 - i) % every === 0));
 		},
 	}),
@@ -121,18 +131,23 @@ export const readTools: readonly AgentTool[] = [
 			const found = input.component ? await findComponent(client, input.component, ['PROCESSOR', 'INPUT_PORT', 'OUTPUT_PORT']) : null;
 			const events: ProvenanceEvent[] = [];
 			const missing: string[] = [];
+
 			for await (const page of streamProvenance(client, {
 				maxResults: input.limit,
 				...(found && { componentId: found.id }),
 				...(input.flowfile_uuid && { flowFileUuid: input.flowfile_uuid }),
 				...(input.event_type && { eventType: input.event_type }),
 				...(input.hours && { since: Date.now() - input.hours * 3_600_000 }),
-			}, { onIncomplete: reason => missing.push(reason) })) events.push(...page);
+			}, { onIncomplete: reason => { missing.push(reason); } })) events.push(...page);
+
 			const incomplete = missing.map(reason => `Incomplete, some cluster nodes did not answer: ${reason}`);
+
 			if (events.length === 0) return [...incomplete, whyNoEvents(found, input.event_type)].join('\n');
+
 			const lines = events.map(event => `${eventLine(event)}${input.attributes ? `\n  ${event.attributes.map(a => `${a.name}=${a.value}`).join(', ')}` : ''}`);
 			const isWholeStory = !input.event_type && !found && missing.length === 0;
 			const whereabouts = isWholeStory && input.flowfile_uuid ? stillOnItsWay(events, input.flowfile_uuid) : null;
+
 			return [...incomplete, ...lines, ...(whereabouts ? [whereabouts] : [])].join('\n');
 		},
 	}),
@@ -145,7 +160,9 @@ export const readTools: readonly AgentTool[] = [
 		async run({ group }, { client }) {
 			const found = await findComponent(client, group, ['PROCESS_GROUP']);
 			const services = await getControllerServices(client, found.id, { includeAncestors: true, includeDescendants: true });
+
 			if (services.length === 0) return 'There are no controller services here.';
+
 			return services.map(s => `- ${s.name} (${s.type}): ${s.state}${s.validationErrors.length > 0 ? `, problem: ${s.validationErrors[0]}` : ''}, used by ${s.usedBy.map(u => u.name).join(', ') || 'nothing'} · id ${s.id}`).join('\n');
 		},
 	}),
@@ -168,13 +185,16 @@ async function pathsOf(client: NiFiClient, hits: readonly SearchHit[]): Promise<
 	const paths = await mapLimit(groupIds, MAX_PARALLEL_READS, async id => {
 		// The path only helps to tell matches apart. Without it, NiFi's search still gives the name of the group.
 		const flow = await getGroupFlow(client, id).catch(() => null);
+
 		return flow ? [[id, pathOf(flow)] as const] : [];
 	});
+
 	return new Map(paths.flat());
 }
 
 function whyNoEvents(component: Found | null, eventType: string | undefined): string {
 	if (component && component.kind !== 'PROCESSOR') return `Ports inside NiFi record no events. Trace a processor before or after “${component.name}” instead.`;
+
 	return eventType
 		? `No ${eventType} events. Which types occur depends on the processors, so call this again without event_type.`
 		: 'No matching events. NiFi keeps provenance only for a limited time.';
@@ -184,13 +204,17 @@ function whyNoEvents(component: Found | null, eventType: string | undefined): st
 function stillOnItsWay(events: readonly ProvenanceEvent[], uuid: string): string | null {
 	// The trace also has events of FlowFiles that were made from this one.
 	const last = events.find(event => event.flowFileUuid === uuid);
+
 	if (!last || last.type === null || ENDINGS.has(last.type)) return null;
+
 	return `This FlowFile has not ended. It most likely waits in a queue after “${last.componentName ?? last.componentId ?? 'the last component'}”.`;
 }
 
 async function browseBuckets(client: NiFiClient, wanted: string | undefined, withVersions: boolean): Promise<string> {
 	const registries = await listRegistryClients(client);
+
 	if (registries.length === 0) return 'No NiFi Registry is connected to this NiFi.';
+
 	const parts = await Promise.all(registries.map(async registry => {
 		const buckets = (await listBuckets(client, registry.id)).filter(b => !wanted || b.id === wanted || b.name.toLowerCase() === wanted.toLowerCase());
 		const sections = await Promise.all(buckets.map(async bucket => {
@@ -199,11 +223,15 @@ async function browseBuckets(client: NiFiClient, wanted: string | undefined, wit
 				const versions = withVersions
 					? (await listFlowVersions(client, registry.id, bucket.id, flow.id)).map(v => `\n    version ${v.version}, ${new Date(v.createdAt).toISOString().slice(0, 10)}, ${v.author}: ${v.comments}`).join('')
 					: '';
+
 				return `  - ${flow.name}${flow.description ? `: ${flow.description}` : ''}${versions}`;
 			}));
+
 			return `- bucket ${bucket.name}\n${lines.join('\n') || '  (empty)'}`;
 		}));
+
 		return `Registry ${registry.name}\n${sections.join('\n') || (wanted ? `- no bucket called “${wanted}”` : '- no buckets')}`;
 	}));
+
 	return parts.join('\n\n');
 }
