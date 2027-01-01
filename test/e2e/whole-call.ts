@@ -32,14 +32,17 @@ export function wholeCallTests(stage: () => Stage): void {
 		const login = target.password ? { user: target.username ?? '', password: target.password } : STAND_IN;
 
 		const answer = await ai.ask({ nifi: `${target.url}/nifi`, ...login, request: 'Stop the processor Audit log in Deliver.', allow_changes: true });
+
 		expect(answer.isError).toBe(false);
 		expect(answer.text).toMatch(/^Audit log was running; it is stopped now\.\n\nChanges made in NiFi:\n- Processor “Audit log” in .*Deliver is now stopped\.?$/);
 		expect(await stateOf(http, auditId)).toBe('STOPPED');
 
 		const [, second, last] = vllm.requests;
+
 		expect(toolResults(second)[0]).toContain(`id ${auditId}`);
 		expect(toolResults(last)[1]).toMatch(/^Done: Processor “Audit log” .* is now stopped/);
 		expect(vllm.turnsLeft).toBe(0);
+
 		for (const call of vllm.calls) expect(JSON.stringify(call)).not.toContain(login.password);
 
 		await startByHand(http, auditId);

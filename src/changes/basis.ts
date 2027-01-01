@@ -25,7 +25,7 @@ export interface Entity {
 	readonly operatePermissions?: { readonly canWrite?: boolean };
 	readonly component?: {
 		readonly parentGroupId?: string; readonly name?: string; readonly state?: string; readonly validationErrors?: readonly string[];
-		readonly relationships?: ReadonlyArray<{ readonly name?: string; readonly autoTerminate?: boolean }>;
+		readonly relationships?: readonly { readonly name?: string; readonly autoTerminate?: boolean }[];
 	};
 }
 
@@ -44,6 +44,7 @@ export function entityBasis(kind: ComponentKind, id: string, { revision, compone
 export async function componentBasis(client: NiFiClient, { kind, id, groupId }: Located): Promise<object> {
 	// A funnel has no settings. That it still exists there is all there is to know.
 	if (kind === 'FUNNEL') return { kind, id, groupId };
+
 	return entityBasis(kind, id, await client.get<Entity>(`/${RESOURCE[kind]}/${id}`));
 }
 
@@ -56,13 +57,13 @@ interface FlowAnswer {
 	readonly processGroupFlow?: {
 		readonly flow?: {
 			readonly processGroups?: readonly Entity[];
-			readonly processors?: ReadonlyArray<Entity & ProcessorEntityDto>;
-			readonly inputPorts?: ReadonlyArray<Entity & PortEntityDto>;
-			readonly outputPorts?: ReadonlyArray<Entity & PortEntityDto>;
-			readonly connections?: ReadonlyArray<{
+			readonly processors?: readonly (Entity & ProcessorEntityDto)[];
+			readonly inputPorts?: readonly (Entity & PortEntityDto)[];
+			readonly outputPorts?: readonly (Entity & PortEntityDto)[];
+			readonly connections?: readonly {
 				readonly id?: string; readonly sourceId?: string; readonly destinationId?: string;
 				readonly component?: { readonly selectedRelationships?: readonly string[] };
-			}>;
+			}[];
 		};
 	};
 }
@@ -70,6 +71,7 @@ interface FlowAnswer {
 /** The processors and ports at every level of a group. One request per group, however much is in it. */
 export async function readContents(client: NiFiClient, rootId: string): Promise<GroupContents> {
 	const groups = await readLevels(client, [rootId]);
+
 	return {
 		items: groups.flatMap(group => group.items),
 		basis: { rootId, groups: groups.map(group => group.basis).sort((one, other) => one.id.localeCompare(other.id)) },
@@ -80,7 +82,9 @@ interface GroupLevel { readonly items: readonly GroupItem[]; readonly children: 
 
 async function readLevels(client: NiFiClient, ids: readonly string[]): Promise<readonly GroupLevel[]> {
 	if (ids.length === 0) return [];
+
 	const level = await mapLimit(ids, MAX_PARALLEL_READS, id => readLevel(client, id));
+
 	return [...level, ...await readLevels(client, level.flatMap(group => group.children))];
 }
 
@@ -89,6 +93,7 @@ async function readLevel(client: NiFiClient, id: string): Promise<GroupLevel> {
 	const { processGroups = [], processors = [], inputPorts = [], outputPorts = [], connections = [] } = processGroupFlow?.flow ?? {};
 	const byId = (kind: ComponentKind, entities: readonly Entity[]): object[] =>
 		[...entities].sort(inOrder).map(entity => entityBasis(kind, entity.id ?? '', entity));
+
 	return {
 		items: [
 			...processors.map(entity => toItem(entity, toProcessor(entity, id))),

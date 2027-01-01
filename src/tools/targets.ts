@@ -19,6 +19,7 @@ export async function componentTarget(client: NiFiClient, reference: string, kin
 export async function placeTarget(client: NiFiClient, group: string, newNames: readonly string[]): Promise<ChangeTarget> {
 	const found = await findComponent(client, group, ['PROCESS_GROUP']);
 	const target = await targetOf(client, found);
+
 	return found.groupId === null ? { ...target, names: [...target.names, ...newNames] } : target;
 }
 
@@ -28,7 +29,9 @@ export async function placeTarget(client: NiFiClient, group: string, newNames: r
  */
 async function targetOf(client: NiFiClient, found: Found): Promise<ChangeTarget> {
 	if (found.groupId === null) return { label: `the whole flow (process group ${quoteName(found.name)})`, names: [found.name, found.id, ...ROOT_NAMES] };
+
 	const groups = (await getGroupFlow(client, found.groupId)).path.slice(1).map(crumb => crumb.name);
 	const what = found.kind === 'FUNNEL' ? `funnel (id ${found.id})` : `${kindName(found.kind)} ${quoteName(found.name)}`;
+
 	return { label: `${what}${groups.length > 0 ? ` in ${quoteName(groups.join(' / '))}` : ''}`, names: [found.name, found.id, ...groups] };
 }

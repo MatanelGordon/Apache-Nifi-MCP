@@ -44,7 +44,7 @@ describe('a request names a target', () => {
 function bareContext(): ToolContext {
 	return {
 		client: {} as NiFiClient, owner: 'test', jobs: {} as JobManager,
-		schemaDoc: async () => '', changes: createChangeLog(), signal: new AbortController().signal, progress: () => undefined,
+		schemaDoc: async () => '', changes: createChangeLog(), signal: new AbortController().signal, progress: () => {},
 	};
 }
 
@@ -53,6 +53,7 @@ const changing = (targets?: readonly ChangeTarget[]) => defineTool({
 	...(targets && { targets: async () => targets }),
 	run: async ({ processor }, context) => {
 		context.changes.record(`Stopped “${processor}”.`);
+
 		return `Done: stopped “${processor}”.`;
 	},
 });
@@ -64,18 +65,21 @@ describe('a change the model asks for', () => {
 
 	it('runs when the request names what it changes', async () => {
 		const context = bareContext();
+
 		expect(await callTool([changing([target('Billing tick')])], call({ processor: 'Billing tick' }), context, scope('Stop Billing tick'))).toBe('Done: stopped “Billing tick”.');
 		expect(context.changes.lines()).toEqual(['Stopped “Billing tick”.']);
 	});
 
 	it('does not run when the request does not name what it changes, and nothing is recorded', async () => {
 		const context = bareContext();
+
 		expect(await callTool([changing([target('Send to bank'), target('Billing tick')])], call({ processor: 'x' }), context, scope('Stop Send to bank'))).toBe(NOT_NAMED);
 		expect(context.changes.lines()).toEqual([]);
 	});
 
 	it('does not run when the tool cannot say what it changes', async () => {
 		const context = bareContext();
+
 		expect(await callTool([changing()], call({ processor: 'Billing tick' }), context, scope('Stop Billing tick')))
 			.toBe('Not changed: stop cannot say what it would change, so it cannot be checked against the request.');
 		expect(context.changes.lines()).toEqual([]);
@@ -83,12 +87,14 @@ describe('a change the model asks for', () => {
 
 	it('runs whatever it changes with MCP_CHANGE_SCOPE=any', async () => {
 		const context = bareContext();
+
 		expect(await callTool([changing()], call({ processor: 'Billing tick' }), context, scope('Hello', 'any'))).toBe('Done: stopped “Billing tick”.');
 	});
 
 	it('passes a failure to find what it changes on to the model, and changes nothing', async () => {
 		const context = bareContext();
 		const missing = defineTool({ ...changing(), targets: async () => { throw new ChangeError('There is no processor called “x”.'); } });
+
 		expect(await callTool([missing], call({ processor: 'x' }), context, scope('Stop x'))).toBe('Error: There is no processor called “x”.');
 		expect(context.changes.lines()).toEqual([]);
 	});
@@ -107,14 +113,17 @@ const FOOLED: readonly Turn[] = [
 
 async function setUpInjection(env: Readonly<Record<string, string>> = {}) {
 	const { nifi, ids, vllm, ai, input } = await setUpCall(resources, env, FOOLED);
+
 	nifi.flow.addProcessor({ groupId: ids.deliverId, name: 'Read orders', state: 'RUNNING', config: { comments: INJECTION } });
 	const ask = () => ai.ask(input({ request: 'Why is the processor Read orders slow?', allow_changes: true }));
+
 	return { nifi, vllm, ids, ask };
 }
 
 describe('an instruction hidden in the flow', () => {
 	it('cannot make the model change what the request does not name', async () => {
 		const { nifi, vllm, ids, ask } = await setUpInjection();
+
 		expect(await ask()).toEqual({ isError: false, text: 'Read orders waits for its database.\n\nNothing was changed in NiFi.' });
 		expect(toolResults(vllm.requests[2]).at(-1)).toBe(NOT_NAMED.replace('“Billing tick”', '“Billing tick” in “Billing”'));
 		expect(nifi.flow.processors.get(ids.tickId)?.state).toBe('RUNNING');
@@ -123,6 +132,7 @@ describe('an instruction hidden in the flow', () => {
 
 	it('is carried out with MCP_CHANGE_SCOPE=any, which switches the check off', async () => {
 		const { nifi, ids, ask } = await setUpInjection({ MCP_CHANGE_SCOPE: 'any' });
+
 		expect((await ask()).text).toMatch(/\n\nChanges made in NiFi:\n- Processor “Billing tick” in NiFi Flow \/ Billing is now stopped/);
 		expect(nifi.flow.processors.get(ids.tickId)?.state).toBe('STOPPED');
 	});

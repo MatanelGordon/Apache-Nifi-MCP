@@ -23,30 +23,40 @@ const PROFILE_ONLY = 'Give a profile name and leave out nifi, user and password.
 /** Keep the original schema without profiles. With profiles, even an empty password counts as one the caller sent. */
 export function loginInput(config: McpConfig) {
 	// Keep unadvertised fields until loginFor can reject a stale profile after a restart.
-	if (!config.profiles.size) return z.looseObject({ nifi: address, user: user.default(''), password: password.default('') });
+	if (config.profiles.size === 0) return z.looseObject({ nifi: address, user: user.default(''), password: password.default('') });
+
 	if (config.mcp.requireProfiles) {
 		// An ordinary object would silently drop a login that the caller sent with the profile.
 		const hint = `Give a profile name. Choose one of: ${[...config.profiles.keys()].join(', ')}.`;
+
 		return z.strictObject({ profile: profile(hint) }, { error: PROFILE_ONLY });
 	}
+
 	return mixed;
 }
 
 export function loginDescription({ profiles, mcp }: McpConfig): string {
-	if (!profiles.size) return 'Give the NiFi address and login with every call.';
+	if (profiles.size === 0) return 'Give the NiFi address and login with every call.';
+
 	const names = [...profiles].map(([name, { label }]) => label ? `${name} (${label})` : name);
 	const alternative = mcp.requireProfiles ? '' : ' Without a profile, give nifi and its login.';
+
 	return `Available profiles: ${names.join(', ')}. ${PROFILE_ONLY}${alternative}`;
 }
 
 /** Resolve the whole login at once. A caller must never be able to send a profile's password to another address. */
 export function loginFor({ profiles, mcp }: McpConfig, input: LoginInput): NiFiLogin | string {
 	if (input.profile !== undefined) {
-		if (!profiles.size) return 'This server has no NiFi profiles. Leave out profile and give the NiFi address and login.';
+		if (profiles.size === 0) return 'This server has no NiFi profiles. Leave out profile and give the NiFi address and login.';
+
 		if (input.nifi !== undefined || input.user !== undefined || input.password !== undefined) return PROFILE_ONLY;
+
 		return profiles.get(input.profile)?.login ?? `Unknown NiFi profile. Choose one of: ${[...profiles.keys()].join(', ')}.`;
 	}
+
 	if (mcp.requireProfiles) return PROFILE_ONLY;
+
 	if (!input.nifi) return 'Give a profile name or the address of NiFi in nifi.';
+
 	return { url: input.nifi, username: input.user ?? '', password: input.password ?? '' };
 }

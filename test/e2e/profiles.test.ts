@@ -14,12 +14,14 @@ describe.each([TARGETS.v1, TARGETS.v2])('NiFi $name', target => {
 
 	beforeAll(async () => {
 		const http = await waitUntilReady(target);
+
 		version = (await http.get('/flow/about')).data.about.version;
 	});
 
 	it('reads an overview through a named profile and refuses a wrong password or an explicit login', async () => {
 		const NIFI_PROFILES_FILE = path.join(resources.tempDir(), 'profiles.json');
 		const login = { url: target.url, username: target.username };
+
 		writeFileSync(NIFI_PROFILES_FILE, JSON.stringify({ profiles: {
 			reader: { ...login, passwordEnv: 'READER_PASSWORD' },
 			wrong: { ...login, passwordEnv: 'WRONG_PASSWORD' },
@@ -34,6 +36,7 @@ describe.each([TARGETS.v1, TARGETS.v2])('NiFi $name', target => {
 
 		const request = 'What is in the flow?';
 		const answer = await ai.ask({ profile: 'reader', request });
+
 		expect(answer.isError).toBe(false);
 		expect(answer.text).toContain('Profile reader: Found:');
 		expect(answer.text).toContain(`NiFi ${version} at ${target.url}, standalone`);
@@ -41,11 +44,13 @@ describe.each([TARGETS.v1, TARGETS.v2])('NiFi $name', target => {
 		expect(answer.text).not.toContain(target.password);
 
 		const refused = await ai.ask({ profile: 'wrong', request });
+
 		expect(refused.isError).toBe(true);
 		expect(refused.text).toMatch(/^Profile wrong: Could not use NiFi \(HTTP 4\d\d\)\. Ask the operator to check the profile username and password\.\n\nNothing was changed in NiFi\.$/);
 		expect(refused.text).not.toContain(wrongPassword);
 
 		const explicit = { nifi: target.url, user: target.username, password: target.password };
+
 		for (const input of [
 			explicit,
 			{ profile: 'reader', nifi: target.url },
@@ -53,11 +58,14 @@ describe.each([TARGETS.v1, TARGETS.v2])('NiFi $name', target => {
 			{ profile: 'reader', password: target.password },
 		]) {
 			const rejected = await ai.ask({ request, ...input });
+
 			expect(rejected.isError).toBe(true);
 			expect(rejected.text).toContain('leave out nifi, user and password');
 			expect(rejected.text).not.toContain(target.password);
 		}
+
 		expect(vllm.requests).toHaveLength(2);
+
 		for (const password of [target.password, wrongPassword]) expect(JSON.stringify(vllm.calls)).not.toContain(password);
 	});
 });
