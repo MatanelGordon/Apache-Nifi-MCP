@@ -19,13 +19,16 @@ export interface Ai {
 /** An AI client with the protocol's own SDK. */
 export async function connectWith(resources: Resources, transport: Transport): Promise<Ai> {
 	const client = new Client({ name: 'test client', version: '1.0.0' });
+
 	await client.connect(transport);
 	resources.defer(() => client.close());
+
 	return {
 		client,
 		async ask(input, options) {
 			const result = await client.callTool({ name: 'nifi', arguments: { ...input } }, undefined, options);
-			const content = result.content as ReadonlyArray<{ readonly type: string; readonly text?: string }>;
+			const content = result.content as readonly { readonly type: string; readonly text?: string }[];
+
 			return { text: content.map(part => part.text ?? '').join('\n'), isError: result.isError === true };
 		},
 	};
@@ -39,9 +42,12 @@ export function testConfig(resources: Resources, env: Readonly<Record<string, st
 /** Without HTTP in between. */
 export async function connectDirectly(resources: Resources, env: Readonly<Record<string, string>>): Promise<Ai & { readonly services: Services }> {
 	const services = createServices(testConfig(resources, env));
+
 	resources.defer(services.close);
 	const [near, far] = InMemoryTransport.createLinkedPair();
+
 	await createMcpServer(services).connect(near);
+
 	return { ...await connectWith(resources, far), services };
 }
 
@@ -51,5 +57,6 @@ export function connectTo(resources: Resources, url: string, options: { readonly
 		...(options.token && { requestInit: { headers: { Authorization: `Bearer ${options.token}` } } }),
 		...(options.fetch && { fetch: options.fetch }),
 	});
-	return connectWith(resources, transport as Transport);
+
+	return connectWith(resources, transport);
 }

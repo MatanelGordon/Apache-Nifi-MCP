@@ -99,7 +99,7 @@ export interface Timing {
 	readonly pollMs: number;
 }
 
-export const TIMING: Timing = { stopMs: 30_000, startMs: 15_000, checkMs: 5_000, pollMs: 500 };
+export const TIMING: Timing = { stopMs: 30_000, startMs: 15_000, checkMs: 5000, pollMs: 500 };
 
 interface DescriptorDto {
 	readonly name?: string;
@@ -108,7 +108,7 @@ interface DescriptorDto {
 	readonly sensitive?: boolean;
 	readonly required?: boolean;
 	readonly dynamic?: boolean;
-	readonly allowableValues?: ReadonlyArray<{ readonly allowableValue?: { readonly value?: string; readonly displayName?: string } }>;
+	readonly allowableValues?: readonly { readonly allowableValue?: { readonly value?: string; readonly displayName?: string } }[];
 }
 
 interface ProcessorDto {
@@ -128,7 +128,7 @@ interface ProcessorDto {
 		/** NiFi 1.x only: NiFi 2 has no event-driven scheduling. */
 		readonly supportsEventDriven?: boolean;
 		readonly executionNodeRestricted?: boolean;
-		readonly relationships?: ReadonlyArray<{ readonly name?: string; readonly description?: string; readonly autoTerminate?: boolean; readonly retry?: boolean }>;
+		readonly relationships?: readonly { readonly name?: string; readonly description?: string; readonly autoTerminate?: boolean; readonly retry?: boolean }[];
 		readonly config?: Partial<Config> & {
 			readonly properties?: Readonly<Record<string, string | null>>;
 			readonly descriptors?: Readonly<Record<string, DescriptorDto | { readonly propertyDescriptor?: DescriptorDto }>>;
@@ -152,10 +152,13 @@ export async function readProcessor(client: NiFiClient, id: string): Promise<Pro
 
 function toSettings(entity: ProcessorDto, id: string): ProcessorSettings {
 	const { component, status } = entity;
+
 	if (!component) throw new ChangeError(`This NiFi user may not view processor ${id}, so its settings cannot be read or changed.`);
+
 	const config = component.config ?? {};
 	const { group, artifact, version } = component.bundle ?? {};
 	const retried = config.retriedRelationships ?? [];
+
 	return {
 		id: entity.id ?? id,
 		name: component.name ?? '',
@@ -196,8 +199,9 @@ function toSettings(entity: ProcessorDto, id: string): ProcessorSettings {
 function toProperties(config: NonNullable<NonNullable<ProcessorDto['component']>['config']>): Property[] {
 	const values = config.properties ?? {};
 	const descriptors = config.descriptors ?? {};
-	const sensitiveDynamic = new Set(config.sensitiveDynamicPropertyNames ?? []);
+	const sensitiveDynamic = new Set(config.sensitiveDynamicPropertyNames);
 	const names = [...new Set([...Object.keys(descriptors), ...Object.keys(values)])];
+
 	return names.map(name => {
 		const descriptor = unwrap(descriptors[name]);
 		const value = values[name] ?? null;
@@ -205,6 +209,7 @@ function toProperties(config: NonNullable<NonNullable<ProcessorDto['component']>
 		const isSensitive = descriptor?.sensitive === true || sensitiveDynamic.has(name);
 		// NiFi shows the default of a property without a value, and a mask for a secret that is set.
 		const isSet = value !== null && (value === MASK || value !== defaultValue);
+
 		return {
 			name,
 			displayName: descriptor?.displayName ?? name,
@@ -221,9 +226,12 @@ function toProperties(config: NonNullable<NonNullable<ProcessorDto['component']>
 /** Some answers wrap each descriptor in an envelope of its own. */
 function unwrap(raw: unknown): DescriptorDto | undefined {
 	if (typeof raw !== 'object' || raw === null) return undefined;
+
 	const inner = (raw as { readonly propertyDescriptor?: unknown }).propertyDescriptor;
-	if (inner === undefined) return raw as DescriptorDto;
-	return typeof inner === 'object' && inner !== null ? inner as DescriptorDto : {};
+
+	if (inner === undefined) return raw;
+
+	return typeof inner === 'object' && inner !== null ? inner : {};
 }
 
 interface DefinitionDto { readonly type?: string; readonly supportsDynamicProperties?: boolean }
@@ -234,13 +242,17 @@ interface DefinitionDto { readonly type?: string; readonly supportsDynamicProper
  */
 export async function supportsDynamicProperties(client: NiFiClient, { type, bundle }: ProcessorSettings): Promise<boolean | null> {
 	if (!bundle) return null;
+
 	const path = `/flow/processor-definition/${segment(bundle.group)}/${segment(bundle.artifact)}/${segment(bundle.version)}/${segment(type)}`;
+
 	try {
 		if ((await getInfo(client)).majorVersion < 2) return await fromManifest(client, type, bundle);
+
 		return (await client.get<DefinitionDto>(path)).supportsDynamicProperties ?? null;
 	} catch (error) {
 		// A type whose extension is missing, or that this NiFi cannot describe.
 		if (error instanceof NiFiError && error.kind === 'not-found') return null;
+
 		throw error;
 	}
 }
@@ -257,19 +269,22 @@ const typeKey = (type: string, { group, artifact, version }: Partial<Bundle>): s
 async function fromManifest(client: NiFiClient, type: string, bundle: Bundle): Promise<boolean | null> {
 	const known = manifests.get(client);
 	const manifest = known ?? readManifest(client);
+
 	if (!known) {
 		manifests.set(client, manifest);
 		manifest.catch(() => manifests.delete(client));
 	}
+
 	return (await manifest).get(typeKey(type, bundle)) ?? null;
 }
 
 async function readManifest(client: NiFiClient): Promise<Manifest> {
 	const { runtimeManifest } = await client.get<{
 		readonly runtimeManifest?: {
-			readonly bundles?: ReadonlyArray<Partial<Bundle> & { readonly componentManifest?: { readonly processors?: readonly DefinitionDto[] } }>;
+			readonly bundles?: readonly (Partial<Bundle> & { readonly componentManifest?: { readonly processors?: readonly DefinitionDto[] } })[];
 		};
 	}>('/flow/runtime-manifest');
+
 	return new Map((runtimeManifest?.bundles ?? []).flatMap(b =>
 		(b.componentManifest?.processors ?? []).map(definition => [typeKey(definition.type ?? '', b), definition.supportsDynamicProperties ?? null] as const)));
 }
@@ -291,31 +306,43 @@ export async function updateProcessor(client: NiFiClient, before: ProcessorSetti
 
 	if (wasRunning) {
 		const stopped = await stop(client, id, timing).catch((error: unknown) => ({ unreadable: describeError(error) }));
+
 		if ('refused' in stopped) return { kind: 'not-stopped', error: stopped.refused };
+
 		if ('unreadable' in stopped) return { kind: 'not-sent', error: stopped.unreadable, restart: await restart() };
+
 		if (!isIdle(stopped)) return { kind: 'busy', threads: stopped.activeThreads, restart: await restart() };
 	}
+
 	let answer: ProcessorDto | null = null;
 	let failure: string | null = null;
+
 	try {
 		answer = await putWithRevision<ProcessorDto>(client, `/processors/${segment(id)}`, { component: { id, config } });
 	} catch (error) {
 		// A refusal changed nothing. An answer that got lost may hide a change all the same.
 		if (error instanceof NiFiError && !mayHaveHappened(error)) return { kind: 'not-sent', error: describeError(error), restart: await restart() };
+
 		failure = describeError(error);
 	}
+
 	const sent = answer;
 	const after = await waitFor(read, now => now.runStatus !== 'Validating', timing.checkMs, timing.pollMs)
 		.catch((error: unknown) => sent?.component ? toSettings(sent, id) : describeError(error));
+
 	if (typeof after === 'string') return { kind: 'unknown', error: failure ?? after, restart: await restart() };
+
 	if (wasRunning && after.validationErrors.length > 0) return { kind: 'sent', after, failure, restart: { kind: 'invalid', problems: after.validationErrors } };
+
 	// NiFi before 2.7 shows a processor that waits until it is valid as stopped, and starts it once it is.
 	if (!wasRunning && after.state === 'RUNNING') return { kind: 'sent', after, failure, restart: WAITS };
+
 	return { kind: 'sent', after, failure, restart: await restart() };
 }
 
 async function setRunState(client: NiFiClient, id: string, state: 'RUNNING' | 'STOPPED'): Promise<void> {
 	const path = `/processors/${segment(id)}`;
+
 	await putWithRevision(client, path, { state }, `${path}/run-status`);
 }
 
@@ -323,8 +350,10 @@ async function setRunState(client: NiFiClient, id: string, state: 'RUNNING' | 'S
 async function stop(client: NiFiClient, id: string, timing: Timing): Promise<ProcessorSettings | { readonly refused: string }> {
 	const read = (): Promise<ProcessorSettings> => readProcessor(client, id);
 	const refusal = await setRunState(client, id, 'STOPPED').then(() => null, describeError);
+
 	// A stop whose answer got lost may have happened all the same.
 	if (refusal !== null && (await read()).state === 'RUNNING') return { refused: refusal };
+
 	return waitFor(read, isIdle, timing.stopMs, timing.pollMs);
 }
 
@@ -332,17 +361,25 @@ async function stop(client: NiFiClient, id: string, timing: Timing): Promise<Pro
 async function startAgain(client: NiFiClient, id: string, timing: Timing): Promise<Restart> {
 	const read = (): Promise<ProcessorSettings> => readProcessor(client, id);
 	const deadline = Date.now() + timing.startMs;
+
 	try {
 		for (;;) {
 			const refusal = await setRunState(client, id, 'RUNNING').then(() => null, (error: unknown) => ({ error }));
+
 			if (refusal === null) break;
+
 			const now = await read();
+
 			// A start whose answer got lost may have happened all the same.
 			if (now.state === 'RUNNING') break;
+
 			if (now.activeThreads === 0 || Date.now() >= deadline) throw refusal.error;
+
 			await sleep(timing.pollMs);
 		}
+
 		const now = await waitFor(read, started => started.runStatus === 'Running', Math.max(0, deadline - Date.now()), timing.pollMs);
+
 		return now.runStatus === 'Running' ? STARTED : { kind: 'not-started', reason: `NiFi still reports it as ${now.runStatus.toLowerCase()}` };
 	} catch (error) {
 		return { kind: 'not-started', reason: describeError(error) };
@@ -352,9 +389,11 @@ async function startAgain(client: NiFiClient, id: string, timing: Timing): Promi
 async function waitFor(read: () => Promise<ProcessorSettings>, isDone: (now: ProcessorSettings) => boolean, timeoutMs: number, pollMs: number): Promise<ProcessorSettings> {
 	const deadline = Date.now() + timeoutMs;
 	let now = await read();
+
 	while (!isDone(now) && Date.now() < deadline) {
 		await sleep(pollMs);
 		now = await read();
 	}
+
 	return now;
 }

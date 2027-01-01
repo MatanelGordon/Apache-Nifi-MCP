@@ -23,6 +23,7 @@ describe('tables', () => {
 
 	it('show the history of a processor in milliseconds', () => {
 		const lines = historyTable([aPoint(Date.UTC(2026, 11, 14, 19, 55), { averageTaskNanos: 2_400_000, taskCount: 7, bytesRead: 2048 })]).split('\n');
+
 		expect(lines[2]).toMatch(/^\| 2026-12-14T19:55 \|.*\| 7 \| 2 \|.*\| 2\.0 KB \|/);
 	});
 });
@@ -34,6 +35,7 @@ describe('the outline of a group', () => {
 			groups: [aGroup({ id: 'inner', name: 'Deliver', running: 2, queuedCount: 5 })], processors: [a],
 			connections: [aConnection({ ...a, type: 'PROCESSOR' }, { ...port, type: 'INPUT_PORT' }, { relationships: ['success'], queuedCount: 3, queuedBytes: 2048, percentUsed: 40 })],
 		}));
+
 		expect(text).toContain('## Process groups\n- Deliver: 2 running');
 		expect(text).toContain('## Processors\n- Read (');
 		// “in” alone would not tell where the arrow goes.
@@ -44,6 +46,7 @@ describe('the outline of a group', () => {
 	it('says when there is nothing, and stays short when there is very much', () => {
 		expect(groupOutline(aFlow())).toContain('This group is empty.');
 		const many = groupOutline(aFlow({ processors: Array.from({ length: 250 }, (_, i) => aProcessor({ id: `p${i}`, name: `P${i}` })) }));
+
 		expect(many).toContain('- and 50 more');
 		expect(many).not.toContain('P200 ');
 	});
@@ -51,6 +54,7 @@ describe('the outline of a group', () => {
 	it('names remote process groups and whether they send', () => {
 		const remote = (id: string, transmitting: boolean) => ({ id, readable: true, name: `Remote ${id}`, position: { x: 0, y: 0 }, targetUri: `https://${id}:8443/nifi`, transmitting });
 		const text = groupOutline(aFlow({ remoteGroups: [remote('a', true), remote('b', false)] }));
+
 		expect(text).toContain('## Remote process groups\n- Remote a: https://a:8443/nifi, transmitting\n- Remote b: https://b:8443/nifi, not transmitting');
 	});
 });
@@ -62,6 +66,7 @@ describe('the details of a connection', () => {
 
 	it('say what limits the queue, when FlowFiles expire and how they are balanced', () => {
 		const text = details({ queuedCount: 4, queuedBytes: 1024, percentUsed: 10, expiration: '5 min', loadBalance: { strategy: 'PARTITION_BY_ATTRIBUTE', partitionAttribute: 'customer', compression: null, status: 'LOAD_BALANCE_ACTIVE' } });
+
 		expect(text).toContain('# Connection Read --success--> Write\n');
 		expect(text).toContain('Queue: 4 FlowFiles (1.0 KB), 10% of the limit\nLimits: 10000 FlowFiles or 1 GB.');
 		expect(text).toContain('FlowFiles expire: after 5 min\nLoad balancing: PARTITION_BY_ATTRIBUTE, by customer, LOAD_BALANCE_ACTIVE');
@@ -70,6 +75,7 @@ describe('the details of a connection', () => {
 
 	it('say what is not known or not set', () => {
 		const text = details({ backPressureCount: null, backPressureSize: null, expiration: '0 sec', loadBalance: { strategy: 'ROUND_ROBIN', partitionAttribute: null, compression: null, status: null } });
+
 		expect(text).toContain('Limits: unknown.');
 		expect(text).toContain('FlowFiles expire: never\nLoad balancing: ROUND_ROBIN');
 		expect(details({ loadBalance: { strategy: 'DO_NOT_LOAD_BALANCE', partitionAttribute: null, compression: null, status: null } })).toContain('Load balancing: off');
@@ -85,6 +91,7 @@ describe('the details of a processor', () => {
 		});
 		const next = aProcessor({ id: 'b', name: 'Store' });
 		const text = processorDetails(p, 'NiFi Flow / Deliver', aFlow({ processors: [p, next], connections: [aConnection({ ...p, type: 'PROCESSOR' }, { ...next, type: 'PROCESSOR' }, { relationships: ['done'] })] }));
+
 		expect(text).toContain('## Problems\n- URL is required');
 		expect(text).toContain('## Relationships\n- done: to Store\n- failure: auto-terminated\n- retry: not connected');
 		expect(text).toContain('## Properties\n- URL = http://x\n- Password = ********');
@@ -97,6 +104,7 @@ describe('the details of a processor', () => {
 
 	it('say when it runs with several tasks on the primary node only', () => {
 		const p = aProcessor({ id: 'a', name: 'List', concurrentTasks: 4, execution: 'PRIMARY_NODE' });
+
 		expect(processorDetails(p, 'NiFi Flow', aFlow({ processors: [p] }))).toContain('4 concurrent tasks, run duration 0 ms, primary node only');
 	});
 });
@@ -104,13 +112,16 @@ describe('the details of a processor', () => {
 describe('events and messages', () => {
 	it('fit on one line each', () => {
 		const line = eventLine(anEvent({ eventId: 1, time: Date.UTC(2026, 0, 2), type: 'FORK', componentName: 'Split', flowFileUuid: 'u-1', sizeBytes: 2048, relationship: 'ok', details: null, childUuids: ['1', '2', '3', '4', '5', '6'], parentUuids: [] }));
+
 		expect(line).toBe('2026-01-02T00:00:00.000Z · FORK · at Split · FlowFile u-1 · 2.0 KB · to ok · children 1, 2, 3, 4, 5, …');
 		expect(eventLine(anEvent({ eventId: 1, time: null, type: null, componentName: null, componentId: null }))).toContain('unknown time · UNKNOWN · at unknown');
 		const joined = eventLine(anEvent({ eventId: 2, time: 0, type: 'JOIN', componentName: null, componentId: 'c-1', flowFileUuid: 'u-2', sizeBytes: null, relationship: null, details: 'merged', childUuids: [], parentUuids: ['1', '2', '3', '4', '5', '6', '7'] }));
+
 		expect(joined).toBe('1970-01-01T00:00:00.000Z · JOIN · at c-1 · FlowFile u-2 · merged · parents 1, 2, 3, 4, 5, …');
 		expect(eventLine(anEvent({ eventId: 3, time: 0, childUuids: ['1'], parentUuids: ['2'] }))).toContain('children 1 · parents 2');
 		const bulletin = { id: 1, time: '19:55:14 UTC', level: 'ERROR', message: `a\nb ${'x'.repeat(700)}`, sourceName: null, sourceId: null, groupId: null, nodeAddress: 'node-1' };
-		const message = bulletinLine(bulletin as Parameters<typeof bulletinLine>[0]);
+		const message = bulletinLine(bulletin);
+
 		expect(message).toMatch(/^19:55:14 UTC ERROR NiFi on node-1: a b x+…$/);
 	});
 });
@@ -126,6 +137,7 @@ describe('the report of an analysis', () => {
 			processors: [{ ...component, status: 'Running', concurrentTasks: 1, tasks: 285, averageTaskMs: 1000, load: 0.95, inCount: 0, outCount: 0, bytesRead: 0, bytesWritten: 0, averageLineageMs: 0 }],
 			issues: [{ step: 'metrics', component: 'Audit', message: 'No access' }],
 		});
+
 		expect(text).toContain('# Analysis of Deliver\nanalysis_id analysis-1');
 		expect(text).toContain('1. [critical] Slow is busy\n   95%\n   Try: Add tasks\n   NiFi Flow / Deliver · id p');
 		expect(text).toContain('| Slow | InvokeHTTP | 95% | 1000.0 | 285 | 1 |');
@@ -139,6 +151,7 @@ describe('the report of an analysis', () => {
 
 	it('names the flow when the group has no name, and the step when no component could be read', () => {
 		const text = report('x', { ...base, info: {}, issues: [{ step: 'provenance', component: null, message: 'Timed out' }] });
+
 		expect(text).toContain('# Analysis of the flow\nanalysis_id x');
 		expect(text).toContain('## Could not be read\n- provenance: Timed out');
 	});

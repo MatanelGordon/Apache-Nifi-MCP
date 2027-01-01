@@ -49,7 +49,7 @@ export interface SystemSnapshot {
 export interface SystemDiagnostics {
 	readonly total: SystemSnapshot;
 	/** Empty on a standalone NiFi. */
-	readonly nodes: ReadonlyArray<NodeRef & { readonly snapshot: SystemSnapshot }>;
+	readonly nodes: readonly (NodeRef & { readonly snapshot: SystemSnapshot })[];
 }
 
 /** One measure of a status history, as NiFi describes it. */
@@ -69,7 +69,7 @@ export interface MetricHistory {
 	/** Oldest first. On a cluster, all nodes together. */
 	readonly total: readonly Reading[];
 	/** Empty on a standalone NiFi. */
-	readonly nodes: ReadonlyArray<NodeRef & { readonly readings: readonly Reading[] }>;
+	readonly nodes: readonly (NodeRef & { readonly readings: readonly Reading[] })[];
 }
 
 /** The components NiFi keeps a status history for, by the word in their address. */
@@ -82,15 +82,18 @@ type Json = Readonly<Record<string, unknown>>;
 export async function getClusterNodes(client: NiFiClient, options?: ReadOptions): Promise<ClusterNode[] | null> {
 	try {
 		const answer = await client.get<unknown>('/controller/cluster', options);
+
 		return objects(objectOr(objectOr(answer)?.cluster)?.nodes).map(toClusterNode);
 	} catch (error) {
 		if (error instanceof NiFiError && error.kind === 'not-found') return null;
+
 		throw error;
 	}
 }
 
 export async function getThreadPools(client: NiFiClient, options?: ReadOptions): Promise<ThreadPools> {
 	const config = objectOr(objectOr(await client.get<unknown>('/controller/config', options))?.component);
+
 	// NiFi 2 has no event driven pool.
 	return { timerDriven: numberOr(config?.maxTimerDrivenThreadCount, null), eventDriven: numberOr(config?.maxEventDrivenThreadCount, null) };
 }
@@ -98,6 +101,7 @@ export async function getThreadPools(client: NiFiClient, options?: ReadOptions):
 export async function getSystemDiagnostics(client: NiFiClient, options?: ReadOptions): Promise<SystemDiagnostics> {
 	const answer = await client.get<unknown>('/system-diagnostics', { ...options, query: { nodewise: true } });
 	const diagnostics = objectOr(objectOr(answer)?.systemDiagnostics);
+
 	return {
 		total: toSystemSnapshot(objectOr(diagnostics?.aggregateSnapshot)),
 		nodes: objects(diagnostics?.nodeSnapshots).map(node => ({ ...toNodeRef(node), snapshot: toSystemSnapshot(objectOr(node.snapshot)) })),
@@ -138,6 +142,7 @@ function toSystemSnapshot(snapshot: Json | undefined): SystemSnapshot {
 		kind, name: named ? textOr(usage.identifier, null) : null, usedBytes: numberOr(usage.usedSpaceBytes, 0), totalBytes: numberOr(usage.totalSpaceBytes, 0),
 	});
 	const flowFiles = objectOr(snapshot?.flowFileRepositoryStorageUsage);
+
 	return {
 		heapUsedBytes: numberOr(snapshot?.usedHeapBytes, 0),
 		heapMaxBytes: heapMax > 0 ? heapMax : null,
@@ -156,9 +161,11 @@ function toSystemSnapshot(snapshot: Json | undefined): SystemSnapshot {
 function toMetricHistory(answer: unknown): MetricHistory {
 	const history = objectOr(objectOr(answer)?.statusHistory);
 	const details = Object.entries(objectOr(history?.componentDetails) ?? {}).flatMap(([key, value]) => typeof value === 'string' ? [[key, value] as const] : []);
+
 	return {
 		fields: objects(history?.fieldDescriptors).flatMap(descriptor => {
 			const field = textOr(descriptor.field, '');
+
 			return field ? [{ field, label: textOr(descriptor.label, field), formatter: textOr(descriptor.formatter, 'COUNT') }] : [];
 		}),
 		details: Object.fromEntries(details),
@@ -172,18 +179,21 @@ function toReadings(snapshots: unknown): Reading[] {
 		.flatMap(snapshot => {
 			const timestamp = numberOr(snapshot.timestamp, null);
 			const metrics = Object.entries(objectOr(snapshot.statusMetrics) ?? {}).flatMap(([name, value]) => isNumber(value) ? [[name, value] as const] : []);
+
 			return timestamp === null ? [] : [{ timestamp, metrics: Object.fromEntries(metrics) }];
 		})
 		.sort((a, b) => a.timestamp - b.timestamp);
 }
 
 function objectOr(value: unknown): Json | undefined {
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- The preceding checks establish a non-array object and keep its values unknown.
 	return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Json : undefined;
 }
 
 function objects(value: unknown): Json[] {
 	return Array.isArray(value) ? value.flatMap((item: unknown): Json[] => {
 		const object = objectOr(item);
+
 		return object ? [object] : [];
 	}) : [];
 }

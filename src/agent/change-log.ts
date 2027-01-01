@@ -10,6 +10,7 @@ export interface ChangeLog {
 
 export function createChangeLog(): ChangeLog {
 	let recorded: readonly string[] = [];
+
 	return {
 		record(line) {
 			recorded = [...recorded, line];
