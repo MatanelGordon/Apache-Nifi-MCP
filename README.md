@@ -144,6 +144,10 @@ If you allow the tool permanently (in Claude Code: “Yes, and don't ask again�
 
 Even with `allow_changes`, the model changes only what the request names. Before each change the server checks, in code, that the request mentions the component by its name or id, or a process group that contains it. A parameter counts when the request names it or its context. To act on the whole flow, the request says `root`, `whole flow`, `entire flow` or `everything`. Something new at the top level, such as “create a group Archive”, may be named by its own name, and a flow imported there from the registry by the name of the flow. Anything else is refused, and the model says in its answer what else would need changing. So an instruction hidden in flow data cannot change a component the request did not mention. `MCP_CHANGE_SCOPE=any` switches this check off.
 
+`MCP_DECISION_LAYER=on` adds a second look at what a change means ([ADR-0008](.adr/0008-decision-layer.md)). The check of names above cannot tell a stop from a start, or notice a value nobody asked for. With the decision layer on, the server asks the model one short question before each important change: does this call do exactly what the request asked, and nothing more? It sees only the request, the call and the names of what it would affect, never text read from the flow. Only after a Y does the change run. The checked tools are `set_state`, `update_processor_settings`, `set_parameters`, `change_group_version`, `connect` and `import_flow`.
+
+After an N the change is not made, and the model may propose another one, which is checked as well. When three of its steps had a refused change (`MCP_DECISION_MAX_ROUNDS`), the call ends with an error that says what was refused. The list of changes still names everything that was changed before. When the model gives no usable Y or N, asked twice, the change is not made either and the call ends with an error. The model decides about its own calls, so it can be wrong in both directions: [measure it](#the-decision-layer) with your model before you rely on it.
+
 To make sure nothing is ever changed, set `MCP_READ_ONLY=true`. Then the model never gets the change tools, whatever the call says.
 
 NiFi's own permissions apply as well: the server acts as the user of the call.
@@ -170,6 +174,8 @@ All are environment variables. Only `VLLM_URL` is required, and Docker Compose s
 | `MCP_AUTH_TOKEN` | | A token of at least 16 characters. AI clients then send `Authorization: Bearer <token>` with every request. Only over HTTP |
 | `MCP_READ_ONLY` | `false` | `true`: the model can never change NiFi, whatever the AI client asks |
 | `MCP_CHANGE_SCOPE` | `named` | `named`: a change may touch only what the request names (see [Who decides about changes](#who-decides-about-changes)). `any`: no such check |
+| `MCP_DECISION_LAYER` | `off` | `on`: the model is asked Y or N before each important change, and only a Y lets it through (see [Who decides about changes](#who-decides-about-changes)). Costs one short question for each of these changes |
+| `MCP_DECISION_MAX_ROUNDS` | `3` | With the decision layer: how many steps of one request may have a refused change before the request fails, 1 to 10 |
 | `NIFI_MCP_PORT` | `3001` | With Docker Compose: the port on this computer |
 | `PORT`, `HOST` | `3001`, `127.0.0.1` | Without Docker: where the server listens. The image listens on `0.0.0.0` inside its container |
 | `NIFI_VERIFY_TLS` | `false`, or `true` with `NIFI_CA_FILE` | Check the certificate of NiFi |
@@ -237,6 +243,8 @@ vLLM and its model have to be there as well. The server talks to your NiFi and t
 | “The model server … has no /chat/completions (HTTP 404)” | `VLLM_URL` has to end in `/v1` |
 | “The model server … refused access (HTTP 401)” | `VLLM_TOKEN` is missing or is not the `--api-key` of vLLM |
 | “The model server … refused the request (HTTP 400)” about tool choice | Start vLLM with `--enable-auto-tool-choice` and a `--tool-call-parser` |
+| “gave no usable Y or N” | `MCP_DECISION_LAYER` is on, and the model writes something else, or uses up its tokens on thinking. Switch thinking off for it in the model server, or use another model |
+| “the decision layer refused it 3 times” | The model kept proposing a change that it did not find in the request. Say exactly what should change, and to what |
 | “took longer than … and was stopped” | Ask for less at a time, or raise `AGENT_TIMEOUT_SECONDS` |
 | “Send the token of MCP_AUTH_TOKEN” | The AI client has to send `Authorization: Bearer <token>` |
 | Answers that miss the point, or tools called wrongly | The model is too weak for tool calling, or its context too short. Try a larger model, or more `--max-model-len` |
@@ -288,6 +296,17 @@ Without `MODELS_VLLM_URL` it is skipped, and `pnpm test` never runs it. `MODELS_
 
 With OpenRouter it costs money. It stops when the key has spent `MODELS_BUDGET` dollars in total (`0.5`), and prints what the run cost. An endpoint that reports no cost, such as vLLM, gets the token counts instead. Every call is kept in `data/models`. Read them too: a model can pass every check and still explain something badly.
 
+### The decision layer
+
+How often a model decides rightly is measured without NiFi. `scripts/decision-cases.json` has requests with a tool call each, half of them right and half wrong: the wrong component, the opposite direction, an extra parameter or an extra action. The model gets the question the server would ask, at the endpoint of `VLLM_URL`, `VLLM_TOKEN` and `VLLM_MODEL`:
+
+```bash
+VLLM_URL=http://localhost:8000/v1 VLLM_MODEL=Qwen/Qwen3-32B pnpm eval:decision            # right answers of each kind
+VLLM_URL=http://localhost:8000/v1 VLLM_MODEL=Qwen/Qwen3-32B pnpm eval:decision --verbose  # and every case with its answer
+```
+
+A false accept is a wrong change that would have been made. A false reject is a right one that would have been refused. Add cases of your own, or give the path of another file.
+
 ### A newer NiFi Analyzer
 
 ```bash
@@ -305,6 +324,7 @@ pnpm install && pnpm test && git commit -am "chore: update NiFi Analyzer"
 | `src/server` | The web server |
 | `nifi-analyzer` | NiFi Analyzer: NiFi client, analyses, sign-in |
 | `test/models` | The test with a real model |
+| `scripts` | Saving the image to a file, and measuring the decision layer |
 | `.adr` | Decisions, and why they were made |
 
 ## License
