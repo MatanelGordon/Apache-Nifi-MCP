@@ -58,11 +58,16 @@ export class ContextLengthError extends LlmError {
 /** HTTP 400 or 422: the server does not take the request as it is. */
 class BadRequestError extends LlmError {
 	override readonly name = 'BadRequestError';
-	readonly body: string;
+	/** Private, so that a log of the error does not show what the server said. */
+	readonly #body: string;
 
 	constructor(message: string, body: string) {
 		super(message);
-		this.body = body;
+		this.#body = body;
+	}
+
+	get body(): string {
+		return this.#body;
 	}
 }
 
@@ -85,6 +90,10 @@ export interface LlmOptions {
 	readonly token?: string | undefined;
 	/** The first model the server lists, when left out. */
 	readonly model?: string | undefined;
+	/** Sent with every request. What the server sets itself wins (ADR-0013). */
+	readonly extraHeaders?: Readonly<Record<string, string>>;
+	/** Fields of every chat request. What the server sets itself wins, and for `decide` also `decisions.body`. */
+	readonly extraBody?: Readonly<Record<string, unknown>>;
 	readonly temperature?: number;
 	/** For one request. A long answer of a large model can take minutes. */
 	readonly timeoutMs?: number;
@@ -104,6 +113,8 @@ const REFUSED = new Set([400, 422]);
 // A bad setting can also mention max_model_len. Only a length refusal calls for a smaller prompt.
 const CONTEXT_LENGTH = /maximum context length|context[_ ]length[_ ]exceeded|(?:longer than|exceeds?) (?:the )?(?:maximum model length|max_model_len)/i;
 const NEVER = new AbortController().signal;
+/** An answer may repeat what was sent, in a spelling or cut off where no search for the values would find them. */
+const WITHHELD = ' Its own words are left out, because VLLM_EXTRA_HEADERS or VLLM_EXTRA_BODY is set and they could repeat a value. Its log has them.';
 
 const completion = z.object({
 	choices: z.array(z.object({
@@ -134,7 +145,10 @@ export function createLlm(options: LlmOptions): Llm {
 	const address = withoutLogin(options.url.trim().replace(/\/+$/, ''));
 	const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 	const retryDelays = options.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
+	const { extraHeaders = {}, extraBody = {} } = options;
+	const hasAdditions = Object.keys(extraHeaders).length > 0 || Object.keys(extraBody).length > 0;
 	const headers = {
+		...extraHeaders,
 		'content-type': 'application/json',
 		accept: 'application/json',
 		...(options.token && { authorization: `Bearer ${options.token}` }),
@@ -150,7 +164,9 @@ export function createLlm(options: LlmOptions): Llm {
 		try {
 			response = await fetch(`${address}${path}`, {
 				method: body ? 'POST' : 'GET', headers, signal: AbortSignal.any([signal, timeUp]),
-				...(body && { body: JSON.stringify(body) }),
+				...(body && { body: JSON.stringify({ ...extraBody, ...body }) }),
+				// fetch would take the added headers and fields along to wherever a redirect points.
+				...(hasAdditions && { redirect: 'manual' as const }),
 			});
 		} catch (error) {
 			if (signal.aborted) throw signal.reason;
@@ -170,10 +186,15 @@ export function createLlm(options: LlmOptions): Llm {
 			}
 		}
 
-		const said = quoted(text);
+		if (hasAdditions && response.status >= 300 && response.status < 400) {
+			return { kind: 'fail', error: failure(`The model server at ${address} answered with a redirect (HTTP ${response.status}). It is not followed while VLLM_EXTRA_HEADERS or VLLM_EXTRA_BODY is set. Set VLLM_URL to the final address.`) };
+		}
+
+		const said = hasAdditions ? '' : quoted(text);
+		const withheld = hasAdditions ? WITHHELD : '';
 
 		if (response.status === 429 || response.status >= 500) {
-			return { kind: 'retry', error: failure(`The model server at ${address} answered HTTP ${response.status}${said}.`), retryAfterMs: retryAfter(response.headers.get('retry-after')) };
+			return { kind: 'retry', error: failure(`The model server at ${address} answered HTTP ${response.status}${said}.${withheld}`), retryAfterMs: retryAfter(response.headers.get('retry-after')) };
 		}
 
 		if (UNAUTHORIZED.has(response.status)) {
@@ -181,10 +202,10 @@ export function createLlm(options: LlmOptions): Llm {
 		}
 
 		if (response.status === 404) {
-			return { kind: 'fail', error: failure(`The model server at ${address} has no ${path} (HTTP 404)${said}. VLLM_URL usually ends in /v1, such as http://vllm:8000/v1.`) };
+			return { kind: 'fail', error: failure(`The model server at ${address} has no ${path} (HTTP 404)${said}. VLLM_URL usually ends in /v1, such as http://vllm:8000/v1.${withheld}`) };
 		}
 
-		const refusal = safe(`The model server at ${address} refused the request (HTTP ${response.status})${said}.`);
+		const refusal = safe(`The model server at ${address} refused the request (HTTP ${response.status})${said}.${withheld}`);
 
 		if (path === '/chat/completions' && response.status === 400 && CONTEXT_LENGTH.test(text)) {
 			return { kind: 'fail', error: new ContextLengthError(`${refusal} Ask for less at a time or increase the model's context length.`) };
@@ -251,7 +272,10 @@ export function createLlm(options: LlmOptions): Llm {
 		}
 	}
 
-	const askYesNo = createDecisionRequest(options.decisions ?? DEFAULT_DECISION_REQUEST, askOnce);
+	const asked = options.decisions ?? DEFAULT_DECISION_REQUEST;
+	// As fields of the operator, the decision layer neither replaces them with its own nor gives them up.
+	const decisions = { ...asked, body: { ...extraBody, ...asked.body } };
+	const askYesNo = createDecisionRequest(decisions, askOnce);
 
 	return {
 		address,

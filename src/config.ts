@@ -4,6 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import type { DecisionSettings } from './agent/decision.js';
 import { DEFAULT_DECISION_REQUEST, RESERVED_FIELDS, type DecisionRequestSettings } from './agent/decision-request.js';
+import { parseExtraBody, parseExtraHeaders, type Parsed } from './agent/request-extras.js';
 import { CHANGE_SCOPES, type ChangeScope } from './agent/scope.js';
 import { loadProfiles, type Profile } from './profiles.js';
 
@@ -42,6 +43,17 @@ const requestBody = z.string().transform((text, context): Readonly<Record<string
 	return reserved.length > 0 ? refuse(`must not contain ${reserved.join(', ')}. The server sets that itself, and MCP_DECISION_MAX_TOKENS the number of tokens`) : parsed.data;
 });
 
+/** A setting that `parse` reads, or whose problem it names. */
+const checked = <T>(parse: (text: string) => Parsed<T>) => z.string().transform((text, context): T => {
+	const parsed = parse(text);
+
+	if ('value' in parsed) return parsed.value;
+
+	context.addIssue({ code: 'custom', message: parsed.problem });
+
+	return z.NEVER;
+});
+
 function parseJson(text: string): unknown {
 	try {
 		return JSON.parse(text);
@@ -59,6 +71,8 @@ const current = z.object({
 	}).refine(url => !new URL(url).username && !new URL(url).password, 'must not contain a login. Put the token into VLLM_TOKEN.'),
 	VLLM_TOKEN: z.string().trim().optional(),
 	VLLM_MODEL: z.string().trim().optional(),
+	VLLM_EXTRA_HEADERS: checked(parseExtraHeaders).default({}),
+	VLLM_EXTRA_BODY: checked(parseExtraBody).default({}),
 	AGENT_MAX_STEPS: z.coerce.number().int().min(1).max(MAX_STEPS).default(30),
 	// Leave room for the longest plain ASCII request. The loop checks the actual size in every language.
 	AGENT_CONTEXT_TOKENS: z.coerce.number().int().min(4096, 'must be at least 4096 to fit the instructions, request and final question').default(16_384),
@@ -103,6 +117,8 @@ export interface McpConfig {
 	readonly nifi: { readonly verifyTls: boolean; readonly caFile: string | undefined; readonly localhostAddress: string | undefined };
 	readonly vllm: {
 		readonly url: string; readonly token: string | undefined; readonly model: string | undefined;
+		/** Added by the operator to every request, and to the body of every chat request. Values can be secrets. */
+		readonly extraHeaders: Readonly<Record<string, string>>; readonly extraBody: Readonly<Record<string, unknown>>;
 		/** How the decision layer asks, also for `pnpm eval:decision` with the layer off. */
 		readonly decisions: DecisionRequestSettings;
 	};
@@ -142,7 +158,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
 		trustProxy: base.trustProxy,
 		profiles: own.NIFI_PROFILES_FILE ? loadProfiles(own.NIFI_PROFILES_FILE, env) : new Map(),
 		nifi: { verifyTls: base.nifi.verifyTls, caFile: base.nifi.caFile, localhostAddress: base.nifi.localhostAddress },
-		vllm: { url: own.VLLM_URL, token: own.VLLM_TOKEN, model: own.VLLM_MODEL, decisions: { maxTokens: own.MCP_DECISION_MAX_TOKENS, body: own.MCP_DECISION_REQUEST_BODY } },
+		vllm: { url: own.VLLM_URL, token: own.VLLM_TOKEN, model: own.VLLM_MODEL, extraHeaders: own.VLLM_EXTRA_HEADERS, extraBody: own.VLLM_EXTRA_BODY, decisions: { maxTokens: own.MCP_DECISION_MAX_TOKENS, body: own.MCP_DECISION_REQUEST_BODY } },
 		agent: { maxSteps: own.AGENT_MAX_STEPS, contextTokens: own.AGENT_CONTEXT_TOKENS, timeoutMs: own.AGENT_TIMEOUT_SECONDS * 1000 },
 		mcp: {
 			authToken: own.MCP_AUTH_TOKEN,

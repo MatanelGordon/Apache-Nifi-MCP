@@ -302,6 +302,8 @@ All are environment variables. `VLLM_URL` is required, and Docker Compose sets i
 | `VLLM_URL` | `http://host.docker.internal:8000/v1` with Docker Compose. Required otherwise | The OpenAI-compatible API of vLLM, ending in `/v1`. `http://` or `https://`, without a login in it |
 | `VLLM_TOKEN` | | The `--api-key` of vLLM, sent as `Authorization: Bearer` |
 | `VLLM_MODEL` | The first model vLLM serves | The model to use |
+| `VLLM_EXTRA_HEADERS` | | [Headers of your own](#your-own-headers-and-fields-for-the-model-server) on every request to the model server, as a JSON object such as `{"x-tenant":"example-team"}` |
+| `VLLM_EXTRA_BODY` | | [Fields of your own](#your-own-headers-and-fields-for-the-model-server) in the body of every chat request, as a JSON object such as `{"chat_template_kwargs":{"enable_thinking":false}}` |
 | `AGENT_MAX_STEPS` | `30` | Rounds of tool calls for one request, 1 to 200. Then the server asks for a [final answer](#long-requests) with what is known and what is left undone |
 | `AGENT_CONTEXT_TOKENS` | `16384` | Budget for the [messages sent to the model](#long-requests), in tokens. A whole number of at least 4096. The limit applies even when unset. Raise it for a larger model context. The server estimates one token per two UTF-8 bytes. Leave room below `--max-model-len` for the tool descriptions, the answer and errors in the estimate |
 | `AGENT_TIMEOUT_SECONDS` | `600` | The longest time one call may take, up to 86400. Then it stops and says so |
@@ -331,6 +333,47 @@ All are environment variables. `VLLM_URL` is required, and Docker Compose sets i
 Settings that are on or off take `true`, `false`, `1`, `0`, `yes`, `no`, `on` or `off`. A wrong value stops the server at start, with a message that names it. `MCP_TOKEN` of earlier versions is refused: set `MCP_AUTH_TOKEN` instead.
 
 The server itself speaks plain HTTP. If others reach it over a network, publish the port to them, put it behind a proxy with HTTPS, and set `MCP_AUTH_TOKEN` and `TRUST_PROXY=true`. The endpoint refuses requests from browsers. With neither profiles nor a token, the server warns if it listens outside the loopback interface. Inside Docker it listens on `0.0.0.0`. The default Compose file publishes the port on `127.0.0.1` only. The same token rule for profiles applies in both cases.
+
+## Your own headers and fields for the model server
+
+For a proxy in front of the model server that routes by a header, or a server that takes a field of its own. Both settings are empty by default, and then nothing changes.
+
+| Variable | Added to |
+|---|---|
+| `VLLM_EXTRA_HEADERS` | Every request to the model server, also the one that lists its models |
+| `VLLM_EXTRA_BODY` | The body of every chat request: those of the agent, the questions of the [decision layer](#who-decides-about-changes), and `pnpm eval:decision` |
+
+With Docker Compose, put them into `.env`, each on one line and in single quotes:
+
+```bash
+VLLM_EXTRA_HEADERS='{"x-tenant":"example-team","x-route":"example-pool"}'
+VLLM_EXTRA_BODY='{"chat_template_kwargs":{"enable_thinking":false}}'
+```
+
+Then run `docker compose up -d --force-recreate`. The stdio program in the container, `docker exec -i nifi-mcp nifi-mcp`, has the same settings.
+
+Without Docker, give them to the program that your AI client starts:
+
+```bash
+pnpm build
+claude mcp add nifi --env VLLM_URL=http://localhost:8000/v1 --env 'VLLM_EXTRA_HEADERS={"x-tenant":"example-team"}' -- node "$PWD/dist/app/mcp/stdio.js"
+```
+
+**What cannot be set**, because the server sets it itself:
+
+- Headers: `Authorization`, `Content-Length`, `Host`, `Content-Type`, `Accept`, and those of the connection (`Connection`, `Keep-Alive`, `Proxy-Connection`, `TE`, `Trailer`, `Transfer-Encoding`, `Upgrade`, `Expect`). For the API key of the model server set `VLLM_TOKEN`, which is sent as `Authorization: Bearer`.
+- Fields: `model`, `messages`, `temperature`, `tools`, `tool_choice`, `functions`, `function_call`, `stream`, `stream_options`, `max_tokens`, `max_completion_tokens`, `n`, `logprobs`, `top_logprobs`.
+
+**Form and size.** Headers: at most 32, in at most 16384 characters, with text values of 1 to 4096 printable ASCII characters, without a line break and without a space at either end. Body: a JSON object of at most 65536 characters and 16 levels, without the keys `__proto__`, `constructor` and `prototype`. A setting that breaks a rule stops the server at start, with a message that names the setting and never quotes a value.
+
+**Fields are replaced, not merged.** A field of `VLLM_EXTRA_BODY` takes the place of the field with the same name that the decision layer would send, as a whole. So if you set `chat_template_kwargs` and the model thinks, keep `"enable_thinking": false` in it, or its decisions take longer. `MCP_DECISION_REQUEST_BODY` takes the place of both, for the questions of the decision layer only. Neither is left out when the server refuses a request.
+
+**While either setting is used:**
+
+- Errors give the HTTP status but not the words of the model server, which could repeat a value. Look into its log, or that of the proxy.
+- A redirect is not followed, because it would take your headers and fields to another address. Set `VLLM_URL` to the final address.
+
+**Secrets.** This server does not log the values or put them into its errors. The log of the decision layer names the fields it sends, without their values. What the model writes is passed on as it is, and a chat template can show it body fields, so put a secret into a header, never into the body. Anyone who may use Docker can read the variables of a container with `docker inspect`. Without `https://` in `VLLM_URL`, headers travel in clear text.
 
 ## The tools of the model
 
@@ -386,6 +429,8 @@ vLLM and its model have to be there as well. The server talks to your NiFi and t
 | “did not accept this username and password” | Use the login of NiFi's own sign-in page. Certificates and single sign-on are not supported |
 | “Could not reach the model server” | vLLM is not running, or `VLLM_URL` is wrong. From inside the container, `localhost` is the container: use `host.docker.internal` or the name of the vLLM server |
 | “The model server … has no /chat/completions (HTTP 404)” | `VLLM_URL` has to end in `/v1` |
+| “answered with a redirect” | With [headers or fields of your own](#your-own-headers-and-fields-for-the-model-server), a redirect is not followed. Set `VLLM_URL` to the final address |
+| “Its own words are left out” | The reason is in the log of the model server, or of the proxy in front of it |
 | “The model server … refused access (HTTP 401)” | `VLLM_TOKEN` is missing or is not the `--api-key` of vLLM |
 | “The model server … refused the request (HTTP 400)” about tool choice | Start vLLM with `--enable-auto-tool-choice` and a `--tool-call-parser` |
 | “gave no usable Y or N” | `MCP_DECISION_LAYER` is on, and the model writes something else, or thinks until its tokens run out. See [Which server needs what](#which-server-needs-what), or use another model |
