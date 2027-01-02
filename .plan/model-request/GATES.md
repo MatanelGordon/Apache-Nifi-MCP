@@ -23,3 +23,15 @@ them up and its own defaults do not replace them.
 - [x] The analyzer submodule and the files of ADR 0011 and 0012 are untouched.
       CHECK: git diff --quiet origin/main -- nifi-analyzer .gitmodules && test -z "$(git diff --name-only origin/main -- '.adr/0011*' '.adr/0012*')"
       EVIDENCE: 2027-01-02, No difference from origin/main.
+
+## Review fixes (PR #9, review 6590678892)
+
+- [x] `response_format`, a managed `Content-Encoding`, a name given twice and an unsafe whole number stop the start, over HTTP settings and the stdio program, without quoting a value.
+      CHECK: pnpm exec vitest run test/server/config.test.ts test/mcp/model-request.test.ts
+      EVIDENCE: 2027-01-02, gate-check passed. The new tests failed before each fix; the stdio ones also against the old validator.
+- [x] A `VLLM_TOKEN` that the model server repeats is masked before the reason is cut, so no part of it shows.
+      CHECK: pnpm exec vitest run test/agent/llm.test.ts
+      EVIDENCE: 2027-01-02, gate-check passed. Before the fix, HTTP 400, 404 and 500 showed the start of a dummy token.
+- [x] The README says not to combine `proxy-authorization` with Node's own proxy support, and names the fields that are not checked.
+      CHECK: grep -q NODE_USE_ENV_PROXY README.md && grep -q guided_json README.md && grep -q response_format README.md
+      EVIDENCE: 2027-01-02, gate-check passed. The failure and the proxy-URL alternative were reproduced with a local fake proxy, Node 24.4.0.

@@ -184,7 +184,7 @@ describe('what the operator adds to requests to the model server', () => {
 		expect(body(value)).toBe('Invalid settings:\n  VLLM_EXTRA_BODY: must be a JSON object, such as {"chat_template_kwargs":{"enable_thinking":false}}');
 	});
 
-	it.each(['Authorization', 'content-length', 'HOST', 'Content-Type', 'accept', 'connection', 'keep-alive', 'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'expect'])('refuses the header %s, which the server manages', name => {
+	it.each(['Authorization', 'content-length', 'HOST', 'Content-Type', 'Content-Encoding', 'accept', 'connection', 'keep-alive', 'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'expect'])('refuses the header %s, which the server manages', name => {
 		const said = headers({ [name]: 'do-not-print' });
 
 		expect(said).toBe(`Invalid settings:\n  VLLM_EXTRA_HEADERS: must not contain ${name.toLowerCase()}. The server sets it itself. For a bearer token set VLLM_TOKEN.`);
@@ -222,7 +222,46 @@ describe('what the operator adds to requests to the model server', () => {
 		expect(headers(`{"x-a":"v"}${' '.repeat(16_384)}`)).toContain('VLLM_EXTRA_HEADERS: must be at most 16384 characters');
 	});
 
-	it.each([...RESERVED_FIELDS, 'temperature'])('refuses the field %s, which the server sets itself', field => {
+	it.each([
+		'{"x-a":"do-not-print","x-a":"2"}',
+		'{"x-a":"1","x-b":"2","x-a":"do-not-print"}',
+		String.raw`{"x-a":"1","\u0078-a":"do-not-print"}`,
+	])('refuses a header given twice with one spelling, of which JSON would drop one (%s)', value => {
+		expect(headers(value)).toBe('Invalid settings:\n  VLLM_EXTRA_HEADERS: must not give a name twice. Only the last value would be sent.');
+	});
+
+	it.each([
+		'{"user":"do-not-print","user":"2"}',
+		'{"a":{"b":1,"c":{},"b":"do-not-print"}}',
+		'{"a":[1,{"do-not-print":1,"do-not-print":2}]}',
+		String.raw`{"a":"x\\","a":"do-not-print"}`,
+		String.raw`{"a\"b":1,"a\u0022b":2}`,
+	])('refuses a body with a key twice in one object, at any depth (%s)', value => {
+		expect(body(value)).toBe('Invalid settings:\n  VLLM_EXTRA_BODY: must not give a key twice in one object. Only the last value would be sent.');
+	});
+
+	it.each([
+		'{"a":{"x":1},"b":{"x":1},"x":[{"x":1},{"x":2}]}',
+		String.raw`{"a":"\"a\":1,\"a\":{","b":"}","c":["a","a",":"]}`,
+		'{ "a" : 1 , "b" : [ "a" , { } ] , "A" : 2 }',
+	])('takes a body in which no object has a key twice (%s)', value => {
+		expect(body(value)).toBe('no problem');
+	});
+
+	it.each([
+		'{"seed":12345678901234567890}',
+		'{"seed":9007199254740992}',
+		'{"a":[{"tenant":-9007199254740993}]}',
+		'{"a":1e300}',
+	])('refuses a whole number that would be sent as another one, without printing it (%s)', value => {
+		expect(body(value)).toBe('Invalid settings:\n  VLLM_EXTRA_BODY: has a whole number beyond 9007199254740991 either way, which may not be sent exactly. Give it as text, if the model server takes that.');
+	});
+
+	it('takes the largest whole numbers that stay exact, fractions and long digits as text', () => {
+		expect(body('{"a":9007199254740991,"b":-9007199254740991,"c":0.1,"d":"12345678901234567890"}')).toBe('no problem');
+	});
+
+	it.each([...RESERVED_FIELDS, 'temperature', 'response_format'])('refuses the field %s, which the server sets itself', field => {
 		expect(body({ seed: 1, [field]: 'do-not-print' })).toBe(`Invalid settings:\n  VLLM_EXTRA_BODY: must not contain ${field}. The server sets that itself`);
 	});
 

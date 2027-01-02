@@ -361,12 +361,16 @@ claude mcp add nifi --env VLLM_URL=http://localhost:8000/v1 --env 'VLLM_EXTRA_HE
 
 **What cannot be set**, because the server sets it itself:
 
-- Headers: `Authorization`, `Content-Length`, `Host`, `Content-Type`, `Accept`, and those of the connection (`Connection`, `Keep-Alive`, `Proxy-Connection`, `TE`, `Trailer`, `Transfer-Encoding`, `Upgrade`, `Expect`). For the API key of the model server set `VLLM_TOKEN`, which is sent as `Authorization: Bearer`.
-- Fields: `model`, `messages`, `temperature`, `tools`, `tool_choice`, `functions`, `function_call`, `stream`, `stream_options`, `max_tokens`, `max_completion_tokens`, `n`, `logprobs`, `top_logprobs`.
+- Headers: `Authorization`, `Content-Length`, `Host`, `Content-Type`, `Content-Encoding` (the body is sent as it is, never compressed), `Accept`, and those of the connection (`Connection`, `Keep-Alive`, `Proxy-Connection`, `TE`, `Trailer`, `Transfer-Encoding`, `Upgrade`, `Expect`). For the API key of the model server set `VLLM_TOKEN`, which is sent as `Authorization: Bearer`.
+- Fields: `model`, `messages`, `temperature`, `response_format` (a forced format would keep the [decision layer](#who-decides-about-changes) from getting its Y or N), `tools`, `tool_choice`, `functions`, `function_call`, `stream`, `stream_options`, `max_tokens`, `max_completion_tokens`, `n`, `logprobs`, `top_logprobs`.
 
-**Form and size.** Headers: at most 32, in at most 16384 characters, with text values of 1 to 4096 printable ASCII characters, without a line break and without a space at either end. Body: a JSON object of at most 65536 characters and 16 levels, without the keys `__proto__`, `constructor` and `prototype`. A setting that breaks a rule stops the server at start, with a message that names the setting and never quotes a value.
+Some servers have fields of their own that force the form of an answer, such as `guided_json` or `structured_outputs` of vLLM. These are not checked. With one of them, the model may be unable to call tools or to answer Y or N.
+
+**Form and size.** Headers: at most 32, in at most 16384 characters, with text values of 1 to 4096 printable ASCII characters, without a line break and without a space at either end. Body: a JSON object of at most 65536 characters and 16 levels, without the keys `__proto__`, `constructor` and `prototype`. No name may be given twice, in the headers or in one object of the body, because only the last value would be sent. A whole number beyond 9007199254740991 either way is refused, because it may not be sent exactly: give it as text, if the model server takes that. A setting that breaks a rule stops the server at start, with a message that names the setting and never quotes a value.
 
 **Fields are replaced, not merged.** A field of `VLLM_EXTRA_BODY` takes the place of the field with the same name that the decision layer would send, as a whole. So if you set `chat_template_kwargs` and the model thinks, keep `"enable_thinking": false` in it, or its decisions take longer. `MCP_DECISION_REQUEST_BODY` takes the place of both, for the questions of the decision layer only. Neither is left out when the server refuses a request.
+
+**A login for a proxy.** If Node's own proxy support is on (`NODE_USE_ENV_PROXY=1` with `HTTP_PROXY` or `HTTPS_PROXY`), do not set `proxy-authorization` in `VLLM_EXTRA_HEADERS`: every request then fails with `Proxy-Authorization should be sent in ProxyAgent constructor`. Put the login into the address of the proxy instead, such as `HTTP_PROXY=http://user:password@proxy:3128`. The header is for a proxy that `VLLM_URL` itself points at. `docker-compose.yml` passes none of these proxy variables to the container.
 
 **While either setting is used:**
 

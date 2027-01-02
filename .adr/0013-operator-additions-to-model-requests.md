@@ -21,7 +21,11 @@ or takes a field that no other server has. The operator adds them with `VLLM_EXT
   A new kind of request must go through it too.
 - What the server sets itself wins and is refused at start: the fields that make up the question and
   the form of the answer, `temperature`, and the headers `Authorization`, `Host`, `Content-Length`,
-  `Content-Type`, `Accept` and those of the connection. The API key stays `VLLM_TOKEN`.
+  `Content-Type`, `Content-Encoding`, `Accept` and those of the connection. The API key stays
+  `VLLM_TOKEN`. `response_format` is one of these fields. Fields that only one kind of server has to
+  force a form, such as `guided_json`, are not listed: the server cannot know them all.
+- What `JSON.parse` would change without a word is refused: a name given twice in one object, found by
+  a scan of the tokens of the accepted text, and a whole number that is not a safe integer.
 - The fields are merged at the top level only. For the decision layer (ADR-0008) they count as fields
   of the operator: they replace its own and are never given up. `MCP_DECISION_REQUEST_BODY` wins over them.
 - Values can be secrets. No message quotes one. While either setting is used, an error says the HTTP

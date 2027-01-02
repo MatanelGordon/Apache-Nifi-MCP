@@ -8,9 +8,12 @@ import { RESERVED_FIELDS } from './decision-request.js';
 export type Parsed<T> = { readonly value: T } | { readonly problem: string };
 
 /** Headers that belong to the server or to the connection. */
-const MANAGED_HEADERS = new Set(['authorization', 'content-length', 'host', 'content-type', 'accept', 'connection', 'keep-alive', 'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'expect']);
-/** What makes up the request itself. The decision layer also protects `max_tokens` and its kind. */
-const SERVER_FIELDS: readonly string[] = [...RESERVED_FIELDS, 'temperature'];
+const MANAGED_HEADERS = new Set(['authorization', 'content-length', 'host', 'content-type', 'content-encoding', 'accept', 'connection', 'keep-alive', 'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'expect']);
+/**
+ * What makes up the request and the form of the answer. A forced `response_format` would keep the
+ * decision layer from getting its Y or N.
+ */
+const SERVER_FIELDS: readonly string[] = [...RESERVED_FIELDS, 'temperature', 'response_format'];
 /** Keys that reach the prototype of an object in code that merges it key by key. */
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 /** A token of RFC 9110. */
@@ -21,6 +24,37 @@ const MAX_HEADERS = 32;
 const MAX_HEADERS_TEXT = 16_384;
 const MAX_BODY_TEXT = 65_536;
 const MAX_DEPTH = 16;
+/** The strings and the punctuation of JSON text. Numbers, true, false and null are passed over. */
+const JSON_TOKENS = /"[^"\\]*(?:\\.[^"\\]*)*"|[{}:]/g;
+
+/**
+ * Whether one object has a key twice, of which `JSON.parse` keeps only the last without a word. For
+ * text that `JSON.parse` has accepted: there a colon always follows the key of the innermost object.
+ */
+function hasRepeatedKey(json: string): boolean {
+	const open: Set<unknown>[] = [];
+	let text = '';
+
+	for (const [token] of json.matchAll(JSON_TOKENS)) {
+		if (token === '{') {
+			open.push(new Set());
+		} else if (token === '}') {
+			open.pop();
+		} else if (token === ':') {
+			const keys = open.at(-1);
+			// Decoded, so that a key written with \u escapes is the same key.
+			const key: unknown = JSON.parse(text);
+
+			if (keys?.has(key)) return true;
+
+			keys?.add(key);
+		} else {
+			text = token;
+		}
+	}
+
+	return false;
+}
 
 function parseObject(text: string): Readonly<Record<string, unknown>> | undefined {
 	try {
@@ -39,6 +73,8 @@ export function parseExtraHeaders(text: string): Parsed<Readonly<Record<string, 
 	const object = parseObject(text);
 
 	if (!object) return { problem: 'must be a JSON object of header names and text values, such as {"x-tenant":"team-a"}' };
+
+	if (hasRepeatedKey(text)) return { problem: 'must not give a name twice. Only the last value would be sent.' };
 
 	const entries = Object.entries(object);
 
@@ -70,7 +106,14 @@ export function parseExtraHeaders(text: string): Parsed<Readonly<Record<string, 
 
 /** What is wrong inside a value, or null. Stops at the depth limit, so it cannot run out of stack. */
 function problemIn(value: unknown, depth: number): string | null {
-	if (typeof value === 'number') return Number.isFinite(value) ? null : 'has a number that is too large to send';
+	if (typeof value === 'number') {
+		if (!Number.isFinite(value)) return 'has a number that is too large to send';
+
+		// JSON.parse has already rounded it to the nearest number that a double can hold.
+		return Number.isInteger(value) && !Number.isSafeInteger(value)
+			? `has a whole number beyond ${Number.MAX_SAFE_INTEGER} either way, which may not be sent exactly. Give it as text, if the model server takes that.`
+			: null;
+	}
 
 	if (value === null || typeof value !== 'object') return null;
 
@@ -94,6 +137,8 @@ export function parseExtraBody(text: string): Parsed<Readonly<Record<string, unk
 	const object = parseObject(text);
 
 	if (!object) return { problem: 'must be a JSON object, such as {"chat_template_kwargs":{"enable_thinking":false}}' };
+
+	if (hasRepeatedKey(text)) return { problem: 'must not give a key twice in one object. Only the last value would be sent.' };
 
 	const problem = problemIn(object, 1);
 

@@ -12,7 +12,7 @@ import { PROJECT_ROOT } from '../../src/config.js';
 import { startApp } from '../support/app.js';
 import { startFakeVllm, type FakeVllm, type Turn } from '../support/fake-vllm.js';
 import { connectTo, connectWith } from '../support/mcp.js';
-import { TSX_LOADER } from '../support/programs.js';
+import { startProgram, TSX_LOADER } from '../support/programs.js';
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -65,6 +65,21 @@ describe('the additions of the operator, from the environment to the model serve
 		expect(answer.isError).toBe(true);
 		expect(answer.text).toContain('refused the request (HTTP 400)');
 		expect(answer.text).not.toMatch(/tenant-value-7f3a|body-value-55d2/);
+	});
+
+	it.each([
+		['VLLM_EXTRA_HEADERS', '{"content-encoding":"value-not-to-print"}'],
+		['VLLM_EXTRA_HEADERS', '{"x-tenant":"value-not-to-print","x-tenant":"value-not-to-print-2"}'],
+		['VLLM_EXTRA_BODY', '{"response_format":{"type":"value-not-to-print"}}'],
+		['VLLM_EXTRA_BODY', '{"user":"value-not-to-print","user":"value-not-to-print-2"}'],
+		['VLLM_EXTRA_BODY', '{"user":"value-not-to-print","seed":12345678901234567890}'],
+	])('stop the stdio program at start when %s is wrong, without printing a value (%s)', async (name, value) => {
+		const program = startProgram(resources, 'src/mcp/stdio.ts', { TSX_TSCONFIG_PATH: path.join(PROJECT_ROOT, 'tsconfig.json'), VLLM_URL: 'http://127.0.0.1:9/v1', [name]: value });
+
+		expect(await program.exit).toBe(1);
+		expect(program.errors()).toContain(`${name}: `);
+		expect(program.errors()).not.toMatch(/value-not-to-print|1234567890/);
+		expect(program.output()).toBe('');
 	});
 
 	it('are on the requests of the stdio program', async () => {
