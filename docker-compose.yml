@@ -18,6 +18,10 @@ services:
       VLLM_TOKEN: ${VLLM_TOKEN:-}
       # The first model that vLLM serves, when empty.
       VLLM_MODEL: ${VLLM_MODEL:-}
+      # Headers of your own on every request to the model server, and fields of your own in every chat request,
+      # each as a JSON object. In .env, put it in single quotes. See README.md for the rules.
+      VLLM_EXTRA_HEADERS: ${VLLM_EXTRA_HEADERS:-}
+      VLLM_EXTRA_BODY: ${VLLM_EXTRA_BODY:-}
       # Rounds of tool calls for one request (30), and the most time for one request in seconds (600).
       AGENT_MAX_STEPS: ${AGENT_MAX_STEPS:-}
       AGENT_TIMEOUT_SECONDS: ${AGENT_TIMEOUT_SECONDS:-}

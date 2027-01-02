@@ -22,7 +22,7 @@ describe('the settings', () => {
 		expect(loadConfig({ VLLM_URL })).toMatchObject({
 			port: 3001, host: '127.0.0.1', trustProxy: false,
 			nifi: { verifyTls: false, caFile: undefined },
-			vllm: { url: VLLM_URL, token: undefined, model: undefined, decisions: { maxTokens: 1024, body: {} } },
+			vllm: { url: VLLM_URL, token: undefined, model: undefined, decisions: { maxTokens: 1024, body: {} }, extraHeaders: {}, extraBody: {} },
 			agent: { maxSteps: 30, contextTokens: 16_384, timeoutMs: 600_000 },
 			mcp: { authToken: undefined, readOnly: false, requireProfiles: false, allowProfilesWithoutToken: false, requirePlan: false, planTtlMs: 900_000, plansPerUser: 20, changeScope: 'named', decision: undefined },
 		});
@@ -113,7 +113,7 @@ describe('the settings', () => {
 	});
 
 	// Docker Compose passes a variable that is not set as empty text.
-	it.each(['PORT', 'VLLM_TOKEN', 'VLLM_MODEL', 'AGENT_MAX_STEPS', 'AGENT_CONTEXT_TOKENS', 'MCP_AUTH_TOKEN', 'MCP_READ_ONLY', 'MCP_REQUIRE_PROFILES', 'MCP_ALLOW_PROFILES_WITHOUT_TOKEN', 'NIFI_PROFILES_FILE', 'MCP_REQUIRE_PLAN', 'MCP_PLAN_TTL_MINUTES', 'MCP_PLANS_PER_USER', 'MCP_CHANGE_SCOPE', 'MCP_DECISION_LAYER', 'MCP_DECISION_MAX_ROUNDS', 'MCP_DECISION_MAX_TOKENS', 'MCP_DECISION_REQUEST_BODY', 'MCP_TOKEN'])('take an empty %s as not set', name => {
+	it.each(['PORT', 'VLLM_TOKEN', 'VLLM_MODEL', 'AGENT_MAX_STEPS', 'AGENT_CONTEXT_TOKENS', 'MCP_AUTH_TOKEN', 'MCP_READ_ONLY', 'MCP_REQUIRE_PROFILES', 'MCP_ALLOW_PROFILES_WITHOUT_TOKEN', 'NIFI_PROFILES_FILE', 'MCP_REQUIRE_PLAN', 'MCP_PLAN_TTL_MINUTES', 'MCP_PLANS_PER_USER', 'MCP_CHANGE_SCOPE', 'MCP_DECISION_LAYER', 'MCP_DECISION_MAX_ROUNDS', 'MCP_DECISION_MAX_TOKENS', 'MCP_DECISION_REQUEST_BODY', 'VLLM_EXTRA_HEADERS', 'VLLM_EXTRA_BODY', 'MCP_TOKEN'])('take an empty %s as not set', name => {
 		expect(loadConfig({ VLLM_URL, [name]: ' ' })).toEqual(loadConfig({ VLLM_URL }));
 	});
 
@@ -158,6 +158,131 @@ describe('the settings', () => {
 	it('know this program, not the analyzer inside it', () => {
 		expect(existsSync(path.join(PROJECT_ROOT, 'nifi-analyzer'))).toBe(true);
 		expect(APP_VERSION).toBe(JSON.parse(readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8')).version);
+	});
+});
+
+describe('what the operator adds to requests to the model server', () => {
+	const vllm = (env: NodeJS.ProcessEnv) => loadConfig({ VLLM_URL, ...env }).vllm;
+	const headers = (value: unknown) => problem({ VLLM_URL, VLLM_EXTRA_HEADERS: typeof value === 'string' ? value : JSON.stringify(value) });
+	const body = (value: unknown) => problem({ VLLM_URL, VLLM_EXTRA_BODY: typeof value === 'string' ? value : JSON.stringify(value) });
+	const nested = (levels: number): unknown => levels === 0 ? 1 : { deeper: nested(levels - 1) };
+	const many = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, i) => [`x-${i}`, 'v']));
+
+	it('is read as headers and fields', () => {
+		const extraHeaders = { 'X-Tenant': 'team a', 'x-route': 'blue/1;q=2\tz', 'proxy-authorization': 'Basic ZHVtbXk=' };
+		const extraBody = { chat_template_kwargs: { enable_thinking: false }, stop: ['###'], seed: 7, flag: true, none: null };
+
+		expect(vllm({ VLLM_EXTRA_HEADERS: JSON.stringify(extraHeaders), VLLM_EXTRA_BODY: JSON.stringify(extraBody) })).toMatchObject({ extraHeaders, extraBody });
+		expect(vllm({ VLLM_EXTRA_HEADERS: '{}', VLLM_EXTRA_BODY: '{}' })).toMatchObject({ extraHeaders: {}, extraBody: {} });
+	});
+
+	it.each(['x-tenant: a', '["x"]', '"x"', 'null', '5', '{"x":'])('refuses headers that are no JSON object (%s)', value => {
+		expect(headers(value)).toBe('Invalid settings:\n  VLLM_EXTRA_HEADERS: must be a JSON object of header names and text values, such as {"x-tenant":"team-a"}');
+	});
+
+	it.each(['think: false', '[1]', '"think"', 'null', '5', '{"x":'])('refuses a body that is no JSON object (%s)', value => {
+		expect(body(value)).toBe('Invalid settings:\n  VLLM_EXTRA_BODY: must be a JSON object, such as {"chat_template_kwargs":{"enable_thinking":false}}');
+	});
+
+	it.each(['Authorization', 'content-length', 'HOST', 'Content-Type', 'Content-Encoding', 'accept', 'connection', 'keep-alive', 'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'expect'])('refuses the header %s, which the server manages', name => {
+		const said = headers({ [name]: 'do-not-print' });
+
+		expect(said).toBe(`Invalid settings:\n  VLLM_EXTRA_HEADERS: must not contain ${name.toLowerCase()}. The server sets it itself. For a bearer token set VLLM_TOKEN.`);
+	});
+
+	it.each([
+		['a line break in a value', { 'x-a': 'do-not-print\r\nx-b: 1' }],
+		['a line feed at the end of a value', { 'x-a': 'do-not-print\n' }],
+		['a NUL in a value', { 'x-a': 'do-not-print\u0000' }],
+		['a value that is not ASCII', { 'x-a': 'do-not-print é' }],
+		['an empty value', { 'x-a': '' }],
+		['a value with a space in front', { 'x-a': ' do-not-print' }],
+		['a value with a space at the end', { 'x-a': 'do-not-print ' }],
+		['a value that is too long', { 'x-a': 'do-not-print'.padEnd(4097, 'x') }],
+		['a number', { 'x-a': 5 }],
+		['an object', { 'x-a': { deeper: 'do-not-print' } }],
+	])('refuses %s without printing it', (_, value) => {
+		expect(headers({ 'x-first': 'fine', ...value })).toBe('Invalid settings:\n  VLLM_EXTRA_HEADERS: header 2: the value must be 1 to 4096 printable ASCII characters, with no line break and no space at either end');
+	});
+
+	it.each(['', 'x tenant', 'x-a:', 'x-a\r\nx-b', 'x-é', 'x'.repeat(129), '__proto__', 'constructor', 'prototype'])('refuses a header name that is none (%s) without printing it', name => {
+		const said = headers(`{${JSON.stringify(name)}:"v"}`);
+
+		expect(said).toBe('Invalid settings:\n  VLLM_EXTRA_HEADERS: header 1: the name must be 1 to 128 characters of those HTTP allows in a header name, and not __proto__, constructor or prototype');
+	});
+
+	it('takes a header name of 128 characters and a value of 4096', () => {
+		expect(headers({ ['x'.repeat(128)]: 'v'.repeat(4096), 'x-one': 'v' })).toBe('no problem');
+	});
+
+	it('refuses one header under two spellings, and too many headers', () => {
+		expect(headers({ 'x-a': '1', 'X-A': '2' })).toContain('header 2: the same name was already given. Upper and lower case do not count.');
+		expect(headers(many(32))).toBe('no problem');
+		expect(headers(many(33))).toContain('VLLM_EXTRA_HEADERS: must have at most 32 headers');
+		expect(headers(`{"x-a":"v"}${' '.repeat(16_384)}`)).toContain('VLLM_EXTRA_HEADERS: must be at most 16384 characters');
+	});
+
+	it.each([
+		'{"x-a":"do-not-print","x-a":"2"}',
+		'{"x-a":"1","x-b":"2","x-a":"do-not-print"}',
+		String.raw`{"x-a":"1","\u0078-a":"do-not-print"}`,
+	])('refuses a header given twice with one spelling, of which JSON would drop one (%s)', value => {
+		expect(headers(value)).toBe('Invalid settings:\n  VLLM_EXTRA_HEADERS: must not give a name twice. Only the last value would be sent.');
+	});
+
+	it.each([
+		'{"user":"do-not-print","user":"2"}',
+		'{"a":{"b":1,"c":{},"b":"do-not-print"}}',
+		'{"a":[1,{"do-not-print":1,"do-not-print":2}]}',
+		String.raw`{"a":"x\\","a":"do-not-print"}`,
+		String.raw`{"a\"b":1,"a\u0022b":2}`,
+	])('refuses a body with a key twice in one object, at any depth (%s)', value => {
+		expect(body(value)).toBe('Invalid settings:\n  VLLM_EXTRA_BODY: must not give a key twice in one object. Only the last value would be sent.');
+	});
+
+	it.each([
+		'{"a":{"x":1},"b":{"x":1},"x":[{"x":1},{"x":2}]}',
+		String.raw`{"a":"\"a\":1,\"a\":{","b":"}","c":["a","a",":"]}`,
+		'{ "a" : 1 , "b" : [ "a" , { } ] , "A" : 2 }',
+	])('takes a body in which no object has a key twice (%s)', value => {
+		expect(body(value)).toBe('no problem');
+	});
+
+	it.each([
+		'{"seed":12345678901234567890}',
+		'{"seed":9007199254740992}',
+		'{"a":[{"tenant":-9007199254740993}]}',
+		'{"a":1e300}',
+	])('refuses a whole number that would be sent as another one, without printing it (%s)', value => {
+		expect(body(value)).toBe('Invalid settings:\n  VLLM_EXTRA_BODY: has a whole number beyond 9007199254740991 either way, which may not be sent exactly. Give it as text, if the model server takes that.');
+	});
+
+	it('takes the largest whole numbers that stay exact, fractions and long digits as text', () => {
+		expect(body('{"a":9007199254740991,"b":-9007199254740991,"c":0.1,"d":"12345678901234567890"}')).toBe('no problem');
+	});
+
+	it.each([...RESERVED_FIELDS, 'temperature', 'response_format'])('refuses the field %s, which the server sets itself', field => {
+		expect(body({ seed: 1, [field]: 'do-not-print' })).toBe(`Invalid settings:\n  VLLM_EXTRA_BODY: must not contain ${field}. The server sets that itself`);
+	});
+
+	it.each([
+		'{"__proto__":{"polluted":true}}',
+		'{"constructor":1}',
+		'{"a":{"prototype":1}}',
+		'{"a":[{"b":{"__proto__":1}}]}',
+		String.raw`{"a":{"\u005f_proto__":1}}`,
+	])('refuses a key that could change the objects of the program (%s)', value => {
+		expect(body(value)).toBe('Invalid settings:\n  VLLM_EXTRA_BODY: must not contain the key __proto__, constructor or prototype, at any depth');
+		expect(Object.hasOwn(Object.prototype, 'polluted')).toBe(false);
+	});
+
+	it('bounds the depth and the size of the body, and takes only numbers that JSON can send', () => {
+		expect(body(nested(16))).toBe('no problem');
+		expect(body(nested(17))).toContain('VLLM_EXTRA_BODY: must not be nested more than 16 levels deep');
+		expect(body(`{"a":${'['.repeat(30_000)}${']'.repeat(30_000)}}`)).toContain('more than 16 levels');
+		expect(body({ a: 'x'.repeat(65_536 - 8) })).toBe('no problem');
+		expect(body({ a: 'x'.repeat(65_536) })).toContain('VLLM_EXTRA_BODY: must be at most 65536 characters');
+		expect(body('{"a":1e999}')).toContain('VLLM_EXTRA_BODY: has a number that is too large to send');
 	});
 });
 
