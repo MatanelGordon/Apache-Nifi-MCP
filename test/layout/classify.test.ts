@@ -20,10 +20,14 @@ interface JsonRequest { readonly response_format: { readonly json_schema: { read
 const says = (kind: string, relatedNodeIds: readonly string[], more: object = {}): Turn => ({ text: JSON.stringify({ kind, relatedNodeIds, placement: 'none', reason: 'Because.', ...more }) });
 
 async function classify(notes: readonly Note[], ...turns: readonly Turn[]) {
+	return classifyAmong(NODES, notes, ...turns);
+}
+
+async function classifyAmong(nodes: readonly Node[], notes: readonly Note[], ...turns: readonly Turn[]) {
 	const vllm = await startFakeVllm(resources, { turns });
 	const llm = createLlm({ url: vllm.url, model: 'test-model', retryDelaysMs: [] });
 
-	return { vllm, found: await classifyNotes(notes, NODES, llm, SIGNAL) };
+	return { vllm, found: await classifyNotes(notes, nodes, llm, SIGNAL) };
 }
 
 describe('classifying notes', () => {
@@ -42,6 +46,39 @@ describe('classifying notes', () => {
 		const kinds = (vllm.requests as unknown as readonly JsonRequest[]).map(request => request.response_format.json_schema.schema.properties.kind.enum);
 
 		expect(kinds.map(list => list.includes('background'))).toEqual([true, false]);
+	});
+
+	describe('takes what is on a background from the canvas, not from the model', () => {
+		const grid = (columns: number, rows: number): readonly Node[] => Array.from({ length: columns * rows }, (_, i) =>
+			({ ...node(`p${i + 1}`, (i % columns) * 400), y: Math.floor(i / columns) * 200 }));
+		/** Answers with every id it was offered. */
+		const everything: Turn = request => says('background', (request as unknown as JsonRequest).response_format.json_schema.schema.properties.relatedNodeIds.items.enum ?? []);
+		const onGrid: Note = { ...FRAME, x: -50, y: -60, width: 2100, height: 1100 };
+
+		it('also when there are more than fit in the question', async () => {
+			const nodes = grid(5, 5);
+			const { found } = await classifyAmong([...nodes, node('far', 9000)], [onGrid], everything);
+
+			expect(found[0]).toMatchObject({ kind: 'background' });
+			expect([...found[0]!.relatedNodeIds].sort()).toEqual(nodes.map(({ id }) => id).sort());
+		});
+
+		it.each([['one of them', ['p1']], ['none of them', []]])('also when the model names only %s', async (_, named) => {
+			const nodes = grid(3, 1);
+			const { found, vllm } = await classifyAmong(nodes, [onGrid], says('background', named));
+
+			expect(vllm.requests).toHaveLength(1);
+			expect([...found[0]!.relatedNodeIds].sort()).toEqual(nodes.map(({ id }) => id).sort());
+		});
+
+		it('also when everything near its middle lies beside it', async () => {
+			const beside = Array.from({ length: 24 }, (_, i) => ({ ...node(`b${i + 1}`, 3000 + (i % 6) * 10), y: 400 + i }));
+			const on = node('on', 20);
+			const { found, vllm } = await classifyAmong([...beside, on], [{ ...FRAME, x: 0, y: 0, width: 6000, height: 200 }], says('background', ['on']));
+
+			expect(vllm.requests).toHaveLength(1);
+			expect(found[0]).toMatchObject({ kind: 'background', relatedNodeIds: ['uuid-on'] });
+		});
 	});
 
 	it('leaves out what the server refuses, and remembers it', async () => {

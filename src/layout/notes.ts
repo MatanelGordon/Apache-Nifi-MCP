@@ -22,6 +22,7 @@ export type NotePlacement = (typeof SIDES)[number];
 export interface NoteClassification {
 	readonly key: string;
 	readonly kind: NoteKind;
+	/** For a background, everything that lies on it, whatever the model named. */
 	readonly relatedNodeIds: readonly string[];
 	readonly reason: string;
 	/** Only for text and title notes with a related node. */
@@ -110,8 +111,8 @@ Answer with one JSON object with the fields kind, relatedNodeIds, placement and 
 
 type Checked = { readonly answer: NoteClassification } | { readonly problem: string };
 
-/** The answer, when it has the right form and fits the canvas. */
-function check(note: Note, candidates: readonly Node[], text: string, isCut: boolean): Checked {
+/** The answer, when it has the right form and fits the canvas. `on` is everything that lies on the note, also what was not among the candidates. */
+function check(note: Note, candidates: readonly Node[], on: readonly Node[], text: string, isCut: boolean): Checked {
 	// Some models put the object into a code fence or a sentence, even when asked not to.
 	const json = text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1);
 	let value: unknown;
@@ -132,11 +133,14 @@ function check(note: Note, candidates: readonly Node[], text: string, isCut: boo
 	// One invented id says that the others are a guess too.
 	if (related.includes(undefined)) return { problem: 'relatedNodeIds had an id that is not in the data' };
 
-	const nodes = kind === 'uncertain' ? [] : related.filter(node => node !== undefined);
+	const named = related.filter(node => node !== undefined);
 
 	// The frame keeps its size, so it can only go along with what lies on it.
-	if (kind === 'background' && nodes.some(node => !isOn(note, node))) return { problem: 'it called the note a background of components that do not lie on it' };
+	if (kind === 'background' && named.some(node => !on.includes(node))) return { problem: 'it called the note a background of components that do not lie on it' };
 
+	// What lies on it is a fact. Whoever the model left out would be torn from the others.
+	const members = kind === 'background' ? on : named;
+	const nodes = kind === 'uncertain' ? [] : members;
 	const side = placement && placement !== 'none' && kind !== 'background' && nodes.length > 0 ? placement : undefined;
 
 	return { answer: { key: note.key, kind, relatedNodeIds: nodes.map(node => node.id), reason: reason.slice(0, MAX_REASON), ...side && { placement: side } } };
@@ -144,8 +148,10 @@ function check(note: Note, candidates: readonly Node[], text: string, isCut: boo
 
 const unanswered = (note: Note, reason: string): NoteClassification => ({ key: note.key, kind: 'uncertain', relatedNodeIds: [], reason, isUnanswered: true });
 
-async function classifyOne(note: Note, candidates: readonly Node[], llm: Llm, signal: AbortSignal): Promise<NoteClassification> {
-	const hasNodesOnIt = candidates.some(node => isOn(note, node));
+async function classifyOne(note: Note, nodes: readonly Node[], llm: Llm, signal: AbortSignal): Promise<NoteClassification> {
+	const on = nodes.filter(node => isOn(note, node));
+	const candidates = candidatesFor(note, nodes);
+	const hasNodesOnIt = on.length > 0;
 	const prompt = promptFor(note, candidates, hasNodesOnIt);
 	const schema = jsonSchemaFor(candidates.map(node => node.key), KINDS.filter(kind => hasNodesOnIt || kind !== 'background'));
 	let problem = '';
@@ -154,7 +160,7 @@ async function classifyOne(note: Note, candidates: readonly Node[], llm: Llm, si
 		// The same question would get the same answer again.
 		const question = problem ? `${prompt}\n\nYour last answer could not be used: ${problem}. Answer again.` : prompt;
 		const { text, isCut } = await llm.json(question, schema, room, signal);
-		const checked = check(note, candidates, text, isCut);
+		const checked = check(note, candidates, on, text, isCut);
 
 		if ('answer' in checked) return checked.answer;
 
@@ -164,12 +170,12 @@ async function classifyOne(note: Note, candidates: readonly Node[], llm: Llm, si
 	return unanswered(note, `No usable answer after ${ROOMS.length} tries: ${problem}.`);
 }
 
-/** The nearest components, and never one that is far away. */
+/** The nearest components, those on the note before any beside it, and never one that is far away. */
 function candidatesFor(note: Note, nodes: readonly Node[]): readonly Node[] {
 	const reach = Math.max(note.width, note.height) * 2 + 400;
 	const here = centerOf(note);
 
-	return nodes
+	const near = nodes
 		.map(node => {
 			const there = centerOf(node);
 
@@ -177,8 +183,10 @@ function candidatesFor(note: Note, nodes: readonly Node[]): readonly Node[] {
 		})
 		.filter(({ distance }) => distance <= reach)
 		.sort((a, b) => a.distance - b.distance)
-		.slice(0, MAX_CANDIDATES)
 		.map(({ node }) => node);
+	const chosen = new Set([...near.filter(node => isOn(note, node)), ...near.filter(node => !isOn(note, node))].slice(0, MAX_CANDIDATES));
+
+	return near.filter(node => chosen.has(node));
 }
 
 /** Asks about one note after the other. A model that cannot be reached is not asked again, and never holds up the layout. */
@@ -193,7 +201,7 @@ export async function classifyNotes(notes: readonly Note[], nodes: readonly Node
 		}
 
 		try {
-			results.push(await classifyOne(note, candidatesFor(note, nodes), llm, signal));
+			results.push(await classifyOne(note, nodes, llm, signal));
 		} catch (error) {
 			const isLong = error instanceof ContextLengthError;
 
