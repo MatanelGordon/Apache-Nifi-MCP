@@ -61,6 +61,44 @@ describe('the layout tools', () => {
 		expect(flow.processors.get(sink.id)!.x).toBeGreaterThan(deliver().x);
 	});
 
+	describe('name the address of the preview page', () => {
+		const addressWith = async (env: Readonly<Record<string, string>>) => {
+			const { preview } = await setUp({ env });
+			const { text, id } = await preview();
+
+			return { address: /^Preview page: (.+) \(valid 15 min\)$/m.exec(text)?.[1], id };
+		};
+
+		it.each([
+			[{}, 'http://127.0.0.1:3001'],
+			[{ HOST: '192.168.1.20', PORT: '8088' }, 'http://192.168.1.20:8088'],
+			[{ HOST: 'localhost' }, 'http://localhost:3001'],
+			[{ HOST: '::1' }, 'http://[::1]:3001'],
+			[{ HOST: 'fd00::20', PORT: '8088' }, 'http://[fd00::20]:8088'],
+			// Listening everywhere is no address to open.
+			[{ HOST: '0.0.0.0' }, 'http://127.0.0.1:3001'],
+			[{ HOST: '::' }, 'http://127.0.0.1:3001'],
+			[{ HOST: '0:0:0:0:0:0:0:0' }, 'http://127.0.0.1:3001'],
+			// A browser has no name for the network card.
+			[{ HOST: 'fe80::1%eth0' }, 'http://[fe80::1]:3001'],
+		])('from where the server listens: %j', async (env, base) => {
+			const { address, id } = await addressWith(env);
+
+			expect(address).toBe(`${base}/preview/${id}`);
+			expect(new URL(address!).href).toBe(address);
+		});
+
+		it.each([
+			['https://nifi-mcp.example.com', 'https://nifi-mcp.example.com'],
+			['https://example.com/tools/nifi/', 'https://example.com/tools/nifi'],
+			['http://127.0.0.1:4001', 'http://127.0.0.1:4001'],
+		])('from MCP_PUBLIC_URL=%s, wherever the server listens', async (MCP_PUBLIC_URL, base) => {
+			const { address, id } = await addressWith({ MCP_PUBLIC_URL, HOST: '0.0.0.0', PORT: '3001' });
+
+			expect(address).toBe(`${base}/preview/${id}`);
+		});
+	});
+
 	it('warn in a version-controlled group and in the groups inside it, and nowhere else', async () => {
 		const { preview, nifi, ids } = await setUp();
 		const inside = nifi.flow.addGroup({ name: 'Inside billing', groupId: ids.billingId });

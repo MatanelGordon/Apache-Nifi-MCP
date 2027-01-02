@@ -50,6 +50,28 @@ function parseJson(text: string): unknown {
 	}
 }
 
+/**
+ * Where browsers reach this server, for the address of a preview page in an answer. Only the operator sets it:
+ * a header of a request, which anyone can send, never counts. The server itself never opens it.
+ */
+const publicUrl = z.string().transform((text, context) => {
+	const refuse = (message: string): never => {
+		context.addIssue({ code: 'custom', message });
+
+		return z.NEVER;
+	};
+	const url = URL.canParse(text) ? new URL(text) : undefined;
+
+	if (!url || !/^https?:$/.test(url.protocol)) return refuse('must be an http:// or https:// address, such as https://nifi-mcp.example.com');
+
+	if (url.username || url.password) return refuse('must not contain a login, because every AI client gets to see it');
+
+	if (/[?#]/.test(text)) return refuse('must not contain a query or a fragment, because the path of the page is added at the end');
+
+	// As the URL standard writes it: on one line, and without quotes, angle brackets or spaces.
+	return url.href.replace(/\/+$/, '');
+});
+
 const current = z.object({
 	VLLM_URL: z.url({
 		protocol: /^https?$/,
@@ -71,6 +93,7 @@ const current = z.object({
 	MCP_REQUIRE_PLAN: flag.default(false),
 	MCP_PLAN_TTL_MINUTES: z.coerce.number().int().min(1).max(1440).default(15),
 	MCP_PLANS_PER_USER: z.coerce.number().int().min(1).max(MAX_PLANS, `must not exceed the limit of ${MAX_PLANS} plans per process`).default(DEFAULT_PLANS_PER_USER),
+	MCP_PUBLIC_URL: publicUrl.optional(),
 	MCP_CHANGE_SCOPE: z.enum(CHANGE_SCOPES, { error: 'must be named (the model changes only what the request names) or any' }).default('named'),
 	MCP_DECISION_LAYER: flag.default(false),
 	MCP_DECISION_MAX_ROUNDS: z.coerce.number().int().min(1).max(10).default(3),
@@ -93,6 +116,8 @@ export const SETTING_NAMES: readonly string[] = [...Object.keys(current.shape), 
 export interface McpConfig {
 	readonly port: number;
 	readonly host: string;
+	/** Where browsers reach this server, without a slash at the end. Undefined when that is where it listens. */
+	readonly publicUrl: string | undefined;
 	readonly dataDir: string;
 	readonly analysisTtlMs: number;
 	readonly maxParallelAnalyses: number;
@@ -136,6 +161,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
 	return {
 		port: base.port,
 		host: base.host,
+		publicUrl: own.MCP_PUBLIC_URL,
 		dataDir: base.dataDir,
 		analysisTtlMs: base.analysisTtlMs,
 		maxParallelAnalyses: base.maxParallelAnalyses,

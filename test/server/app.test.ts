@@ -1,3 +1,6 @@
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import { startApp } from '../support/app.js';
@@ -61,6 +64,48 @@ describe('the server', () => {
 		expect(page.headers.get('content-security-policy')).toContain("default-src 'none'");
 		expect(await page.text()).toContain('Layout Preview: Deliver');
 		expect((await fetch(`${url}/preview/unknown`)).status).toBe(404);
+	});
+
+	it('takes the address of the preview page from its settings alone, never asks it, and redirects nowhere', async () => {
+		const nifi = await startFakeBuildingNiFi(resources);
+		// Stands for the public address. Nothing may arrive there.
+		let arrived = 0;
+		const elsewhere = createServer((_req, res) => {
+			arrived += 1;
+			res.end();
+		}).listen(0, '127.0.0.1');
+
+		await once(elsewhere, 'listening');
+		resources.defer(() => { elsewhere.close(); });
+		const origin = `http://127.0.0.1:${(elsewhere.address() as AddressInfo).port}`;
+
+		addSampleFlow(nifi);
+		const { url } = await startApp(resources, { VLLM_URL, TRUST_PROXY: 'true', MCP_PUBLIC_URL: `${origin}/nifi-mcp` });
+		const { client } = await connectTo(resources, url, {
+			fetch: (address, init) => {
+				const headers = new Headers(init?.headers);
+
+				for (const name of ['x-forwarded-host', 'forwarded', 'x-original-host']) headers.set(name, name === 'forwarded' ? 'host=evil.example' : 'evil.example');
+
+				return fetch(address, { ...init, headers });
+			},
+		});
+		const result = await client.callTool({ name: 'nifi_layout_preview', arguments: { nifi: nifi.url, group: 'Deliver', classify_notes: false } });
+		const { text } = (result.content as readonly { readonly text: string }[])[0]!;
+		const id = /^preview_id: (\S+)$/m.exec(text)![1]!;
+
+		expect(text).toContain(`Preview page: ${origin}/nifi-mcp/preview/${id} (valid 15 min)`);
+		expect(text).not.toContain('evil.example');
+		expect((await fetch(`${url}/preview/${id}`, { redirect: 'manual' })).status).toBe(200);
+
+		for (const path of ['/preview/%2F%2Fevil.example', '/preview/https:%2F%2Fevil.example', '//evil.example/preview/x']) {
+			const response = await fetch(`${url}${path}`, { redirect: 'manual' });
+
+			expect(response.status).toBe(404);
+			expect(response.headers.get('location')).toBeNull();
+		}
+
+		expect(arrived).toBe(0);
 	});
 
 	it('refuses a request that is too large', async () => {

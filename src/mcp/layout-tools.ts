@@ -7,6 +7,7 @@
  * saving tokens. The LLM is used only for note classification, and for the decision layer when it is on.
  * The server itself calls the tool `move_components`, once for every component that moves.
  */
+import { isIPv6 } from 'node:net';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import type { CallToolResult, ServerNotification, ServerRequest } from '@modelcontextprotocol/sdk/types.js';
@@ -16,6 +17,7 @@ import { untilAborted } from '../agent/abort.js';
 import { createChangeLog } from '../agent/change-log.js';
 import { errorDetail, isExpected, type ToolContext } from '../agent/tool.js';
 import { count } from '../agent/words.js';
+import type { McpConfig } from '../config.js';
 import { findComponent, quoteName, singleLine } from '../changes/resolve.js';
 import { applyLayout, plannedUndo, undoLayout, type Mover } from '../layout/apply.js';
 import { computePreview, formatApplySummary, formatPreviewSummary, formatToolCalls, stayingLines } from '../layout/options.js';
@@ -59,11 +61,18 @@ function fail(message: string): CallToolResult {
 	return { ...text(message), isError: true };
 }
 
-/** Host and port for the preview URL. Falls back to localhost when the server address is a wildcard. */
-function previewBase(host: string, port: number): string {
-	const h = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host;
+/** Listening on every address, as the URL standard writes it. That is no address to open. */
+const WILDCARDS: readonly string[] = ['0.0.0.0', '[::]'];
 
-	return `http://${h}:${port}`;
+/** The address browsers open for the pages: the public one, or else where the server listens. */
+function previewBase({ publicUrl, host, port }: McpConfig): string {
+	if (publicUrl) return publicUrl;
+
+	// An IPv6 address needs brackets, and a URL has no place for the network card in fe80::1%eth0.
+	const name = isIPv6(host) ? `[${host.replace(/%.*$/, '')}]` : host;
+	const { hostname } = new URL(`http://${name}`);
+
+	return `http://${WILDCARDS.includes(hostname) ? '127.0.0.1' : hostname}:${port}`;
 }
 
 export function registerLayoutTools(services: Services, server: McpServer, aroundCall: AroundCall): void {
@@ -88,7 +97,7 @@ export function registerLayoutTools(services: Services, server: McpServer, aroun
 
 		const previewId = services.previews.save(client.url, client.username, result);
 		const preview = services.previews.get(previewId)!;
-		const previewUrl = services.servesPreviewPages ? `${previewBase(config.host, config.port)}/preview/${previewId}` : null;
+		const previewUrl = services.servesPreviewPages ? `${previewBase(config)}/preview/${previewId}` : null;
 
 		if (previewUrl) {
 			services.previewHtmlCache.set(previewId, buildPreviewHtml(
