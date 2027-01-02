@@ -44,9 +44,12 @@ export function nifiInput(config: McpConfig): z.ZodType<NifiInput> {
 export function nifiDescription(config: McpConfig, requirePlan = false): string {
 	const changes = config.mcp.readOnly
 		? 'This server is read-only: it never changes NiFi.'
-		: `Without allow_changes, nothing changes in NiFi. Set allow_changes to true only when the user asked for a change. You can start, stop, enable or disable components, create groups, ports, processors or controller services, connect components, move components on the canvas, import a flow or change a group's version, and set parameters or processor settings. ${requirePlan ? 'A dry run is required.' : 'Changes run at once unless you set dry_run.'} With dry_run=true show the user the planned steps, then use confirm_plan_id only after approval.`;
+		: `Without allow_changes, nothing changes in NiFi. Set allow_changes to true only when the user asked for a change. You can start, stop, enable or disable components, create groups, ports, processors or controller services, connect components, move components on the canvas, import a flow or change a group's version, and set parameters or processor settings. ${requirePlan ? 'A dry run is required.' : 'Changes run at once unless you set dry_run.'} With dry_run, show the user the steps, and send confirm_plan_id only after approval.`;
 
-	return `Answers questions about Apache NiFi. A model on this server reads the flow, cluster and node history, parameter contexts, processor settings and versioned groups. It can diagnose slow or failing flows. Each answer lists any changes made. ${loginDescription(config)} ${changes}`;
+	// For the AI client only: the model behind this tool has no layout tools. The answer of the preview leads to the apply.
+	const layout = 'To tidy a canvas, use nifi_layout_preview.';
+
+	return `Answers questions about Apache NiFi. A model reads the flow, cluster and node history, parameter contexts, processor settings and versioned groups. It can diagnose slow or failing flows. Answers list any changes made. ${loginDescription(config)} ${changes} ${layout}`;
 }
 
 /** One call of the `nifi` tool: sign in, run the model or the confirmed plan, then add the change log. */

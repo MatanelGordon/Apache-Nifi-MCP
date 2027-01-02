@@ -43,6 +43,22 @@ describe('what AI clients see', () => {
 		expect(tool?.description?.length).toBeLessThan(800);
 	});
 
+	it.each([
+		['a server that may change NiFi', {}],
+		['a server that requires a plan', { MCP_REQUIRE_PLAN: 'true' }],
+		// The apply tool only refuses there, so nothing leads to it.
+		['a read-only server', { MCP_READ_ONLY: 'true' }],
+	])('leads a layout request to the preview tool on %s', async (_, env) => {
+		const { ai } = await setUp(env);
+		const { tools } = await ai.client.listTools();
+		const described = tools[0]?.description ?? '';
+
+		expect(described).toContain('To tidy a canvas, use nifi_layout_preview.');
+		expect(described.match(/nifi_\w+/g)).toEqual(['nifi_layout_preview']);
+		expect(tools.map(tool => tool.name)).toContain('nifi_layout_preview');
+		expect(described.length).toBeLessThan(800);
+	});
+
 	it('tells the caller when a dry run is required', async () => {
 		const { ai } = await setUp({ MCP_REQUIRE_PLAN: 'true' });
 		const { tools: [tool] } = await ai.client.listTools();
