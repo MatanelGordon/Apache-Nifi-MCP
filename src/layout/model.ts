@@ -13,6 +13,7 @@ export interface Node {
 	readonly width: number;
 	readonly height: number;
 	readonly version: number;
+	/** Whether this user may change it, which takes the right to read it too. */
 	readonly canWrite: boolean;
 }
 
@@ -29,6 +30,7 @@ export interface Edge {
 	readonly bends: readonly Point[];
 	readonly labelIndex: number;
 	readonly version: number;
+	/** Whether this user may change it, which takes the right to read it too. */
 	readonly canWrite: boolean;
 }
 
@@ -41,6 +43,7 @@ export interface Note {
 	readonly width: number;
 	readonly height: number;
 	readonly version: number;
+	/** Whether this user may change it, which takes the right to read it too. */
 	readonly canWrite: boolean;
 }
 

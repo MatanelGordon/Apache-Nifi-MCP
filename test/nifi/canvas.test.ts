@@ -1,4 +1,5 @@
 /** Reading one level of the canvas for a layout. */
+import type { NiFiClient } from 'nifi-analyzer';
 import { describe, expect, it } from 'vitest';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import { clientFor } from '../../nifi-analyzer/test/support/client.js';
@@ -6,6 +7,25 @@ import { readCanvas } from '../../src/nifi/canvas.js';
 import { startFakeBuildingNiFi } from '../support/fake-building.js';
 
 const resources = useResources();
+
+describe('what may be moved', () => {
+	it.each([
+		[{ canRead: true, canWrite: true }, true],
+		[{ canRead: false, canWrite: true }, false],
+		[{ canRead: true, canWrite: false }, false],
+		[{ canWrite: true }, false],
+		[undefined, false],
+	])('with the permissions %o: %s, for components, connections and labels alike', async (permissions, expected) => {
+		const entity = { id: 'x', revision: { version: 1 }, position: { x: 1, y: 2 }, ...permissions && { permissions } };
+		const kinds = ['processors', 'processGroups', 'inputPorts', 'outputPorts', 'funnels', 'remoteProcessGroups', 'labels', 'connections'];
+		const client = { get: async () => ({ processGroupFlow: { id: 'g', flow: Object.fromEntries(kinds.map(kind => [kind, [{ ...entity, id: kind }]])) } }) } as unknown as NiFiClient;
+		const { nodes, edges, notes } = await readCanvas(client, 'g');
+
+		expect([...nodes, ...edges, ...notes].map(({ id, canWrite }) => [id, canWrite])).toEqual(
+			['processors', 'processGroups', 'inputPorts', 'outputPorts', 'funnels', 'remoteProcessGroups', 'connections', 'labels'].map(id => [id, expected]),
+		);
+	});
+});
 
 describe('the ends of a connection', () => {
 	it('are the child groups that hold its ports, and components of the level itself', async () => {

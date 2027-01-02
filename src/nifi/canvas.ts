@@ -116,6 +116,9 @@ interface Position { readonly x: number; readonly y: number }
 
 const toPos = (p?: Partial<Position>): { x: number; y: number } => ({ x: p?.x ?? 0, y: p?.y ?? 0 });
 
+/** A change has to read the component first. NiFi has a policy of its own for each, so somebody may be allowed to write and not to read. */
+const canChange = ({ permissions }: Pick<EntityBase, 'permissions'>): boolean => permissions?.canRead === true && permissions.canWrite === true;
+
 function buildKey(kind: string, index: number): string {
 	const prefix: Partial<Record<string, string>> = {
 		PROCESSOR: 'p', PROCESS_GROUP: 'g', INPUT_PORT: 'ip', OUTPUT_PORT: 'op', FUNNEL: 'f', REMOTE_GROUP: 'r', LABEL: 'l',
@@ -164,7 +167,7 @@ export async function readCanvas(client: NiFiClient, groupId: string): Promise<L
 			width: SIZES.PROCESSOR.width,
 			height: SIZES.PROCESSOR.height,
 			version: e.revision?.version ?? 0,
-			canWrite: e.permissions?.canWrite === true,
+			canWrite: canChange(e),
 		})),
 		...groups.map((e): Node => ({
 			key: buildKey('PROCESS_GROUP', nodeIndex++),
@@ -175,7 +178,7 @@ export async function readCanvas(client: NiFiClient, groupId: string): Promise<L
 			width: SIZES.PROCESS_GROUP.width,
 			height: SIZES.PROCESS_GROUP.height,
 			version: e.revision?.version ?? 0,
-			canWrite: e.permissions?.canWrite === true,
+			canWrite: canChange(e),
 		})),
 		...inputPorts.map((e): Node => ({
 			key: buildKey('INPUT_PORT', nodeIndex++),
@@ -186,7 +189,7 @@ export async function readCanvas(client: NiFiClient, groupId: string): Promise<L
 			width: SIZES.INPUT_PORT.width,
 			height: SIZES.INPUT_PORT.height,
 			version: e.revision?.version ?? 0,
-			canWrite: e.permissions?.canWrite === true,
+			canWrite: canChange(e),
 		})),
 		...outputPorts.map((e): Node => ({
 			key: buildKey('OUTPUT_PORT', nodeIndex++),
@@ -197,7 +200,7 @@ export async function readCanvas(client: NiFiClient, groupId: string): Promise<L
 			width: SIZES.OUTPUT_PORT.width,
 			height: SIZES.OUTPUT_PORT.height,
 			version: e.revision?.version ?? 0,
-			canWrite: e.permissions?.canWrite === true,
+			canWrite: canChange(e),
 		})),
 		...funnels.map((e): Node => ({
 			key: buildKey('FUNNEL', nodeIndex++),
@@ -208,7 +211,7 @@ export async function readCanvas(client: NiFiClient, groupId: string): Promise<L
 			width: SIZES.FUNNEL.width,
 			height: SIZES.FUNNEL.height,
 			version: e.revision?.version ?? 0,
-			canWrite: e.permissions?.canWrite === true,
+			canWrite: canChange(e),
 		})),
 		...remoteGroups.map((e): Node => ({
 			key: buildKey('REMOTE_GROUP', nodeIndex++),
@@ -219,7 +222,7 @@ export async function readCanvas(client: NiFiClient, groupId: string): Promise<L
 			width: SIZES.REMOTE_GROUP.width,
 			height: SIZES.REMOTE_GROUP.height,
 			version: e.revision?.version ?? 0,
-			canWrite: e.permissions?.canWrite === true,
+			canWrite: canChange(e),
 		})),
 	];
 
@@ -236,7 +239,7 @@ export async function readCanvas(client: NiFiClient, groupId: string): Promise<L
 		width: e.component?.width ?? 148,
 		height: e.component?.height ?? 148,
 		version: e.revision?.version ?? 0,
-		canWrite: e.permissions?.canWrite === true,
+		canWrite: canChange(e),
 	}));
 
 	const edges: Edge[] = connections.map((e, i): Edge => {
@@ -250,7 +253,7 @@ export async function readCanvas(client: NiFiClient, groupId: string): Promise<L
 			bends: bendPoints,
 			labelIndex: e.component?.labelIndex ?? 0,
 			version: e.revision?.version ?? 0,
-			canWrite: e.permissions?.canWrite === true,
+			canWrite: canChange(e),
 		};
 	});
 

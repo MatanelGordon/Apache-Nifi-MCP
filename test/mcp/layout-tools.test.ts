@@ -231,6 +231,26 @@ describe('the layout tools', () => {
 		expect(nifi.changes.some(change => change.includes(ids.auditId))).toBe(false);
 	});
 
+	it('leave what this user may change but not read where it is, and go on with the rest', async () => {
+		const { preview, apply, nifi, ids } = await setUp();
+		const path = `/flow/process-groups/${ids.deliverId}`;
+		const answer = await (await fetch(`${nifi.url}/nifi-api${path}`)).json() as { processGroupFlow: { flow: { processors: readonly { id: string }[] } } };
+		const { flow } = answer.processGroupFlow;
+		// As NiFi does with its policy to modify, and without the one to view.
+		const processors = flow.processors.map(entity => entity.id === ids.auditId ? { ...entity, component: undefined, permissions: { canRead: false, canWrite: true } } : entity);
+
+		nifi.fail(
+			{ method: 'GET', path: new RegExp(`^${path}$`), body: JSON.stringify({ ...answer, processGroupFlow: { ...answer.processGroupFlow, flow: { ...flow, processors } } }), contentType: 'application/json' },
+			{ method: 'GET', path: new RegExp(`^/processors/${ids.auditId}$`), status: 403, body: 'Unable to view.' },
+		);
+		const { id, text } = await preview();
+
+		expect(text.split('\n')).toContain(`Cannot be moved and stay where they are: “${ids.auditId}”.`);
+		expect(await apply(id, 'B')).toMatchObject({ isError: false });
+		expect(nifi.flow.processors.get(ids.auditId)).toMatchObject({ x: 0, y: 500 });
+		expect(nifi.flow.processors.get(ids.slowId)).not.toMatchObject({ x: 0, y: 250 });
+	});
+
 	it('ask for a new preview when this user may no longer move something in it', async () => {
 		const { preview, apply, nifi, ids } = await setUp();
 		const { processors } = nifi.flow;
