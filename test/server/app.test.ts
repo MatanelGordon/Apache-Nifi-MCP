@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import { startApp } from '../support/app.js';
+import { addSampleFlow } from '../../nifi-analyzer/test/support/sample-flow.js';
+import { startFakeBuildingNiFi } from '../support/fake-building.js';
 import { startFakeVllm } from '../support/fake-vllm.js';
+import { connectTo } from '../support/mcp.js';
 
 const resources = useResources();
 const VLLM_URL = 'http://127.0.0.1:9/v1';
@@ -40,6 +43,24 @@ describe('the server', () => {
 		expect(await request(`${url}/mcp`, { method: 'POST', headers: JSON_HEADERS, body: '{"jsonrpc":' })).toMatchObject({
 			status: 400, body: { jsonrpc: '2.0', error: { code: -32_700 }, id: null },
 		});
+	});
+
+	it('serves the preview page that a layout preview names', async () => {
+		const nifi = await startFakeBuildingNiFi(resources);
+
+		addSampleFlow(nifi);
+		const { url } = await startApp(resources, { VLLM_URL });
+		const { client } = await connectTo(resources, url);
+		const result = await client.callTool({ name: 'nifi_layout_preview', arguments: { nifi: nifi.url, group: 'Deliver', classify_notes: false } });
+		const { text } = (result.content as readonly { readonly text: string }[])[0]!;
+		// The test listens on a free port instead of the configured one.
+		const address = new URL(/^Preview page: (\S+) \(valid 15 min\)$/m.exec(text)![1]!);
+		const page = await fetch(`${url}${address.pathname}`);
+
+		expect(page.status).toBe(200);
+		expect(page.headers.get('content-security-policy')).toContain("default-src 'none'");
+		expect(await page.text()).toContain('Layout Preview: Deliver');
+		expect((await fetch(`${url}/preview/unknown`)).status).toBe(404);
 	});
 
 	it('refuses a request that is too large', async () => {

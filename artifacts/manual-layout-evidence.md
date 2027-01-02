@@ -1,0 +1,143 @@
+# Evidence: layout tools on real NiFi, 2027-01-02
+
+This replaces an earlier version that called the work done while no FlowFile had reached LogAttribute, no
+FlowFile had gone around the loop, and no background note had moved. It also counted REST requests as tool calls.
+
+Raw data: `layout-evidence/nifi-<version>-{records,loop,notes}.json` and `-notes-preview.html`, written by
+`test/e2e/layout.test.ts` with `LAYOUT_E2E_EVIDENCE_DIR`. The ids in them belong to test groups that are deleted.
+
+## What was real, and what was not
+
+| Part | How |
+|---|---|
+| NiFi 1.28.0 and 2.2.0 | real, in the containers of this PC |
+| Groups, ports, processors, controller services, connections, start and stop | the `nifi` MCP tool over HTTP, which ran its real tools (`create_processor`, `create_controller_service`, `connect`, `set_state`, ...). **A script chose the calls, not a model** |
+| Preview, apply and undo | the MCP tools `nifi_layout_preview` and `nifi_layout_apply` over HTTP |
+| Reading the labels | live `qwen/qwen3.5-9b` on LM Studio |
+| Labels, back pressure of 200, emptying the queues of the test, deleting the test group | direct REST, because this server has no tools for them |
+
+So this is not a flow that a model created. Live Qwen was tried for that with `pnpm test:models -t "from scratch"`
+on NiFi 2.2 and **failed**: the request has 10110 tokens and the model is loaded with a context of 8192, so LM Studio
+answered HTTP 400 and nothing was created. The README asks for 32k. LM Studio lists four models, of which only
+Qwen is loaded.
+
+## 1. Records (GenerateRecord, every second, 10 records)
+
+| NiFi | GenerateRecord out | SplitRecord in / out | UpdateAttribute in / out | LogAttribute in | provenance DROP events |
+|---|---|---|---|---|---|
+| 1.28.0 | 2 | 2 / 20 | 20 / 20 | **20** | 20, each with `record.count=1` and `origin=layout-e2e` |
+| 2.2.0 | 2 | 2 / 20 | 20 / 20 | **20** | 20, the same |
+
+The earlier runs had 0 because GenerateRecord had no schema and was invalid. Now every component has to be valid
+before the start, and the test fails when fewer than 20 records arrive.
+
+## 2. Two branches, a nested group with ports, and a bounded loop
+
+`hop` is `${hop:replaceNull(0):plus(1)}` and the exit `${hop:ge(3)}`. The earlier script used `ifNull`, which NiFi does not have.
+
+| NiFi | even / odd branch | counter in | back through the loop | exit | LogAttribute in | `hop` at the end |
+|---|---|---|---|---|---|---|
+| 1.28.0 | 4 / 4 | 24 | **16** | **8** | 8 | 3 for all 8 |
+| 2.2.0 | 2 / 6 | 24 | **16** | **8** | 8 | 3 for all 8 |
+
+8 FlowFiles, 3 passes each: 24 = 16 + 8. Layout of the outer group: 14 components moved in 14 calls. Of the nested
+group: 8 in 8. Each time the levels above and below stayed exactly as they were, and undo gave back every position and bend.
+The outer group is the test's own. At the top level of NiFi there was only a preview, which moved nothing,
+because other people's groups are there.
+
+In the outer group the arrows of "Hop loop" and "Archive" end at ports inside them. Option B puts Even and Odd at y 1024,
+Hop loop at 1312 and Archive at 1648, with 0 crossings and 2 bends in each arrow. Before the fix Hop loop was at 160 and
+Even and Odd at 1072, and the new checks in the live test failed on both versions.
+
+A version-controlled group, imported from the registry of the containers, and a group inside it both bring the warning
+about local changes. The group around them does not. After a processor was moved by REST, NiFi listed "Position Changed" as
+a local change, so the warning is true.
+
+## 3. Notes, read by live Qwen
+
+The same on both versions, with option B:
+
+| Note | Kind | Before | After | Size | |
+|---|---|---|---|---|---|
+| "Checks that every order ..." | text | 2200, 180 | 656, 576 | 352 × 96 | 48 px beside Validate order (256, 576) |
+| "Ingest" | background | 950, 1330 | **200, 160** | 452 × 248, kept | Fetch orders 1000, 1400 → 250, 230, still inside |
+| "Delivery" | background | 50, 830 | **200, 864** | 452 × 498, kept | Store order → 250, 934 and Notify customer → 250, 1184, still inside |
+| "TODO" | uncertain | 1300, 700 | 1300, 700 | 120 × 60 | stayed |
+
+9 components moved in 9 calls, and undo gave all of them back. The preview page shows the kind, the ids of the
+related components, the suggested place and the reason of each note.
+
+Qwen used to answer "uncertain" for everything because it was thinking and the answer came back empty. Thinking is now
+off, the answer has a JSON schema, and the question depends on whether components lie on the note. `pnpm eval:notes`
+rose from 10 of 14, 11 of 14 and 12 of 21 with earlier wordings to **21 of 21**, 7 of them not used for the wording.
+The cases include instructions hidden in notes. That is a small set, so a real canvas can still bring a wrong answer.
+
+## 4. Tool calls
+
+Apply runs the tool `move_components` once for each component, with only that one in it, through argument check, scope
+check, decision layer and change log. It is an internal call of the server: not a separate MCP request, and no model makes it.
+`test/layout/apply.test.ts` counts the runs at the tool. The live tests compare the count the server reports with what really moved.
+
+## 5. Checks (Windows, pnpm 10.34.10)
+
+| Check | origin/main (50ecb03) | this branch |
+|---|---|---|
+| `pnpm test` | exit 1: 1110 passed, **13 failed** of 1123 | exit 0: **1245 passed, 0 failed, 0 skipped** |
+| `pnpm lint` | | exit 0, lint rules as on origin/main |
+| `pnpm typecheck` | | exit 0 |
+| `pnpm install --frozen-lockfile` | | exit 0, already up to date |
+| `test/e2e/layout.test.ts` | | exit 0: 12 passed, 6 on each NiFi version |
+| `pnpm eval:notes` | | exit 0: 21 of 21 |
+
+All of this branch ran again after the fixes for child groups, the warning and stdio. Of the raw data in `layout-evidence`,
+`*-loop.json` was written again then. The rest is from a run before `d32aba0` and was not written again.
+
+### The 13 failures on Windows
+
+They are older than this branch (`baseline-failures.txt`) and are fixed here because the pre-push hook runs the suite.
+
+| Tests | Cause | Fix |
+|---|---|---|
+| 12: `test/mcp/stdio.test.ts` 5, `test/server/program.test.ts` 7 | the analyzer's test helper gives `node --import` the path `C:\...`, which Node reads as a URL with the scheme `c:` | our own `test/support/programs.ts` gives the URL |
+| 1: `test/tools/analysis.test.ts` | the folder was removed while the analysis thread had its database open, which is EPERM on Windows. 10 ms later, when the thread had ended, it worked | `test/support/tool-context.ts` ends its analyses first |
+
+Once the programs started, `stdio.test.ts` also showed that it still expected only the tool `nifi`. That was a mistake
+of this branch which the Windows failure had hidden.
+
+What these tests do not prove on Windows:
+
+- Windows has no SIGTERM. The test calls the handler from inside the program, so it shows that the handler cleans up,
+  not that a signal arrives. A client that kills the stdio program there leaves its temporary folder behind.
+- Folder modes mean nothing there. The test checks that the access list names no group that everybody is in. The
+  folder takes over the access of `%TEMP%`, and on this PC that also lets the group `CodexSandboxUsers` in.
+- The change was not run on Linux or macOS. There the tests still send the real signal and want the mode 0700.
+
+The same helper in `nifi-analyzer/test/support/programs.ts` still has the problem. The submodule was not changed.
+
+Not run: the other files of `pnpm test:e2e`, which also need the cluster on port 38080. It is not up on this PC.
+
+## 6. Left behind
+
+Nothing. After the last run, the top level of both NiFi versions has no groups.
+
+Earlier sessions had left three groups, although their evidence said all was deleted. They are gone now. Each was read
+first: the processors and services are those that `scripts/test-mcp-e2e.ts` and `scripts/test-nifi-layout.ts` made (both
+are in the history of this branch), and the time in the name is the time NiFi recorded for its creation.
+
+| NiFi | Group | ID | State before | Result |
+|---|---|---|---|---|
+| 1.28.0 | `mcp-genrec-1798854960523` | `d41c658e-01a2-1000-7f15-0a647bf3eace` | 4 processors, 2 disabled services, 0 queued | deleted, GET answers 404 |
+| 1.28.0 | `layout-test-1798854942092` | `d41c1d90-01a2-1000-5247-eb73cf42d227` | 3 processors, 0 queued | deleted, GET answers 404 |
+| 2.2.0 | `mcp-genrec-1798855169593` | `d41f963c-01a2-1000-70d2-e64b8896cebf` | 4 processors, 2 disabled services, 0 queued | deleted, GET answers 404 |
+
+NiFi refused the first attempt with HTTP 409, "SplitRecord is running", although it showed every processor as STOPPED with
+0 threads. The old script had started them while they were invalid. They were told to stop, then the group could be
+deleted. All queues were empty, so none had to be emptied. No other group was touched.
+
+## 7. Credentials
+
+No tracked file has the password of the test containers in it, and the lines this branch adds have no password, token or
+key. Until the last fix, the check for this in `GATES.md` spelled out most of the password as its own search pattern. Now it
+reads the value from the fixture. The tests read the login from the fixture of the submodule. Three commits of this branch (`e2d1499`, `3318024`,
+`82f0f92`) add or remove that fixture password, so it is still in the history. It is the public password of the throwaway
+containers, and the history was not rewritten.

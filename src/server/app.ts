@@ -19,7 +19,7 @@ export function createApp(config: McpConfig): App {
 
 	if (warning) console.error(warning);
 
-	const services = createServices(config);
+	const services = createServices(config, { servesPreviewPages: true });
 	const mcp = createMcpEndpoint(services);
 	const closed = new AbortController();
 
@@ -34,6 +34,25 @@ export function createApp(config: McpConfig): App {
 
 	app.get('/health', (_req, res) => void res.json({ status: 'ok' }));
 	app.all('/mcp', express.json({ limit: BODY_LIMIT }), mcp.handler);
+
+	// Temporary, view-only layout preview pages (no write endpoint here)
+	app.get('/preview/:id', (req, res) => {
+		const id = req.params.id ?? '';
+		const preview = services.previews.get(id);
+		const html = services.previewHtmlCache.get(id);
+
+		if (!preview || !html) {
+			return void res.status(404).send('Preview not found or expired.');
+		}
+
+		res.setHeader('Content-Type', 'text/html; charset=utf-8');
+		res.setHeader('Cache-Control', 'no-store');
+		// The page shows texts from NiFi. They are escaped, and even if one were not, no script would run.
+		res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'");
+
+		return void res.send(html);
+	});
+
 	app.use((_req, res) => void res.status(404).json({ error: 'Not found. AI clients connect to /mcp.' }));
 	app.use(handleError);
 

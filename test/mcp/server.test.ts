@@ -10,7 +10,7 @@ describe('what AI clients see', () => {
 		const { ai } = await setUp();
 		const { tools } = await ai.client.listTools();
 
-		expect(tools.map(tool => tool.name)).toEqual(['nifi']);
+		expect(tools.map(tool => tool.name)).toEqual(['nifi', 'nifi_layout_preview', 'nifi_layout_apply']);
 		const [tool] = tools;
 
 		expect(Object.keys(tool?.inputSchema.properties ?? {})).toEqual(['nifi', 'user', 'password', 'request', 'allow_changes', 'dry_run', 'confirm_plan_id']);

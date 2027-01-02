@@ -124,6 +124,8 @@ interface Outcome {
 	readonly state: 'moved' | 'there' | 'failed';
 	readonly line: string;
 	readonly wasRunning?: string;
+	/** Why it failed, for a caller in code that wants to know whether trying again may help. */
+	readonly cause?: unknown;
 }
 
 async function move({ group, components, shift }: Args, { client, changes, signal }: ToolContext): Promise<string> {
@@ -168,7 +170,7 @@ async function move({ group, components, shift }: Args, { client, changes, signa
 
 			if (watched.mayHaveChanged()) changes.record(`Failed: Move ${item.text} in ${place}. ${why}`);
 
-			return { state: 'failed', line: `${item.text} was not moved: ${why}` };
+			return { state: 'failed', line: `${item.text} was not moved: ${why}`, cause: error };
 		}
 	};
 	// One after the other, so that the change log has them in the order of the list. NiFi takes a few milliseconds for each.
@@ -178,7 +180,7 @@ async function move({ group, components, shift }: Args, { client, changes, signa
 
 	const text = report(outcomes, place);
 
-	if (outcomes.every(outcome => outcome.state === 'failed')) throw new ChangeError(text);
+	if (outcomes.every(outcome => outcome.state === 'failed')) throw new ChangeError(text, { cause: outcomes.find(outcome => outcome.cause !== undefined)?.cause });
 
 	return text;
 }

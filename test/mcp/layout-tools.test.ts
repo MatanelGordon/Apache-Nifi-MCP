@@ -1,0 +1,143 @@
+/** The two layout tools as an AI client calls them, with a fake NiFi and a scripted model. */
+import { describe, expect, it } from 'vitest';
+import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
+import { addSampleFlow } from '../../nifi-analyzer/test/support/sample-flow.js';
+import { startFakeBuildingNiFi } from '../support/fake-building.js';
+import { setUpLayoutTools } from '../support/layout-tools.js';
+
+const resources = useResources();
+
+const setUp = (options?: Parameters<typeof setUpLayoutTools>[1]) => setUpLayoutTools(resources, options);
+
+describe('the layout tools', () => {
+	it('find the group by name or path, as they say, and say when there is none', async () => {
+		const { preview } = await setUp();
+
+		for (const group of ['Deliver', 'NiFi Flow / Deliver', 'root']) expect(await preview(false, group)).toMatchObject({ isError: false });
+
+		expect(await preview(false, 'Nowhere')).toMatchObject({ isError: true, text: expect.stringContaining('Nowhere') });
+	});
+
+	it('apply and undo through one call of move_components for each component, and list every change', async () => {
+		const { preview, apply, nifi } = await setUp();
+		const { id } = await preview();
+
+		expect(nifi.changes).toEqual([]);
+		const applied = await apply(id, 'b');
+		const calls = Number(/^move_components ran (\d+) times, with one component per call\.$/m.exec(applied.text)?.[1]);
+
+		expect(applied.isError).toBe(false);
+		expect(calls).toBeGreaterThan(1);
+		expect(applied.text.match(/^- Moved /gm)).toHaveLength(calls);
+		expect(nifi.changes).toHaveLength(calls);
+		expect((await apply(id, 'original')).text).toContain(`Undone: restored ${calls} components`);
+	});
+
+	it('put a child group after what feeds it and before what it feeds, and bend the arrows at its ports', async () => {
+		const { preview, apply, nifi, ids } = await setUp();
+		const { flow } = nifi;
+		// Ingest -> Deliver is there already, from port to port. Both new ones are placed the wrong way round.
+		const feeder = flow.addProcessor({ name: 'Feeder', x: 1200, y: 900 });
+		const sink = flow.addProcessor({ name: 'Sink', x: 1200, y: -900 });
+		const out = flow.addPort({ groupId: ids.deliverId, name: 'out', kind: 'OUTPUT_PORT' });
+		const arrows = [
+			flow.addConnection({ sourceId: feeder.id, destinationId: ids.ordersInId, relationships: ['success'] }),
+			flow.addConnection({ sourceId: out.id, destinationId: sink.id, groupId: flow.rootId }),
+		];
+		const deliver = () => flow.groups.get(ids.deliverId)!;
+		const { id, html } = await preview(false, 'root');
+
+		expect(html.match(/marker-end="url\(#arrow-B\)"/g)).toHaveLength(3);
+		expect(await apply(id, 'B')).toMatchObject({ isError: false });
+		expect(deliver().y).toBeGreaterThan(flow.processors.get(feeder.id)!.y);
+		expect(deliver().y).toBeGreaterThan(flow.groups.get(ids.ingestId)!.y);
+		expect(flow.processors.get(sink.id)!.y).toBeGreaterThan(deliver().y);
+
+		for (const arrow of arrows) expect(nifi.bendsOf(arrow.id)).toHaveLength(2);
+
+		expect(await apply(id, 'original')).toMatchObject({ isError: false });
+		expect(await apply((await preview(false, 'root')).id, 'C')).toMatchObject({ isError: false });
+		expect(deliver().x).toBeGreaterThan(flow.processors.get(feeder.id)!.x);
+		expect(flow.processors.get(sink.id)!.x).toBeGreaterThan(deliver().x);
+	});
+
+	it('warn in a version-controlled group and in the groups inside it, and nowhere else', async () => {
+		const { preview, nifi, ids } = await setUp();
+		const inside = nifi.flow.addGroup({ name: 'Inside billing', groupId: ids.billingId });
+
+		nifi.flow.addProcessor({ name: 'Any', groupId: inside.id });
+
+		for (const group of ['Billing', 'Inside billing']) {
+			expect((await preview(false, group)).text).toMatch(new RegExp(`^Warning: "${group}" is inside a version-controlled group\\. Moving components here counts as local changes\\.`));
+		}
+
+		for (const group of ['Deliver', 'root']) expect((await preview(false, group)).text).not.toContain('Warning');
+	});
+
+	it('undo after the preview has expired, but only for the same NiFi user', async () => {
+		const { preview, apply, ai } = await setUp();
+		const { id } = await preview();
+
+		await apply(id, 'B');
+		ai.services.previews.close();
+		expect(ai.services.previewHtmlCache.size).toBe(0);
+		expect(await apply(id, 'B')).toMatchObject({ isError: true });
+		expect(await apply(id, 'original')).toMatchObject({ isError: false });
+		const other = await startFakeBuildingNiFi(resources);
+
+		addSampleFlow(other);
+		const foreign = await ai.client.callTool({ name: 'nifi_layout_apply', arguments: { nifi: other.url, preview_id: id, option: 'original' } });
+
+		expect(foreign.isError).toBe(true);
+		expect(other.changes).toEqual([]);
+	});
+
+	it('say what moved and what stopped a run, as an error', async () => {
+		const { preview, apply, nifi, ids } = await setUp();
+		const { id } = await preview();
+
+		nifi.fail({ method: 'PUT', path: new RegExp(`/${ids.auditId}$`), status: 403, body: 'No.' });
+		const stopped = await apply(id, 'B');
+
+		expect(stopped.isError).toBe(true);
+		expect(stopped.text).toContain('Stopped early at "Audit log"');
+		nifi.recover();
+		expect(await apply(id, 'original')).toMatchObject({ isError: false });
+	});
+
+	it('change nothing on a read-only server', async () => {
+		const { preview, apply, nifi } = await setUp({ env: { MCP_READ_ONLY: 'true' } });
+
+		expect(await apply((await preview()).id, 'B')).toMatchObject({ isError: true });
+		expect(nifi.changes).toEqual([]);
+	});
+
+	it('show kind, related components and place of every note, escaped', async () => {
+		const evil = '<img src=x onerror=alert(1)>';
+		const { preview, nifi, ids } = await setUp({ turns: [{ text: JSON.stringify({ kind: 'text', relatedNodeIds: ['p1'], placement: 'below', reason: evil }) }] });
+		const label = nifi.addLabel({ text: `"><script>alert(1)</script>${evil}`, groupId: ids.deliverId, x: 500, y: 0, width: 200, height: 80 });
+		const { html, text } = await preview(true);
+
+		expect(text).toContain('Notes, as the model sees them: 1 text.');
+		expect(html).toContain(`<tr data-note="${label.id}" data-kind="text">`);
+		expect(html).toContain(`<code>${ids.slowId}</code>`);
+		expect(html).toContain('below the first component');
+		expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+		// Every tag on the page is one that the page itself uses.
+		expect(new Set([...html.matchAll(/<([a-z]\w*)/gi)].map(([, tag]) => tag))).not.toContain('script');
+		expect(new Set([...html.matchAll(/<([a-z]\w*)/gi)].map(([, tag]) => tag))).not.toContain('img');
+	});
+
+	it('still offer a layout when the model is down, and say that the notes stay', async () => {
+		const { preview, apply, nifi, ids, vllm } = await setUp();
+		const label = nifi.addLabel({ text: 'Orders', groupId: ids.deliverId, x: 500, y: 0, width: 200, height: 80 });
+
+		vllm.fail({ status: 404 });
+		const { id, text, isError } = await preview(true);
+
+		expect(isError).toBe(false);
+		expect(text).toContain('1 of 1 notes could not be classified and would stay where they are.');
+		expect(await apply(id, 'B')).toMatchObject({ isError: false });
+		expect(nifi.label(label.id)).toMatchObject({ x: 500, y: 0 });
+	});
+});

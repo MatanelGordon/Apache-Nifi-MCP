@@ -38,8 +38,10 @@ function setUp(env: NodeJS.ProcessEnv = {}) {
 	const services: Services = {
 		config: loadConfig({ VLLM_URL: 'http://model/v1', MCP_DECISION_LAYER: 'on', ...env }),
 		connections: { open: async () => ({ owner: 'test', client: {} as NiFiClient, nifi: { version: '2.2.0', majorVersion: 2, timezone: 'UTC' } }), close: () => {} },
-		jobs: {} as JobManager, schemaDoc: async () => '', llm: { address: 'http://model/v1', chat, decide }, close: () => {},
+		jobs: {} as JobManager, schemaDoc: async () => '', llm: { address: 'http://model/v1', chat, json: vi.fn<Llm['json']>(), decide }, close: () => {},
 		plans: { save: () => { throw new Error('unexpected'); }, check: () => null, take: () => { throw new Error('unexpected'); }, close: () => {} },
+		previews: { save: () => '', get: () => null, claim: () => false, release: () => {}, close: () => {} },
+		previewHtmlCache: new Map(), servesPreviewPages: false,
 	};
 	const sendNotification = vi.fn<Parameters<typeof answerCall>[2]['sendNotification']>().mockImplementation(async () => {});
 	const ask = () => answerCall(services, { nifi: 'http://nifi', user: '', password: '', request: REQUEST, allow_changes: true }, {

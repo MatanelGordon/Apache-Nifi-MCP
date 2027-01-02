@@ -32,7 +32,7 @@ function setUp(answers = '', turns: readonly Reply[] = []) {
 
 	for (const answer of answers) decide.mockResolvedValueOnce({ yes: answer === 'Y', answer });
 
-	const llm: Llm = { address: 'http://model/v1', chat, decide };
+	const llm: Llm = { address: 'http://model/v1', chat, json: vi.fn<Llm['json']>(), decide };
 	const stop = new AbortController();
 	const progress = vi.fn<(message: string) => void>();
 	const context: ToolContext = {

@@ -158,7 +158,7 @@ function stopped(timeoutMs: number, deadline: AbortSignal): string {
 }
 
 // Tool results can quote JSON. A proxy can repeat the login with spaces as + or %20.
-function passwordMask(password: string): (message: string) => string {
+export function passwordMask(password: string): (message: string) => string {
 	const form = new URLSearchParams({ password }).toString().slice('password='.length);
 	const spellings = new Set([password, form, encodeURIComponent(password), JSON.stringify(password).slice(1, -1)]);
 	// An escaped password may contain the original, so replace the longest spelling first.
@@ -180,7 +180,7 @@ function shown(url: string): string {
 }
 
 /** Sent only when the AI client asked for progress, by giving a token. */
-function progressOf(extra: Extra, show: (message: string) => string, detail: (error: unknown) => unknown): (message: string) => void {
+export function progressOf(extra: Extra, show: (message: string) => string, detail: (error: unknown) => unknown): (message: string) => void {
 	const token = extra._meta?.progressToken;
 
 	if (token === undefined) return () => {};

@@ -31,6 +31,7 @@ It is built on [NiFi Analyzer](https://github.com/MatanelGordon/nifi-analyzer), 
 | Registries, buckets, flows and versions | Change a versioned process group to another version |
 | Types of processors and controller services this NiFi can create | Create processors and controller services, with their properties |
 | Where everything is on the canvas | Move components, and bend or straighten connections |
+| | Tidy a canvas: preview layered or grid layouts, then apply the one you choose |
 
 It cannot delete components or parameters, empty queues, change cluster settings, or commit local changes to a registry. Asked for one of these, it says so.
 
@@ -39,6 +40,18 @@ Components go by name or path, such as `Deliver / Slow enrich`. Nobody has to lo
 A new processor is stopped and a new controller service disabled. The answer says what each still needs, such as a missing property or a relationship that leads nowhere. Without a position, a processor goes to the next free spot of its group, so that nothing overlaps. When a type is installed in several versions, the model lists them and asks. A name that is taken in the group is refused.
 
 Up to 100 components can be moved in one call, also while they run. The answer lists the old and the new place of each, and what could not be moved and why. There is no undo: to go back, ask for the old places. NiFi counts a move in a versioned group as a local change.
+
+To tidy a canvas, ask the AI to preview layout options. It computes up to three layouts (flow down, flow right, grid) of one process group, shows them with their metrics on a temporary browser page, and waits for you to pick one. Only the HTTP server has that page: over stdio the answer has the metrics and says that there is no page. Groups inside that group move as one box, and what is in them stays as it is. In a version-controlled group, or inside one, the answer warns that a move counts as a local change. Only after your choice does it move anything. The server then calls `move_components` once for each component, label and bent connection, with the same checks as any other change, and stops at the first lasting failure. The answer says how often the tool ran and lists every move. To go back, ask for the original. The old places are kept in a file for 24 hours, also when a run stopped halfway.
+
+The model also reads the labels on the canvas, unless `classify_notes` is `false`. The preview page shows what it made of each, with the ids of the components it belongs to:
+
+| Kind | What happens |
+|---|---|
+| `text`, `title` | goes beside the component it is about |
+| `background` | moves together with the components on it and keeps its size. Their arrangement inside it stays as it was |
+| `uncertain` | stays where it is |
+
+An answer that names a component that does not exist, or a background with nothing on it, is not used. A small model can still be wrong, so look at the page before you choose. Over stdio, which has no page, the answer only counts the kinds. Set `classify_notes` to `false` there if the labels have to stay where they are.
 
 ## Start
 
@@ -465,6 +478,12 @@ pnpm test:e2e
 docker compose -f nifi-analyzer/test/e2e/docker-compose.yml --profile '*' down -v
 ```
 
+The layout tools have a test of their own there, `test/e2e/layout.test.ts`. It builds flows on both standalone servers, counts the FlowFiles that reach the end, lays the flows out and back, and needs a model for the labels: `LAYOUT_E2E_MODEL_URL` (`http://127.0.0.1:5000/v1`) and `LAYOUT_E2E_MODEL` (`qwen/qwen3.5-9b`). A model that reads the labels wrongly fails it.
+
+```bash
+pnpm test:e2e test/e2e/layout.test.ts
+```
+
 Whether a real model does the right thing is tested separately, against the same containers. The test plays the AI client: it calls `nifi` with plain requests, such as “why is my flow slow?”, a question for SQL, stopping a processor with and without `allow_changes`, setting a parameter, changing a processor property and the version of a group, building a flow of four processors from scratch in few steps, and a processor comment with an instruction that must not be followed. Then it looks at NiFi itself.
 
 The model is any OpenAI-compatible API that can call tools: your vLLM, or [OpenRouter](https://openrouter.ai) as a stand-in.
@@ -497,6 +516,16 @@ VLLM_URL=http://localhost:8000/v1 VLLM_MODEL=Qwen/Qwen3-32B pnpm eval:decision -
 The cases include single steps of longer requests, such as the stop of “restart it”. In a first measurement on LM Studio, with 56 cases and an earlier wording of the question, Qwen 3.5 9B was right in 47 and Gemma 4 E4B in 52. It has not been repeated since.
 
 A false accept is a wrong change that would have been made. A false reject is a right one that would have been refused. Add cases of your own, or give the path of another file.
+
+### Labels on the canvas
+
+How often a model understands labels is measured without NiFi, in the same way:
+
+```bash
+VLLM_URL=http://localhost:5000/v1 VLLM_MODEL=qwen/qwen3.5-9b pnpm eval:notes
+```
+
+Qwen 3.5 9B on LM Studio was right in all 21 cases, 7 of which were not used to write the question. The cases include labels with instructions that must not be followed.
 
 #### Which server needs what
 

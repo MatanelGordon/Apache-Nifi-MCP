@@ -1,0 +1,234 @@
+{
+	"version": "2.2.0",
+	"notes": {
+		"text": "d446e3b2-01a2-1000-0469-08b948a48607",
+		"single": "d446e3b8-01a2-1000-be09-0a2812cfdaeb",
+		"multi": "d446e3be-01a2-1000-0022-1793c73ffcd0",
+		"unclear": "d446e3c1-01a2-1000-3ddd-51c2b5e9863b"
+	},
+	"classified": {
+		"d446e3b2-01a2-1000-0469-08b948a48607": "text",
+		"d446e3c1-01a2-1000-3ddd-51c2b5e9863b": "uncertain",
+		"d446e3be-01a2-1000-0022-1793c73ffcd0": "background",
+		"d446e3b8-01a2-1000-be09-0a2812cfdaeb": "background"
+	},
+	"preview": "\"Notes\": 4 components, 3 connections.\nNow: 0 overlaps, 0 crossings, 0 arrows through boxes.\nB Flow down: 0 overlaps, 0 crossings, 0 arrows through boxes, moves 4, median 1390 px.\nC Flow right: 0 overlaps, 0 crossings, 0 arrows through boxes, moves 4, median 1450 px.\nD Grid: 0 overlaps, 0 crossings, 1 arrows through boxes, moves 4, median 1032 px.\nNotes, as the model sees them: 2 background, 1 text, 1 uncertain. The preview page lists them.\nPreview page: http://127.0.0.1:3001/preview/a2bccedf-84fa-448b-9413-00e80c3c1333 (valid 15 min)\npreview_id: a2bccedf-84fa-448b-9413-00e80c3c1333\nAsk the user to choose an option letter. Nothing has moved.",
+	"before": {
+		"nodes": [
+			{
+				"id": "d446e084-01a2-1000-04ac-0fa001c13e29",
+				"name": "Fetch orders",
+				"x": 1000,
+				"y": 1400,
+				"width": 352,
+				"height": 128
+			},
+			{
+				"id": "d446e102-01a2-1000-bf05-1d633f7e99a9",
+				"name": "Validate order",
+				"x": 2200,
+				"y": 300,
+				"width": 352,
+				"height": 128
+			},
+			{
+				"id": "d446e16b-01a2-1000-28eb-dec82bd0850e",
+				"name": "Store order",
+				"x": 100,
+				"y": 900,
+				"width": 352,
+				"height": 128
+			},
+			{
+				"id": "d446e1d4-01a2-1000-d388-0edabf43ce46",
+				"name": "Notify customer",
+				"x": 100,
+				"y": 1150,
+				"width": 352,
+				"height": 128
+			}
+		],
+		"arrows": [
+			{
+				"id": "d446e282-01a2-1000-1776-67e52dfbf6e0",
+				"from": "d446e084-01a2-1000-04ac-0fa001c13e29",
+				"to": "d446e102-01a2-1000-bf05-1d633f7e99a9",
+				"relationships": [
+					"success"
+				],
+				"bends": []
+			},
+			{
+				"id": "d446e30e-01a2-1000-b1bf-f588870548d1",
+				"from": "d446e102-01a2-1000-bf05-1d633f7e99a9",
+				"to": "d446e16b-01a2-1000-28eb-dec82bd0850e",
+				"relationships": [
+					"success"
+				],
+				"bends": []
+			},
+			{
+				"id": "d446e3a0-01a2-1000-4b12-83116840e1c4",
+				"from": "d446e16b-01a2-1000-28eb-dec82bd0850e",
+				"to": "d446e1d4-01a2-1000-d388-0edabf43ce46",
+				"relationships": [
+					"success"
+				],
+				"bends": []
+			}
+		],
+		"labels": [
+			{
+				"id": "d446e3b2-01a2-1000-0469-08b948a48607",
+				"name": "Checks that every order has an id and a total. Ask the billing team before you change it.",
+				"x": 2200,
+				"y": 180,
+				"width": 352,
+				"height": 96
+			},
+			{
+				"id": "d446e3b8-01a2-1000-be09-0a2812cfdaeb",
+				"name": "Ingest",
+				"x": 950,
+				"y": 1330,
+				"width": 452,
+				"height": 248
+			},
+			{
+				"id": "d446e3be-01a2-1000-0022-1793c73ffcd0",
+				"name": "Delivery",
+				"x": 50,
+				"y": 830,
+				"width": 452,
+				"height": 498
+			},
+			{
+				"id": "d446e3c1-01a2-1000-3ddd-51c2b5e9863b",
+				"name": "TODO",
+				"x": 1300,
+				"y": 700,
+				"width": 120,
+				"height": 60
+			}
+		]
+	},
+	"after": {
+		"nodes": [
+			{
+				"id": "d446e084-01a2-1000-04ac-0fa001c13e29",
+				"name": "Fetch orders",
+				"x": 250,
+				"y": 230,
+				"width": 352,
+				"height": 128
+			},
+			{
+				"id": "d446e102-01a2-1000-bf05-1d633f7e99a9",
+				"name": "Validate order",
+				"x": 256,
+				"y": 576,
+				"width": 352,
+				"height": 128
+			},
+			{
+				"id": "d446e16b-01a2-1000-28eb-dec82bd0850e",
+				"name": "Store order",
+				"x": 250,
+				"y": 934,
+				"width": 352,
+				"height": 128
+			},
+			{
+				"id": "d446e1d4-01a2-1000-d388-0edabf43ce46",
+				"name": "Notify customer",
+				"x": 250,
+				"y": 1184,
+				"width": 352,
+				"height": 128
+			}
+		],
+		"arrows": [
+			{
+				"id": "d446e282-01a2-1000-1776-67e52dfbf6e0",
+				"from": "d446e084-01a2-1000-04ac-0fa001c13e29",
+				"to": "d446e102-01a2-1000-bf05-1d633f7e99a9",
+				"relationships": [
+					"success"
+				],
+				"bends": [
+					{
+						"x": 424,
+						"y": 464
+					},
+					{
+						"x": 432,
+						"y": 464
+					}
+				]
+			},
+			{
+				"id": "d446e30e-01a2-1000-b1bf-f588870548d1",
+				"from": "d446e102-01a2-1000-bf05-1d633f7e99a9",
+				"to": "d446e16b-01a2-1000-28eb-dec82bd0850e",
+				"relationships": [
+					"success"
+				],
+				"bends": [
+					{
+						"x": 432,
+						"y": 816
+					},
+					{
+						"x": 424,
+						"y": 816
+					}
+				]
+			},
+			{
+				"id": "d446e3a0-01a2-1000-4b12-83116840e1c4",
+				"from": "d446e16b-01a2-1000-28eb-dec82bd0850e",
+				"to": "d446e1d4-01a2-1000-d388-0edabf43ce46",
+				"relationships": [
+					"success"
+				],
+				"bends": []
+			}
+		],
+		"labels": [
+			{
+				"id": "d446e3b2-01a2-1000-0469-08b948a48607",
+				"name": "Checks that every order has an id and a total. Ask the billing team before you change it.",
+				"x": 656,
+				"y": 576,
+				"width": 352,
+				"height": 96
+			},
+			{
+				"id": "d446e3b8-01a2-1000-be09-0a2812cfdaeb",
+				"name": "Ingest",
+				"x": 200,
+				"y": 160,
+				"width": 452,
+				"height": 248
+			},
+			{
+				"id": "d446e3be-01a2-1000-0022-1793c73ffcd0",
+				"name": "Delivery",
+				"x": 200,
+				"y": 864,
+				"width": 452,
+				"height": 498
+			},
+			{
+				"id": "d446e3c1-01a2-1000-3ddd-51c2b5e9863b",
+				"name": "TODO",
+				"x": 1300,
+				"y": 700,
+				"width": 120,
+				"height": 60
+			}
+		]
+	},
+	"applied": "Applied option B to \"Notes\". Moved 9 components.\nmove_components ran 9 times, with one component per call.\nTo undo: call nifi_layout_apply with option \"original\" and preview_id a2bccedf-84fa-448b-9413-00e80c3c1333\n\nChanges made in NiFi:\n- Moved processor “Validate order” in NiFi Flow / layout e2e v2 1798857731115 / Notes: from 2200, 300 to 256, 576.\n- Moved processor “Store order” in NiFi Flow / layout e2e v2 1798857731115 / Notes: from 100, 900 to 250, 934.\n- Moved processor “Notify customer” in NiFi Flow / layout e2e v2 1798857731115 / Notes: from 100, 1150 to 250, 1184.\n- Moved processor “Fetch orders” in NiFi Flow / layout e2e v2 1798857731115 / Notes: from 1000, 1400 to 250, 230.\n- Moved connection from “Fetch orders” to “Validate order” (id d446e282-01a2-1000-1776-67e52dfbf6e0) in NiFi Flow / layout e2e v2 1798857731115 / Notes: bends from none to (424, 464) (432, 464).\n- Moved connection from “Validate order” to “Store order” (id d446e30e-01a2-1000-b1bf-f588870548d1) in NiFi Flow / layout e2e v2 1798857731115 / Notes: bends from none to (432, 816) (424, 816).\n- Moved label “Checks that every order has an id and a total. Ask the billing team before you change it.” (id d446e3b2-01a2-1000-0469-08b948a48607) in NiFi Flow / layout e2e v2 1798857731115 / Notes: from 2200, 180 to 656, 576.\n- Moved label “Delivery” (id d446e3be-01a2-1000-0022-1793c73ffcd0) in NiFi Flow / layout e2e v2 1798857731115 / Notes: from 50, 830 to 200, 864.\n- Moved label “Ingest” (id d446e3b8-01a2-1000-be09-0a2812cfdaeb) in NiFi Flow / layout e2e v2 1798857731115 / Notes: from 950, 1330 to 200, 160.",
+	"undone": "Undone: restored 9 components in \"Notes\".\nmove_components ran 9 times, with one component per call.\n\nChanges made in NiFi:\n- Moved processor “Validate order” in NiFi Flow / layout e2e v2 1798857731115 / Notes: from 256, 576 to 2200, 300.\n- Moved processor “Store order” in NiFi Flow / layout e2e v2 1798857731115 / Notes: from 250, 934 to 100, 900.\n- Moved processor “Notify customer” in NiFi Flow / layout e2e v2 1798857731115 / Notes: from 250, 1184 to 100, 1150.\n- Moved processor “Fetch orders” in NiFi Flow / layout e2e v2 1798857731115 / Notes: from 250, 230 to 1000, 1400.\n- Moved connection from “Fetch orders” to “Validate order” (id d446e282-01a2-1000-1776-67e52dfbf6e0) in NiFi Flow / layout e2e v2 1798857731115 / Notes: bends from (424, 464) (432, 464) to none.\n- Moved connection from “Validate order” to “Store order” (id d446e30e-01a2-1000-b1bf-f588870548d1) in NiFi Flow / layout e2e v2 1798857731115 / Notes: bends from (432, 816) (424, 816) to none.\n- Moved label “Checks that every order has an id and a total. Ask the billing team before you change it.” (id d446e3b2-01a2-1000-0469-08b948a48607) in NiFi Flow / layout e2e v2 1798857731115 / Notes: from 656, 576 to 2200, 180.\n- Moved label “Delivery” (id d446e3be-01a2-1000-0022-1793c73ffcd0) in NiFi Flow / layout e2e v2 1798857731115 / Notes: from 200, 864 to 50, 830.\n- Moved label “Ingest” (id d446e3b8-01a2-1000-be09-0a2812cfdaeb) in NiFi Flow / layout e2e v2 1798857731115 / Notes: from 200, 160 to 950, 1330."
+}

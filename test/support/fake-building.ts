@@ -5,7 +5,7 @@
  */
 import type { Resources } from '../../nifi-analyzer/test/support/cleanup.js';
 import { connectionEntity, groupFlowEntity, processorEntity, serviceEntity } from '../../nifi-analyzer/test/support/fake-entities.js';
-import type { FakeFlow, FakeProcessor } from '../../nifi-analyzer/test/support/fake-flow.js';
+import type { FakeFlow, FakeGroup, FakeProcessor } from '../../nifi-analyzer/test/support/fake-flow.js';
 import { at, HttpReply, json, startFakeNiFiPlus, textAt, type ExtraRoute, type FakeNiFi, type FakeRequest, type RouteSet } from './fake-nifi-plus.js';
 import { processorConfigRoutes, type FakeProcessorType } from './fake-processor-config.js';
 
@@ -334,7 +334,7 @@ function createBuilding(major: 1 | 2, version: string, validatingMs: number) {
 						})),
 					};
 
-					return json({ ...entity, processGroupFlow: { ...entity.processGroupFlow, flow: content } });
+					return json({ ...entity, processGroupFlow: { ...entity.processGroupFlow, breadcrumb: breadcrumbOf(flow, group), flow: content } });
 				},
 			},
 			...configRoutes,
@@ -342,6 +342,18 @@ function createBuilding(major: 1 | 2, version: string, validatingMs: number) {
 	};
 
 	return { routes, controls };
+}
+
+/** The way up to the top level. NiFi says for every group on it whether it is under version control. */
+function breadcrumbOf(flow: FakeFlow, { id, name, groupId, versionControl }: FakeGroup): object {
+	const parent = flow.groups.get(groupId ?? '');
+
+	return {
+		id, permissions: { canRead: true, canWrite: true },
+		...versionControl && { versionedFlowState: versionControl.state },
+		breadcrumb: { id, name, ...versionControl && { versionControlInformation: { groupId: id, ...versionControl } } },
+		...parent && { parentBreadcrumb: breadcrumbOf(flow, parent) },
+	};
 }
 
 function isMissing(descriptor: Descriptor, given: Readonly<Record<string, unknown>>): boolean {

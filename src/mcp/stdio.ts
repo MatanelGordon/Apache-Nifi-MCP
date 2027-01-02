@@ -40,7 +40,7 @@ async function settings(): Promise<McpConfig> {
 	}
 }
 
-const services = createServices(await settings());
+const services = createServices(await settings(), { servesPreviewPages: false });
 const transport = new StdioServerTransport();
 
 transport.onclose = () => {

@@ -1,0 +1,199 @@
+{
+	"version": "1.28.0",
+	"counts": {
+		"Generate": {
+			"in": 0,
+			"out": 2
+		},
+		"Split": {
+			"in": 2,
+			"out": 20
+		},
+		"Mark": {
+			"in": 20,
+			"out": 20
+		},
+		"Log": {
+			"in": 20,
+			"out": 0
+		}
+	},
+	"provenance": {
+		"type": "DROP",
+		"events": 20,
+		"first": {
+			"filename": "e5c70c79-48c9-4bb9-a257-64f9edca983f",
+			"fragment.count": "10",
+			"fragment.identifier": "0de62938-3e58-4410-8d25-3f10c150c15e",
+			"fragment.index": "9",
+			"mime.type": "application/json",
+			"origin": "layout-e2e",
+			"path": "./",
+			"record.count": "1",
+			"segment.original.filename": "e5c70c79-48c9-4bb9-a257-64f9edca983f",
+			"uuid": "f40849d6-29ba-4210-bc72-ee6b74f4d949"
+		}
+	},
+	"preview": "\"Records\": 4 components, 3 connections.\nNow: 0 overlaps, 0 crossings, 0 arrows through boxes.\nB Flow down: 0 overlaps, 0 crossings, 0 arrows through boxes, moves 4, median 950 px.\nC Flow right: 0 overlaps, 0 crossings, 0 arrows through boxes, moves 4, median 453 px.\nD Grid: 0 overlaps, 0 crossings, 1 arrows through boxes, moves 3, median 648 px.\nPreview page: http://127.0.0.1:3001/preview/d526e98e-1aa9-4d5d-ba79-c555dcb14cd2 (valid 15 min)\npreview_id: d526e98e-1aa9-4d5d-ba79-c555dcb14cd2\nAsk the user to choose an option letter. Nothing has moved.",
+	"before": {
+		"nodes": [
+			{
+				"id": "d446b086-01a2-1000-fb1d-98cef102207e",
+				"name": "Generate",
+				"x": 0,
+				"y": 0,
+				"width": 352,
+				"height": 128
+			},
+			{
+				"id": "d446b10a-01a2-1000-644c-810806202477",
+				"name": "Split",
+				"x": 400,
+				"y": 0,
+				"width": 352,
+				"height": 128
+			},
+			{
+				"id": "d446b192-01a2-1000-2809-a2802a149c53",
+				"name": "Mark",
+				"x": 800,
+				"y": 0,
+				"width": 352,
+				"height": 128
+			},
+			{
+				"id": "d446b2b9-01a2-1000-39ac-0c7b74d4baba",
+				"name": "Log",
+				"x": 1200,
+				"y": 0,
+				"width": 352,
+				"height": 128
+			}
+		],
+		"arrows": [
+			{
+				"id": "d446b355-01a2-1000-c76c-3cd6830be439",
+				"from": "d446b086-01a2-1000-fb1d-98cef102207e",
+				"to": "d446b10a-01a2-1000-644c-810806202477",
+				"relationships": [
+					"success"
+				],
+				"bends": []
+			},
+			{
+				"id": "d446b3d4-01a2-1000-3dd1-4571f4f397ce",
+				"from": "d446b10a-01a2-1000-644c-810806202477",
+				"to": "d446b192-01a2-1000-2809-a2802a149c53",
+				"relationships": [
+					"splits"
+				],
+				"bends": []
+			},
+			{
+				"id": "d446b450-01a2-1000-79ca-85b5ed13240e",
+				"from": "d446b192-01a2-1000-2809-a2802a149c53",
+				"to": "d446b2b9-01a2-1000-39ac-0c7b74d4baba",
+				"relationships": [
+					"success"
+				],
+				"bends": []
+			}
+		],
+		"labels": []
+	},
+	"after": {
+		"nodes": [
+			{
+				"id": "d446b086-01a2-1000-fb1d-98cef102207e",
+				"name": "Generate",
+				"x": 200,
+				"y": 160,
+				"width": 352,
+				"height": 128
+			},
+			{
+				"id": "d446b10a-01a2-1000-644c-810806202477",
+				"name": "Split",
+				"x": 200,
+				"y": 448,
+				"width": 352,
+				"height": 128
+			},
+			{
+				"id": "d446b192-01a2-1000-2809-a2802a149c53",
+				"name": "Mark",
+				"x": 200,
+				"y": 736,
+				"width": 352,
+				"height": 128
+			},
+			{
+				"id": "d446b2b9-01a2-1000-39ac-0c7b74d4baba",
+				"name": "Log",
+				"x": 200,
+				"y": 1024,
+				"width": 352,
+				"height": 128
+			}
+		],
+		"arrows": [
+			{
+				"id": "d446b355-01a2-1000-c76c-3cd6830be439",
+				"from": "d446b086-01a2-1000-fb1d-98cef102207e",
+				"to": "d446b10a-01a2-1000-644c-810806202477",
+				"relationships": [
+					"success"
+				],
+				"bends": [
+					{
+						"x": 376,
+						"y": 368
+					},
+					{
+						"x": 376,
+						"y": 368
+					}
+				]
+			},
+			{
+				"id": "d446b3d4-01a2-1000-3dd1-4571f4f397ce",
+				"from": "d446b10a-01a2-1000-644c-810806202477",
+				"to": "d446b192-01a2-1000-2809-a2802a149c53",
+				"relationships": [
+					"splits"
+				],
+				"bends": [
+					{
+						"x": 376,
+						"y": 656
+					},
+					{
+						"x": 376,
+						"y": 656
+					}
+				]
+			},
+			{
+				"id": "d446b450-01a2-1000-79ca-85b5ed13240e",
+				"from": "d446b192-01a2-1000-2809-a2802a149c53",
+				"to": "d446b2b9-01a2-1000-39ac-0c7b74d4baba",
+				"relationships": [
+					"success"
+				],
+				"bends": [
+					{
+						"x": 376,
+						"y": 944
+					},
+					{
+						"x": 376,
+						"y": 944
+					}
+				]
+			}
+		],
+		"labels": []
+	},
+	"applied": "Applied option B to \"Records\". Moved 7 components.\nmove_components ran 7 times, with one component per call.\nTo undo: call nifi_layout_apply with option \"original\" and preview_id d526e98e-1aa9-4d5d-ba79-c555dcb14cd2\n\nChanges made in NiFi:\n- Moved processor “Generate” in NiFi Flow / layout e2e v1 1798857731116 / Records: from 0, 0 to 200, 160.\n- Moved processor “Split” in NiFi Flow / layout e2e v1 1798857731116 / Records: from 400, 0 to 200, 448.\n- Moved processor “Mark” in NiFi Flow / layout e2e v1 1798857731116 / Records: from 800, 0 to 200, 736.\n- Moved processor “Log” in NiFi Flow / layout e2e v1 1798857731116 / Records: from 1200, 0 to 200, 1024.\n- Moved connection from “Generate” to “Split” (id d446b355-01a2-1000-c76c-3cd6830be439) in NiFi Flow / layout e2e v1 1798857731116 / Records: bends from none to (376, 368) (376, 368).\n- Moved connection from “Split” to “Mark” (id d446b3d4-01a2-1000-3dd1-4571f4f397ce) in NiFi Flow / layout e2e v1 1798857731116 / Records: bends from none to (376, 656) (376, 656).\n- Moved connection from “Mark” to “Log” (id d446b450-01a2-1000-79ca-85b5ed13240e) in NiFi Flow / layout e2e v1 1798857731116 / Records: bends from none to (376, 944) (376, 944).",
+	"undone": "Undone: restored 7 components in \"Records\".\nmove_components ran 7 times, with one component per call.\n\nChanges made in NiFi:\n- Moved processor “Generate” in NiFi Flow / layout e2e v1 1798857731116 / Records: from 200, 160 to 0, 0.\n- Moved processor “Split” in NiFi Flow / layout e2e v1 1798857731116 / Records: from 200, 448 to 400, 0.\n- Moved processor “Mark” in NiFi Flow / layout e2e v1 1798857731116 / Records: from 200, 736 to 800, 0.\n- Moved processor “Log” in NiFi Flow / layout e2e v1 1798857731116 / Records: from 200, 1024 to 1200, 0.\n- Moved connection from “Generate” to “Split” (id d446b355-01a2-1000-c76c-3cd6830be439) in NiFi Flow / layout e2e v1 1798857731116 / Records: bends from (376, 368) (376, 368) to none.\n- Moved connection from “Split” to “Mark” (id d446b3d4-01a2-1000-3dd1-4571f4f397ce) in NiFi Flow / layout e2e v1 1798857731116 / Records: bends from (376, 656) (376, 656) to none.\n- Moved connection from “Mark” to “Log” (id d446b450-01a2-1000-79ca-85b5ed13240e) in NiFi Flow / layout e2e v1 1798857731116 / Records: bends from (376, 944) (376, 944) to none."
+}

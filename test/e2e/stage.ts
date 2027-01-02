@@ -121,7 +121,7 @@ export async function openStage(resources: Resources, target: Target): Promise<S
  * shows it as stopped. With FlowFiles waiting in front of it, NiFi then refuses for a moment to delete
  * the group ("because Processor is running"), after it has deleted part of it. Trying again works.
  */
-async function removeOwnGroup(own: OwnGroup): Promise<void> {
+export async function removeOwnGroup(own: OwnGroup): Promise<void> {
 	for (let attempt = 1; ; attempt++) {
 		try {
 			return await own.remove();
