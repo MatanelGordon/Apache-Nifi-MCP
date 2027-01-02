@@ -324,13 +324,14 @@ services:
     environment:
       NIFI_PROFILES_FILE: /config/profiles.json
       MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:?Set MCP_AUTH_TOKEN for access to saved logins}
+      NIFI_VERIFY_TLS: "true"
     env_file:
       - /path/outside/the/repository/nifi-passwords.env
     volumes:
       - /path/outside/the/repository/profiles.json:/config/profiles.json:ro
 ```
 
-The env file has one `NAME='password'` line for each `passwordEnv`, such as `NIFI_TEST_PASSWORD='replace-with-the-password'`. Single quotes keep a `$` in the password as it is. Write a `'` in the password as `\'`, such as `'dummy\'quote-password'`. Without the backslash, Compose stops with an error that prints part of the line, password included. A password that ends in a backslash cannot be written this way, so give it as `passwordFile`. The HTTP server needs `MCP_AUTH_TOKEN` with this setup too: set it as for the secret example. A name that is also listed under `environment` takes its value from there, even when that value is empty, so list it in one place only. The file is a secret like the profiles file, and anyone who can run `docker inspect` on the container can read the variables.
+The env file has one `NAME='password'` line for each `passwordEnv`, such as `NIFI_TEST_PASSWORD='replace-with-the-password'`. Single quotes keep a `$` in the password as it is. Write a `'` in the password as `\'`, such as `'dummy\'quote-password'`. Without the backslash, Compose stops with an error that prints part of the line, password included. A password that ends in a backslash, or has a backslash directly before a `'`, cannot be written this way. Do not put it into the env file, because the error from Compose can print part of it; give it as `passwordFile`. The HTTP server needs `MCP_AUTH_TOKEN` with this setup too: set it as for the secret example. A name that is also listed under `environment` takes its value from there, even when that value is empty, so list it in one place only. The file is a secret like the profiles file, and anyone who can run `docker inspect` on the container can read the variables.
 
 To pick up a changed profile, password file or environment variable, run `docker compose up -d --force-recreate`. A simple container restart keeps the old environment.
 
