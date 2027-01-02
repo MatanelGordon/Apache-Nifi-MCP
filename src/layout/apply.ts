@@ -14,7 +14,7 @@ import type { Llm } from '../agent/llm.js';
 import { errorDetail, type AgentTool, type ToolContext } from '../agent/tool.js';
 import { ChangeError, quoteName, singleLine } from '../changes/resolve.js';
 import { changedSince } from '../nifi/positions.js';
-import { isMovable, type Layout, type Level } from './model.js';
+import { isMovable, nameOfNote, type Layout, type Level } from './model.js';
 import type { NoteUndoEntry, UndoBendEntry, UndoEntries, UndoEntry } from './undo.js';
 
 /** Waits before the next try. Its length is the number of retries. */
@@ -99,7 +99,6 @@ async function moveOne({ tool, context, judge, retryDelaysMs = RETRY_DELAYS_MS }
 
 const isSamePlace = (a: Point, b: Point): boolean => a.x === b.x && a.y === b.y;
 const isSameBends = (a: readonly Point[], b: readonly Point[]): boolean => a.length === b.length && a.every((bend, i) => isSamePlace(bend, b[i]!));
-const nameOfNote = ({ text, id }: Level['notes'][number]): string => text.slice(0, 40) || id;
 
 type Kind = keyof UndoEntries;
 /** One component that has to move: from where, to where, and its entry for the undo. */

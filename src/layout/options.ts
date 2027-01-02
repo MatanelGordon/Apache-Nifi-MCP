@@ -5,13 +5,13 @@
 import type { Point } from 'nifi-analyzer';
 import type { Llm } from '../agent/llm.js';
 import { quoteName, singleLine } from '../changes/resolve.js';
-import { layoutAroundFixed, stayingNodes, type Staying } from './fixed.js';
+import { layoutAroundFixed, stayingParts, type Staying, type StayingConnection } from './fixed.js';
 import type { LayoutAlgorithm } from './frames.js';
 import { orthogonalBends, routeLayered } from './geometry.js';
 import { gridLayout } from './grid.js';
 import { layeredLayout } from './layered.js';
 import { measureLayout } from './metrics.js';
-import type { Layout, LayoutMetrics, LayoutOption, Level, Node } from './model.js';
+import { nameOfNote, type Layout, type LayoutMetrics, type LayoutOption, type Level, type Node, type Note } from './model.js';
 import { applyNotePositions, classifyNotes, type NoteClassification } from './notes.js';
 
 export interface LayoutPreviewResult {
@@ -64,7 +64,7 @@ export async function computePreview(
 
 	const recommendedLetter = recommend(options, currentMetrics);
 
-	return { level, currentMetrics, options, noteClassifications, recommendedLetter, staying: stayingNodes(nodes, notes, noteClassifications) };
+	return { level, currentMetrics, options, noteClassifications, recommendedLetter, staying: stayingParts(nodes, edges, notes, noteClassifications) };
 }
 
 function letterName(letter: string): string {
@@ -151,13 +151,21 @@ export function formatPreviewSummary(
 const MAX_NAMED = 10;
 
 /** What a person may miss among the moves, by name. */
-export function stayingLines({ cannotMove, onFixedBackground }: Staying): readonly string[] {
-	const named = (nodes: readonly Node[]): string =>
-		`${nodes.slice(0, MAX_NAMED).map(node => quoteName(node.name || node.id)).join(', ')}${nodes.length > MAX_NAMED ? ` and ${nodes.length - MAX_NAMED} more` : ''}.`;
+export function stayingLines({ cannotMove, onFixedBackground, connections, labels, heldLabels }: Staying): readonly string[] {
+	const line = <T>(what: string, items: readonly T[], show: (item: T) => string): readonly string[] => items.length === 0 ? [] : [
+		`${what}: ${items.slice(0, MAX_NAMED).map(show).join(', ')}${items.length > MAX_NAMED ? ` and ${items.length - MAX_NAMED} more` : ''}.`,
+	];
+	const component = ({ name, id }: Node): string => quoteName(name || id);
+	// Two components can have more than one connection, so the id tells which.
+	const connection = ({ id, from, to }: StayingConnection): string => `connection ${quoteName(from)} -> ${quoteName(to)} (${singleLine(id)})`;
+	const label = (note: Note): string => quoteName(nameOfNote(note));
 
 	return [
-		...cannotMove.length > 0 ? [`Cannot be moved and stay where they are: ${named(cannotMove)}`] : [],
-		...onFixedBackground.length > 0 ? [`Stay too, because the background they are on cannot be moved: ${named(onFixedBackground)}`] : [],
+		...line('Cannot be moved and stay where they are', cannotMove, component),
+		...line('Stay too, because the background they are on cannot be moved', onFixedBackground, component),
+		...line('Cannot be changed and keep their bends', connections, connection),
+		...line('Labels that cannot be moved and stay where they are', labels, label),
+		...line('Labels that stay too, because their background holds something that cannot be moved', heldLabels, label),
 	];
 }
 

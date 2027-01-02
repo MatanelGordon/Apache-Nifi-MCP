@@ -47,6 +47,9 @@ export interface Note {
 	readonly canWrite: boolean;
 }
 
+/** As it is in the flow, so quote it before you show it. */
+export const nameOfNote = ({ text, id }: Note): string => text.slice(0, 40) || id;
+
 export interface Level {
 	readonly groupId: string;
 	readonly name: string;

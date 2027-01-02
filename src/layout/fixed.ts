@@ -17,15 +17,36 @@ export interface Staying {
 	readonly cannotMove: readonly Node[];
 	/** These could move, but lie on a background that has to stay. Without them it would be torn apart. */
 	readonly onFixedBackground: readonly Node[];
+	/** Connections this user may not change. They keep their bends, also when an end of them moves. */
+	readonly connections: readonly StayingConnection[];
+	/** Labels this user may not change. */
+	readonly labels: readonly Note[];
+	/** Labels that could move: backgrounds that hold something that has to stay, and the texts on them. */
+	readonly heldLabels: readonly Note[];
 }
+
+/** With the names of both ends, because a connection rarely has one of its own. */
+export interface StayingConnection { readonly id: string; readonly from: string; readonly to: string }
 
 const fixedBlocks = (nodes: readonly Node[], notes: readonly Note[], classifications: readonly NoteClassification[]): readonly Block[] =>
 	backgroundBlocks(nodes, notes, classifications).filter(block => !block.canMove);
 
-export function stayingNodes(nodes: readonly Node[], notes: readonly Note[], classifications: readonly NoteClassification[]): Staying {
-	const held = new Set(fixedBlocks(nodes, notes, classifications).flatMap(block => block.nodes));
+const notesOf = (blocks: readonly Block[], notes: readonly Note[], classifications: readonly NoteClassification[]): readonly Note[] =>
+	blocks.flatMap(block => [...block.notes, ...notes.filter(note => isTextOn(note, block, classifications))]);
 
-	return { cannotMove: nodes.filter(node => !isMovable(node)), onFixedBackground: nodes.filter(node => isMovable(node) && held.has(node)) };
+export function stayingParts(nodes: readonly Node[], edges: readonly Edge[], notes: readonly Note[], classifications: readonly NoteClassification[]): Staying {
+	const blocks = fixedBlocks(nodes, notes, classifications);
+	const held = new Set(blocks.flatMap(block => block.nodes));
+	const heldNotes = new Set(notesOf(blocks, notes, classifications));
+	const nameOf = (id: string): string => nodes.find(node => node.id === id)?.name || id;
+
+	return {
+		cannotMove: nodes.filter(node => !isMovable(node)),
+		onFixedBackground: nodes.filter(node => isMovable(node) && held.has(node)),
+		connections: edges.filter(edge => !edge.canWrite).map(({ id, from, to }) => ({ id, from: nameOf(from), to: nameOf(to) })),
+		labels: notes.filter(note => !note.canWrite),
+		heldLabels: notes.filter(note => note.canWrite && heldNotes.has(note)),
+	};
 }
 
 const ROOM: Point = { x: GAP.x / 4, y: GAP.y / 4 };
@@ -47,7 +68,7 @@ function clearShift(moving: readonly Box[], obstacles: readonly Box[], anchors: 
 export function layoutAroundFixed(algorithm: LayoutAlgorithm, nodes: readonly Node[], edges: readonly Edge[], notes: readonly Note[], classifications: readonly NoteClassification[]): Layout {
 	const layout = layoutAroundFrames(algorithm, nodes, edges, notes, classifications);
 	const blocks = fixedBlocks(nodes, notes, classifications);
-	const { cannotMove, onFixedBackground } = stayingNodes(nodes, notes, classifications);
+	const { cannotMove, onFixedBackground } = stayingParts(nodes, edges, notes, classifications);
 	const fixed = new Set([...cannotMove, ...onFixedBackground]);
 	const placeOf = (node: Node): Point => layout.nodes.get(node.key) ?? { x: node.x, y: node.y };
 	const moving = [
@@ -76,14 +97,13 @@ export function layoutAroundFixed(algorithm: LayoutAlgorithm, nodes: readonly No
 
 		return layout.edges.get(edge.key)?.map(bend => shifted(bend, by)) ?? edge.bends;
 	};
-	const stayingNotes = blocks.flatMap(block => [...block.notes, ...notes.filter(note => isTextOn(note, block, classifications))]);
 
 	return {
 		nodes: positions,
 		edges: new Map(edges.map(edge => [edge.key, bendsOf(edge)])),
 		notes: new Map([
 			...[...layout.notes].map(([key, place]) => [key, shifted(place, by)] as const),
-			...stayingNotes.map(({ key, x, y }) => [key, { x, y }] as const),
+			...notesOf(blocks, notes, classifications).map(({ key, x, y }) => [key, { x, y }] as const),
 		]),
 	};
 }

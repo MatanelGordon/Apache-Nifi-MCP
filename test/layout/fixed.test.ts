@@ -180,9 +180,51 @@ describe('the preview of a canvas with components that cannot move', () => {
 		expect(buildPreviewHtml(level, result.currentMetrics, result.options, [], '', 'id', 0, result.staying)).toContain(line);
 	});
 
-	it('says nothing of the kind when everything can move', async () => {
-		const result = await computePreview(levelOf([node('a', 0, 0), node('b', 10, 10)]), null, SIGNAL);
+	/** In the answer, and on the page without its escapes. */
+	const said = (result: Awaited<ReturnType<typeof computePreview>>): readonly string[] => [
+		formatPreviewSummary(result, 'id', null, 15),
+		buildPreviewHtml(result.level, result.currentMetrics, result.options, result.noteClassifications, '', 'id', 0, result.staying).replaceAll('&gt;', '>'),
+	];
 
-		expect(formatPreviewSummary(result, 'id', null, 15)).not.toContain('Cannot be moved');
+	it('says nothing of the kind when everything can move', async () => {
+		const result = await computePreview(levelOf([node('a', 0, 0), node('b', 10, 10)], [edge('a', 'b')], [note('l', 900, 900, 200, 80)]), null, SIGNAL);
+
+		for (const text of said(result)) expect(text).not.toMatch(/Cannot be (?:moved|changed)|Stay too/);
+	});
+
+	it('names connections by their ends and labels by their text, when only those cannot be changed', async () => {
+		const bends = [{ x: 3000, y: 3000 }];
+		const canvas = levelOf(
+			[node('a', 0, 0), node('b', 10, 10), node('f', 20, 20, { kind: 'FUNNEL', name: '' })],
+			[edge('a', 'b', { bends, canWrite: false }), edge('a', 'f', { canWrite: false }), edge('b', 'f')],
+			[note('Orders\nfrom the shop', 50, 60, 200, 80, { canWrite: false }), note('', 90, 90, 200, 80, { canWrite: false }), note('free', 900, 900, 200, 80)],
+		);
+		const result = await computePreview(canvas, null, SIGNAL);
+
+		for (const text of said(result)) {
+			expect(text).toContain('Cannot be changed and keep their bends: connection “Name of a” -> “Name of b” (id-a-b), connection “Name of a” -> “id-f” (id-a-f).');
+			expect(text).toContain('Labels that cannot be moved and stay where they are: “Orders from the shop”, “id-”.');
+			expect(text).not.toContain('id-b-f');
+			expect(text).not.toContain('Cannot be moved and stay where they are: “');
+		}
+	});
+
+	it('names at most ten of each, and says how many more there are', async () => {
+		const keys = Array.from({ length: 12 }, (_, i) => `n${i}`);
+		const canvas = levelOf(
+			[node('a', 0, 0), node('b', 10, 10)],
+			keys.map(key => edge('a', 'b', { key, id: key, canWrite: false })),
+			keys.map(key => note(key, 50, 60, 200, 80, { canWrite: false })),
+		);
+
+		for (const text of said(await computePreview(canvas, null, SIGNAL))) expect(text.match(/ and 2 more\./g)).toHaveLength(2);
+	});
+
+	it('names the labels that stay only because of a background that cannot move', async () => {
+		const area = note('area', 0, 0, 900, 700);
+		const canvas = levelOf([node('a', 40, 60), remote('r', 450, 400), node('c', 300, 2500)], [edge('a', 'c')], [area, note('text', 500, 20, 200, 80)]);
+		const result = await computePreview(canvas, modelSaying({ kind: 'background' }, { kind: 'text', relatedNodeIds: ['a'], placement: 'right' }), SIGNAL);
+
+		for (const text of said(result)) expect(text).toContain('Labels that stay too, because their background holds something that cannot be moved: “area”, “text”.');
 	});
 });
