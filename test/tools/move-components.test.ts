@@ -194,11 +194,104 @@ describe('moving one component', () => {
 		expect(lines()[0]).toMatch(/^Failed: Move processor “Slow enrich” in NiFi Flow \/ Deliver\. /);
 	});
 
+	it.each([500, 502, 503])('counts as moved when NiFi made the change but answered %i', async status => {
+		const { nifi, ids, context, move, at, lines } = await setUp();
+
+		nifi.breakAnswers(ids.slowId, status);
+		expect(await moveComponent(context.client, { kind: 'PROCESSOR', id: ids.slowId }, { x: 9, y: 9 })).toEqual({ from: { x: 0, y: 250 }, to: { x: 9, y: 9 }, changed: true });
+		nifi.breakAnswers(ids.toSlowId, status);
+		expect(await bendConnection(context.client, ids.toSlowId, [{ x: 1, y: 1 }])).toMatchObject({ changed: true });
+		nifi.breakAnswers(ids.auditId, status);
+		expect(await move([{ component: 'Audit log', x: 7, y: 8 }])).toMatch(/^Done: Moved 1 component /);
+		expect(at(ids.auditId)).toEqual([7, 8]);
+		expect(lines()).toEqual(['Moved processor “Audit log” in NiFi Flow / Deliver: from 0, 500 to 7, 8.']);
+	});
+
+	it('does not claim that nothing moved when NiFi answered with an error of its own, and logs it', async () => {
+		const { nifi, ids, move, lines } = await setUp();
+
+		nifi.fail({ method: 'PUT', path: new RegExp(`/${ids.slowId}$`), status: 503, body: 'Busy.' });
+		const { message } = await failureOf(move([{ component: 'Slow enrich', x: 9, y: 9 }]));
+
+		expect(message).toContain('processor “Slow enrich” may or may not have been moved: Busy.');
+		expect(message).not.toContain('was not moved');
+		expect(message).not.toMatch(/^Moved 0/);
+		expect(lines()).toEqual(['Failed: Move processor “Slow enrich” in NiFi Flow / Deliver. Busy.']);
+	});
+
+	it('still says that a refusal moved nothing', async () => {
+		const { nifi, ids, move, lines } = await setUp();
+
+		nifi.fail({ method: 'PUT', path: new RegExp(`/${ids.slowId}$`), status: 403, body: 'No.' });
+		expect((await failureOf(move([{ component: 'Slow enrich', x: 9, y: 9 }]))).message).toBe('Moved 0 of 1 component in NiFi Flow / Deliver.\n- processor “Slow enrich” was not moved: No.');
+		expect(lines()).toEqual([]);
+	});
+
 	it('fails when NiFi took the change but shows another place', async () => {
 		const { nifi, ids, context } = await setUp();
 
 		nifi.fail({ method: 'PUT', path: /^\/processors\//, status: 200, body: '{}', contentType: 'application/json', times: 1 });
 		expect((await failureOf(moveComponent(context.client, { kind: 'PROCESSOR', id: ids.slowId }, { x: 9, y: 9 }))).message).toBe('NiFi accepted 9, 9, but shows 0, 250.');
+	});
+});
+
+describe('a move that reaches NiFi late', () => {
+	const ROW = [['a component', 'slowId'], ['a connection', 'toSlowId']] as const;
+	/** The same edit for both, with a place or bends at that height. */
+	const mover = ({ context, ids }: Awaited<ReturnType<typeof setUp>>, which: 'slowId' | 'toSlowId') => (y: number, expected?: number) => which === 'slowId'
+		? moveComponent(context.client, { kind: 'PROCESSOR', id: ids.slowId }, { x: 0, y }, expected === undefined ? undefined : { x: 0, y: expected })
+		: bendConnection(context.client, ids.toSlowId, [{ x: 0, y }], expected === undefined ? undefined : [{ x: 0, y: expected }]);
+	const heightOf = ({ nifi, ids }: Awaited<ReturnType<typeof setUp>>, which: 'slowId' | 'toSlowId') => which === 'slowId' ? nifi.flow.processors.get(ids.slowId)!.y : nifi.bendsOf(ids.toSlowId)[0]?.y;
+
+	it.each(ROW)('is refused once any later move of %s was made', async (_, which) => {
+		const all = await setUp();
+		const move = mover(all, which);
+
+		await move(10);
+		all.nifi.holdBack(all.ids[which], 1);
+		await expect(move(20)).rejects.toThrow();
+		await move(20);
+		await move(10);
+		expect(all.nifi.deliverLate()).toEqual(['refused']);
+		expect(heightOf(all, which)).toBe(10);
+	});
+
+	it.each(ROW)('is refused once %s was written again where it is, which only happens when the caller expects it there', async (_, which) => {
+		const all = await setUp();
+		const move = mover(all, which);
+
+		await move(10);
+		all.nifi.holdBack(all.ids[which], 2);
+		await expect(move(20)).rejects.toThrow();
+		await expect(move(20)).rejects.toThrow();
+		const sent = all.nifi.changes.length;
+
+		expect(await move(10)).toMatchObject({ changed: false });
+		expect(all.nifi.changes).toHaveLength(sent);
+		expect(await move(10, 10)).toMatchObject({ changed: false });
+		expect(all.nifi.changes).toHaveLength(sent + 1);
+		expect(all.nifi.deliverLate()).toEqual(['refused', 'refused']);
+		expect(heightOf(all, which)).toBe(10);
+	});
+
+	it('stays uncertain when what NiFi shows afterwards is no component', async () => {
+		const { nifi, ids, context } = await setUp();
+		const { client } = context;
+		const get = async <T>(path: string): Promise<T> => nifi.changes.length > 0 ? null as T : client.get<T>(path);
+
+		await expect(moveComponent({ ...client, get }, { kind: 'PROCESSOR', id: ids.slowId }, { x: 9, y: 9 })).rejects.toThrow(/^NiFi accepted the change\. Where it is now could not be read/);
+	});
+
+	it.each(ROW)('is not called refused when writing %s again got no answer and left no trace', async (_, which) => {
+		const all = await setUp();
+		const move = mover(all, which);
+
+		await move(10);
+		all.nifi.holdBack(all.ids[which], 1);
+		await expect(move(10, 10)).rejects.toThrow(/did not answer/);
+		// This time NiFi does it, and only the answer breaks. Its revision tells.
+		all.nifi.breakAnswers(all.ids[which], 503);
+		expect(await move(10, 10)).toMatchObject({ changed: false });
 	});
 });
 

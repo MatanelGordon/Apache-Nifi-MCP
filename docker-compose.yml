@@ -35,6 +35,9 @@ services:
       MCP_PLAN_TTL_MINUTES: ${MCP_PLAN_TTL_MINUTES:-}
       # Pending plans per NiFi address and username (20 by default, 1 to 100). Each process keeps at most 100 in all.
       MCP_PLANS_PER_USER: ${MCP_PLANS_PER_USER:-}
+      # Where browsers open the page of a layout preview, such as https://nifi-mcp.example.com behind a proxy.
+      # Empty: the port that is published above.
+      MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-http://127.0.0.1:${NIFI_MCP_PORT:-3001}}
       # named: the model changes only what the request names, so that an instruction hidden in the flow cannot
       # make it change something else (the default). any: no such check.
       MCP_CHANGE_SCOPE: ${MCP_CHANGE_SCOPE:-}

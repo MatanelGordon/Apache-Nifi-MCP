@@ -6,14 +6,13 @@ import { count } from '../agent/words.js';
 import { digest } from '../changes/basis.js';
 import { ChangeError, findComponent, quoteName, shownPath, singleLine } from '../changes/resolve.js';
 import { componentReference, pointFields } from '../changes/steps.js';
-import { bendConnection, moveComponent, showBends, showPoint } from '../nifi/positions.js';
-import { watchWrites } from '../nifi/writes.js';
+import { bendConnection, MAX_BENDS, moveComponent, showBends, showPoint } from '../nifi/positions.js';
+import { isNoRefusal, watchWrites } from '../nifi/writes.js';
 import { canvasItems, findOnCanvas, type CanvasItem } from './canvas.js';
 import { pathOf } from './format.js';
 import { componentTarget } from './targets.js';
 
 const MAX_COMPONENTS = 100;
-const MAX_BENDS = 50;
 /** With more components than this, the request has to name their group instead of each of them. */
 const MAX_NAMED_ONE_BY_ONE = 10;
 
@@ -124,9 +123,13 @@ interface Outcome {
 	readonly state: 'moved' | 'there' | 'failed';
 	readonly line: string;
 	readonly wasRunning?: string;
+	/** It failed, but NiFi may have moved it all the same. */
+	readonly isUncertain?: boolean;
+	/** Why it failed, for a caller in code that wants to know whether trying again may help. */
+	readonly cause?: unknown;
 }
 
-async function move({ group, components, shift }: Args, { client, changes, signal }: ToolContext): Promise<string> {
+async function move({ group, components, shift }: Args, { client, changes, signal, expectedPlaces }: ToolContext): Promise<string> {
 	// What is wrong with the call itself is refused as a whole, before anything moves.
 	const wanted = components.map(entry => ({ reference: entry.component, move: moveOf(entry, shift) }));
 	const flow = await openGroup(client, group);
@@ -150,10 +153,10 @@ async function move({ group, components, shift }: Args, { client, changes, signa
 
 		if (!item) return { state: 'failed', line: `${quoteName(reference)} was not moved: ${problem}` };
 
-		const watched = watchWrites(client);
+		const watched = watchWrites(client, isNoRefusal);
 
 		try {
-			const { line, changed } = await carryOut(watched.client, item, wantedMove);
+			const { line, changed } = await carryOut(watched.client, item, wantedMove, expectedPlaces?.get(item.id));
 
 			if (!changed) return { state: 'there', line: `${item.text} was there already: ${line}` };
 
@@ -165,10 +168,14 @@ async function move({ group, components, shift }: Args, { client, changes, signa
 			if (!isExpected(error)) throw error;
 
 			const why = singleLine(describeError(error));
+			// The layout tools retry by it, and the error itself may only say what was read afterwards.
+			const cause = error instanceof ChangeError ? error.cause : error;
 
-			if (watched.mayHaveChanged()) changes.record(`Failed: Move ${item.text} in ${place}. ${why}`);
+			if (!watched.mayHaveChanged()) return { state: 'failed', line: `${item.text} was not moved: ${why}`, cause };
 
-			return { state: 'failed', line: `${item.text} was not moved: ${why}` };
+			changes.record(`Failed: Move ${item.text} in ${place}. ${why}`);
+
+			return { state: 'failed', line: `${item.text} may or may not have been moved: ${why}`, cause, isUncertain: true };
 		}
 	};
 	// One after the other, so that the change log has them in the order of the list. NiFi takes a few milliseconds for each.
@@ -178,7 +185,7 @@ async function move({ group, components, shift }: Args, { client, changes, signa
 
 	const text = report(outcomes, place);
 
-	if (outcomes.every(outcome => outcome.state === 'failed')) throw new ChangeError(text);
+	if (outcomes.every(outcome => outcome.state === 'failed')) throw new ChangeError(text, { cause: outcomes.find(outcome => outcome.cause !== undefined)?.cause });
 
 	return text;
 }
@@ -203,20 +210,20 @@ function moveOf({ component, x, y, bends }: Entry, shift: Args['shift']): Move {
 	return { kind: 'place', to: { x, y } };
 }
 
-async function carryOut(client: NiFiClient, item: CanvasItem, wanted: Move): Promise<{ readonly line: string; readonly changed: boolean }> {
+async function carryOut(client: NiFiClient, item: CanvasItem, wanted: Move, expected?: Point | readonly Point[]): Promise<{ readonly line: string; readonly changed: boolean }> {
 	const shifted = (from: Point): Point => wanted.kind === 'shift' ? { x: from.x + wanted.dx, y: from.y + wanted.dy } : from;
 
 	if (item.kind === 'CONNECTION') {
 		if (wanted.kind === 'place') throw new ChangeError('A connection has no position. Give bends instead.');
 
-		const { from, to, changed } = await bendConnection(client, item.id, wanted.kind === 'bend' ? wanted.bends : bends => bends.map(shifted));
+		const { from, to, changed } = await bendConnection(client, item.id, wanted.kind === 'bend' ? wanted.bends : bends => bends.map(shifted), expected && 'x' in expected ? undefined : expected);
 
 		return { line: changed ? `bends from ${showBends(from)} to ${showBends(to)}` : `bends ${showBends(to)}`, changed };
 	}
 
 	if (wanted.kind === 'bend') throw new ChangeError('Only a connection has bends. Give x and y instead.');
 
-	const { from, to, changed } = await moveComponent(client, item, wanted.kind === 'place' ? wanted.to : shifted);
+	const { from, to, changed } = await moveComponent(client, item, wanted.kind === 'place' ? wanted.to : shifted, expected && 'x' in expected ? expected : undefined);
 
 	return { line: changed ? `from ${showPoint(from)} to ${showPoint(to)}` : showPoint(to), changed };
 }
@@ -225,9 +232,10 @@ function report(outcomes: readonly Outcome[], place: string): string {
 	const moved = outcomes.filter(outcome => outcome.state === 'moved');
 	const running = moved.flatMap(outcome => outcome.wasRunning ?? []);
 	const total = count(outcomes.length, 'component');
+	const sure = outcomes.some(outcome => outcome.isUncertain) ? 'Known to have moved: ' : 'Moved ';
 
 	return [
-		`${moved.length > 0 ? 'Done: ' : ''}Moved ${moved.length === outcomes.length ? total : `${moved.length} of ${total}`} in ${place}.`,
+		`${moved.length > 0 ? 'Done: ' : ''}${moved.length === outcomes.length ? `Moved ${total}` : `${sure}${moved.length} of ${total}`} in ${place}.`,
 		...outcomes.map(outcome => `- ${outcome.line}`),
 		running.length > 0 && `Running while they were moved, which does not disturb them: ${running.join(', ')}.`,
 		moved.length > 0 && 'NiFi shows the new places. To undo this, move them back to the old ones above.',

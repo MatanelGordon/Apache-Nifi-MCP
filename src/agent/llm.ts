@@ -7,7 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { untilAborted } from './abort.js';
-import { createDecisionRequest, DEFAULT_DECISION_REQUEST, type DecisionRequestSettings, type Posted } from './decision-request.js';
+import { createDecisionRequest, createFieldRequest, DEFAULT_DECISION_REQUEST, NO_THINKING, withoutThoughts, type DecisionRequestSettings, type Posted } from './decision-request.js';
 import { LlmError } from './llm-error.js';
 import { count, seconds } from './words.js';
 
@@ -38,6 +38,18 @@ export interface Llm {
 	chat(messages: readonly ChatMessage[], tools: readonly ToolSpec[], signal: AbortSignal): Promise<Reply>;
 	/** Asks one question that the prompt wants answered with Y or N. Throws `UnclearAnswer` when the model answers neither. */
 	decide(prompt: string, signal: AbortSignal): Promise<Decision>;
+	/**
+	 * Asks one question that the prompt wants answered with JSON. A server that knows schemas keeps the
+	 * model to `schema`, others ignore it, so the caller has to check the answer.
+	 */
+	json(prompt: string, schema: object, maxTokens: number, signal: AbortSignal): Promise<JsonText>;
+}
+
+export interface JsonText {
+	/** Without thoughts. Empty when the model only thought. */
+	readonly text: string;
+	/** The model ran out of room, so the text may have no end. */
+	readonly isCut: boolean;
 }
 
 export interface Decision {
@@ -251,7 +263,9 @@ export function createLlm(options: LlmOptions): Llm {
 		}
 	}
 
-	const askYesNo = createDecisionRequest(options.decisions ?? DEFAULT_DECISION_REQUEST, askOnce);
+	const decisions = options.decisions ?? DEFAULT_DECISION_REQUEST;
+	const askYesNo = createDecisionRequest(decisions, askOnce);
+	const askJson = createFieldRequest(decisions.body, askOnce);
 
 	return {
 		address,
@@ -263,6 +277,13 @@ export function createLlm(options: LlmOptions): Llm {
 			throw new UnclearAnswerError(`The model server at ${address} gave no usable Y or N, asked ${count(rest.tries, 'time')}. ${isThinking
 				? 'The model thinks and the server cannot switch it off: set MCP_DECISION_REQUEST_BODY or serve a non-thinking model.'
 				: 'The model wrote something else. Use another model.'}`, rest.answer);
+		},
+		async json(prompt, schema, maxTokens, signal) {
+			// A thinking model otherwise spends the room on its thoughts, and some servers then send no text at all.
+			const wishes = { ...NO_THINKING, response_format: { type: 'json_schema', json_schema: { name: 'answer', strict: true, schema } } };
+			const { content, isCut } = await askJson(prompt, maxTokens, wishes, signal);
+
+			return { text: withoutThoughts(content), isCut };
 		},
 		async chat(messages, tools, signal) {
 			const body = {

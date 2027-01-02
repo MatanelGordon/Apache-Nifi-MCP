@@ -33,6 +33,9 @@ export async function toolContextFor(resources: Resources, nifi: FakeNiFi, optio
 
 	if (!options.jobs) resources.defer(jobs.close);
 
+	// Runs before that, and before the folder goes. Closing does not wait, and Windows removes no file that a thread still has open.
+	resources.defer(() => endAnalyses(jobs, owner));
+
 	let progressMessages: readonly string[] = [];
 
 	return {
@@ -43,6 +46,14 @@ export async function toolContextFor(resources: Resources, nifi: FakeNiFi, optio
 		progress: message => { progressMessages = [...progressMessages, message]; },
 		get progressMessages() { return progressMessages; },
 	};
+}
+
+async function endAnalyses(jobs: ToolContext['jobs'], owner: string): Promise<void> {
+	const ids = jobs.list(owner).map(job => job.id);
+
+	for (const id of ids) jobs.cancel(owner, id);
+
+	await Promise.all(ids.map(id => jobs.whenDone(owner, id)));
 }
 
 /** Checks `args` as the model's call would be checked, then runs the tool. Throws what the tool throws. */

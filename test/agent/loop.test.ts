@@ -355,7 +355,7 @@ describe('the agent', () => {
 		const signal = new AbortController().signal;
 		const onProgress = vi.fn<(message: string) => void>();
 		const answer = await runAgent({
-			llm: { address: 'test', chat, decide: async () => { throw new Error('unexpected'); } }, tools: [echo], system: 'Test.', request: 'Count.',
+			llm: { address: 'test', chat, json: async () => { throw new Error('unexpected'); }, decide: async () => { throw new Error('unexpected'); } }, tools: [echo], system: 'Test.', request: 'Count.',
 			context: bareContext(signal), maxSteps: 3, contextTokens: 2200, signal, onProgress,
 		});
 

@@ -1,4 +1,4 @@
-import { mayHaveHappened, type NiFiClient } from 'nifi-analyzer';
+import { mayHaveHappened, NiFiError, type NiFiClient } from 'nifi-analyzer';
 
 export interface WatchedClient {
 	/** The same NiFi client, but every request that changes something is noted. */
@@ -8,11 +8,19 @@ export interface WatchedClient {
 }
 
 /**
+ * The stricter rule, for a change that is read back afterwards: only a refusal, or a request that was never sent, is
+ * sure to have changed nothing. A 500 may come after the change was saved, a 503 from a proxy that lost NiFi
+ * after passing the request on, and a page that is not from NiFi takes the place of its answer.
+ */
+export const isNoRefusal = (error: unknown): boolean =>
+	mayHaveHappened(error) || (error instanceof NiFiError && (error.kind === 'not-nifi' || (error.status ?? 0) >= 500));
+
+/**
  * Tells whether anything may have changed in NiFi through this client. A change that NiFi
  * refused (403, 409) or that never got sent changed nothing; one it took, or whose answer got
- * lost on the way back, may have.
+ * lost on the way back, may have. `mayHaveWorked` decides which failures those are.
  */
-export function watchWrites(client: NiFiClient): WatchedClient {
+export function watchWrites(client: NiFiClient, mayHaveWorked = mayHaveHappened): WatchedClient {
 	let hasWritten = false;
 	const write = async <T>(work: Promise<T>): Promise<T> => {
 		try {
@@ -22,7 +30,7 @@ export function watchWrites(client: NiFiClient): WatchedClient {
 
 			return result;
 		} catch (error) {
-			hasWritten ||= mayHaveHappened(error);
+			hasWritten ||= mayHaveWorked(error);
 			throw error;
 		}
 	};

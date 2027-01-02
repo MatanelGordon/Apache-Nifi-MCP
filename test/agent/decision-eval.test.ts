@@ -6,7 +6,7 @@ import { PROJECT_ROOT } from '../../src/config.js';
 
 const cases = readCases(path.join(PROJECT_ROOT, 'scripts/decision-cases.json'));
 
-const llmThat = (decide: Llm['decide']): Llm => ({ address: 'http://model/v1', chat: vi.fn<Llm['chat']>(), decide });
+const llmThat = (decide: Llm['decide']): Llm => ({ address: 'http://model/v1', chat: vi.fn<Llm['chat']>(), json: vi.fn<Llm['json']>(), decide });
 
 describe('the cases for a real model', () => {
 	it('are half right and half wrong, in all four ways', () => {

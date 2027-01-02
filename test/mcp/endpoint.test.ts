@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import { addSampleFlow } from '../../nifi-analyzer/test/support/sample-flow.js';
 import { startApp } from '../support/app.js';
+import { startFakeBuildingNiFi } from '../support/fake-building.js';
 import { startFakeVllm, type Turn } from '../support/fake-vllm.js';
 import { connectTo } from '../support/mcp.js';
 
@@ -57,7 +58,7 @@ describe('the MCP endpoint', () => {
 		const ai = await connect();
 
 		expect(ai.client.getServerVersion()).toMatchObject({ name: 'nifi-mcp', version: expect.stringMatching(/^\d/) });
-		expect((await ai.client.listTools()).tools.map(tool => tool.name)).toEqual(['nifi']);
+		expect((await ai.client.listTools()).tools.map(tool => tool.name)).toEqual(['nifi', 'nifi_layout_preview', 'nifi_layout_apply']);
 		expect(await ai.ask(ask)).toEqual({ isError: false, text: 'A flow with three groups.\n\nNothing was changed in NiFi.' });
 	});
 
@@ -98,7 +99,7 @@ describe('the MCP endpoint', () => {
 		}
 
 		expect((await raw(LIST, { 'mcp-session-id': session })).status).toBe(200);
-		expect((await (await connect()).client.listTools()).tools).toHaveLength(1);
+		expect((await (await connect()).client.listTools()).tools).toHaveLength(3);
 		await expect(connectTo(resources, (await setUp({ MCP_AUTH_TOKEN: AUTH_TOKEN })).app.url)).rejects.toThrow();
 	});
 
@@ -159,7 +160,7 @@ describe('the MCP endpoint', () => {
 		expect((await raw(LIST, { 'mcp-session-id': idle })).status).toBe(404);
 		release();
 		expect(await answer).toEqual({ isError: false, text: 'Done at last.\n\nNothing was changed in NiFi.' });
-		expect((await ai.client.listTools()).tools).toHaveLength(1);
+		expect((await ai.client.listTools()).tools).toHaveLength(3);
 	});
 
 	it('does not forget a session with a call in progress, however long the call takes', async () => {
@@ -177,7 +178,64 @@ describe('the MCP endpoint', () => {
 		expect(await answer).toEqual({ isError: false, text: 'Done at last.\n\nNothing was changed in NiFi.' });
 		vi.spyOn(Date, 'now').mockReturnValue(start + 180 * 60_000);
 		vi.advanceTimersByTime(5 * 60_000);
-		expect((await ai.client.listTools()).tools).toHaveLength(1);
+		expect((await ai.client.listTools()).tools).toHaveLength(3);
+	});
+
+	describe('with a layout tool in progress', () => {
+		/** An AI client whose layout call waits for the model, and as many sessions beside it as it takes to push one out. */
+		async function setUpLayoutCall(env: Readonly<Record<string, string>>, answer: string) {
+			let open = (): void => undefined;
+			const gate = new Promise<void>(resolve => { open = resolve; });
+			const nifi = await startFakeBuildingNiFi(resources);
+			const { deliverId } = addSampleFlow(nifi);
+
+			nifi.addLabel({ text: 'Orders', groupId: deliverId, x: 500, y: 0, width: 200, height: 80 });
+			const vllm = await startFakeVllm(resources, { otherwise: async () => {
+				await gate;
+
+				return { text: answer };
+			} });
+			const app = await startApp(resources, { VLLM_URL: vllm.url, VLLM_MODEL: 'test-model', ...env });
+			const { client } = await connectTo(resources, app.url);
+			const call = async (name: string, input: object) => {
+				const { content, isError = false } = await client.callTool({ name, arguments: { nifi: nifi.url, ...input } });
+
+				return { text: (content as readonly { readonly text: string }[])[0]!.text, isError };
+			};
+
+			return {
+				vllm, call, release: () => open(),
+				crowd: () => Promise.all(Array.from({ length: 101 }, async () => {
+					const reply = await fetch(`${app.url}/mcp`, { method: 'POST', headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json' }, body: JSON.stringify(INITIALIZE) });
+
+					expect(reply.status).toBe(200);
+					await reply.text();
+				})),
+			};
+		}
+
+		it('never closes the session of a preview to make room', async () => {
+			const { vllm, call, release, crowd } = await setUpLayoutCall({}, '{"kind":"uncertain","relatedNodeIds":[]}');
+			const answer = call('nifi_layout_preview', { group: 'Deliver' }).catch((error: unknown) => error);
+
+			await vi.waitFor(() => expect(vllm.requests).toHaveLength(1));
+			await crowd();
+			release();
+			expect(await answer).toMatchObject({ isError: false, text: expect.stringContaining('preview_id: ') });
+		});
+
+		it('never closes the session of an apply to make room, which would leave it half done', async () => {
+			// The decision layer asks before each move, so the apply waits for the model as well.
+			const { vllm, call, release, crowd } = await setUpLayoutCall({ MCP_DECISION_LAYER: 'on' }, 'Y');
+			const { text } = await call('nifi_layout_preview', { group: 'Deliver', classify_notes: false });
+			const asked = vllm.requests.length;
+			const answer = call('nifi_layout_apply', { preview_id: /^preview_id: (\S+)$/m.exec(text)?.[1], option: 'B' }).catch((error: unknown) => error);
+
+			await vi.waitFor(() => expect(vllm.requests.length).toBeGreaterThan(asked));
+			await crowd();
+			release();
+			expect(await answer).toMatchObject({ isError: false, text: expect.stringContaining('Applied option B') });
+		});
 	});
 
 	it('forgets a session after an hour without use', async () => {

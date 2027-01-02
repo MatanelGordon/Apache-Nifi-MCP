@@ -61,6 +61,25 @@ describe('the settings', () => {
 		});
 	});
 
+	it.each([
+		['https://nifi-mcp.example.com', 'https://nifi-mcp.example.com'],
+		['https://nifi-mcp.example.com/', 'https://nifi-mcp.example.com'],
+		['https://Example.com:443/tools/nifi//', 'https://example.com/tools/nifi'],
+		['http://[::1]:8080', 'http://[::1]:8080'],
+		// Whatever ends up in an answer stays one address on one line.
+		['https://example.com/a b\n"<i>', 'https://example.com/a%20b%22%3Ci%3E'],
+	])('take the public address %j', (given, publicUrl) => {
+		expect(loadConfig({ VLLM_URL, MCP_PUBLIC_URL: given }).publicUrl).toBe(publicUrl);
+	});
+
+	it('have no public address unless it is set', () => {
+		expect(loadConfig({ VLLM_URL }).publicUrl).toBeUndefined();
+	});
+
+	it('do not print the login in a refused public address', () => {
+		expect(problem({ VLLM_URL, MCP_PUBLIC_URL: 'https://ada:do-not-print@nifi-mcp.example.com' })).not.toContain('do-not-print');
+	});
+
 	it('need the address of vLLM', () => {
 		expect(problem({})).toBe('Invalid settings:\n  VLLM_URL: is required: the address of the OpenAI-compatible API of vLLM, such as http://vllm:8000/v1');
 	});
@@ -96,6 +115,10 @@ describe('the settings', () => {
 		['MCP_DECISION_MAX_TOKENS', '8193', ''],
 		...['think: false', '[1]', '"think"', 'null', '5'].map(body => ['MCP_DECISION_REQUEST_BODY', body, 'must be a JSON object, such as']),
 		...RESERVED_FIELDS.map(field => ['MCP_DECISION_REQUEST_BODY', `{"think":false,"${field}":true}`, `must not contain ${field}.`]),
+		...['nifi-mcp.example.com', 'ftp://nifi-mcp.example.com', 'data:text/html,hello', 'file:///etc/passwd', '//evil.example', 'https://'].map(url => ['MCP_PUBLIC_URL', url, 'must be an http:// or https:// address, such as https://nifi-mcp.example.com']),
+		['MCP_PUBLIC_URL', 'https://user:secret@nifi-mcp.example.com', 'must not contain a login'],
+		['MCP_PUBLIC_URL', 'https://secret@nifi-mcp.example.com', 'must not contain a login'],
+		...['?to=https://evil.example', '#top', '?', '#'].map(end => ['MCP_PUBLIC_URL', `https://nifi-mcp.example.com/${end}`, 'must not contain a query or a fragment']),
 		['PORT', '70000', ''],
 		['NIFI_VERIFY_TLS', 'maybe', ''],
 	])('are refused with the name of the wrong one (%s=%s)', (name, value, message) => {
@@ -113,7 +136,7 @@ describe('the settings', () => {
 	});
 
 	// Docker Compose passes a variable that is not set as empty text.
-	it.each(['PORT', 'VLLM_TOKEN', 'VLLM_MODEL', 'AGENT_MAX_STEPS', 'AGENT_CONTEXT_TOKENS', 'MCP_AUTH_TOKEN', 'MCP_READ_ONLY', 'MCP_REQUIRE_PROFILES', 'MCP_ALLOW_PROFILES_WITHOUT_TOKEN', 'NIFI_PROFILES_FILE', 'MCP_REQUIRE_PLAN', 'MCP_PLAN_TTL_MINUTES', 'MCP_PLANS_PER_USER', 'MCP_CHANGE_SCOPE', 'MCP_DECISION_LAYER', 'MCP_DECISION_MAX_ROUNDS', 'MCP_DECISION_MAX_TOKENS', 'MCP_DECISION_REQUEST_BODY', 'MCP_TOKEN'])('take an empty %s as not set', name => {
+	it.each(['PORT', 'VLLM_TOKEN', 'VLLM_MODEL', 'AGENT_MAX_STEPS', 'AGENT_CONTEXT_TOKENS', 'MCP_AUTH_TOKEN', 'MCP_READ_ONLY', 'MCP_REQUIRE_PROFILES', 'MCP_ALLOW_PROFILES_WITHOUT_TOKEN', 'NIFI_PROFILES_FILE', 'MCP_REQUIRE_PLAN', 'MCP_PLAN_TTL_MINUTES', 'MCP_PLANS_PER_USER', 'MCP_PUBLIC_URL', 'MCP_CHANGE_SCOPE', 'MCP_DECISION_LAYER', 'MCP_DECISION_MAX_ROUNDS', 'MCP_DECISION_MAX_TOKENS', 'MCP_DECISION_REQUEST_BODY', 'MCP_TOKEN'])('take an empty %s as not set', name => {
 		expect(loadConfig({ VLLM_URL, [name]: ' ' })).toEqual(loadConfig({ VLLM_URL }));
 	});
 
@@ -132,6 +155,13 @@ describe('the settings', () => {
 
 		// oxlint-disable-next-line eslint/no-template-curly-in-string -- This assertion checks the literal Docker Compose variable expression.
 		expect(compose).toContain('- "127.0.0.1:${NIFI_MCP_PORT:-3001}:3001"');
+	});
+
+	it('name the published port of Docker Compose in the preview address, unless there is a public one', () => {
+		const compose = readFileSync(path.join(PROJECT_ROOT, 'docker-compose.yml'), 'utf8');
+
+		// oxlint-disable-next-line eslint/no-template-curly-in-string -- This assertion checks the literal Docker Compose variable expression.
+		expect(compose).toContain('MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-http://127.0.0.1:${NIFI_MCP_PORT:-3001}}');
 	});
 
 	it('document the stricter tool input when profiles are configured', () => {

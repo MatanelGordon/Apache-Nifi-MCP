@@ -41,7 +41,7 @@ export function testConfig(resources: Resources, env: Readonly<Record<string, st
 
 /** Without HTTP in between. */
 export async function connectDirectly(resources: Resources, env: Readonly<Record<string, string>>): Promise<Ai & { readonly services: Services }> {
-	const services = createServices(testConfig(resources, env));
+	const services = createServices(testConfig(resources, env), { servesPreviewPages: true });
 
 	resources.defer(services.close);
 	const [near, far] = InMemoryTransport.createLinkedPair();

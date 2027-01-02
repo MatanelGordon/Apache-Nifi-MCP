@@ -1,5 +1,6 @@
 /**
- * How one yes or no question is asked, so that it works on any OpenAI-compatible server (ADR-0008).
+ * How one question is asked without tools, for a yes or no or for JSON, so that it works on any
+ * OpenAI-compatible server (ADR-0008).
  * Servers differ in which fields they take and in where the thoughts of a model end up. What a
  * server refuses is learned from its answer, and what it takes is remembered.
  */
@@ -49,7 +50,7 @@ const THOUGHTS_OPEN = /^\s*<(?:think|thinking|reasoning)>/i;
 const FENCE = /```[\w-]*\r?\n/g;
 
 /** The text without thoughts. Without a reasoning parser, vLLM, SGLang and llama.cpp leave them in it. */
-const withoutThoughts = (content: string): string => content.replaceAll(THOUGHTS, '').replace(THOUGHTS_BEFORE, '').trim();
+export const withoutThoughts = (content: string): string => content.replaceAll(THOUGHTS, '').replace(THOUGHTS_BEFORE, '').trim();
 
 /** Y or N from the first word alone, so that “Yellow” is no Y, and a text that only mentions one is no answer. */
 export function parseYesNo(content: string): boolean | undefined {
@@ -72,9 +73,12 @@ const settled = ({ content, isCut }: { readonly content: string; readonly isCut:
 
 // --- Finding out what the server takes -------------------------------------------------------
 
-type Field = 'temperature' | 'reasoning_effort' | 'chat_template_kwargs' | 'max_tokens';
+type Field = 'temperature' | 'reasoning_effort' | 'chat_template_kwargs' | 'response_format' | 'max_tokens';
+/** What a request asks for besides the room for the answer. A server may refuse any of it. */
+type Wishes = Readonly<Partial<Record<Exclude<Field, 'max_tokens'>, unknown>>>;
 
-const FIELDS: Readonly<Record<Exclude<Field, 'max_tokens'>, unknown>> = {
+/** Short and the same every time. */
+export const NO_THINKING: Wishes = {
 	temperature: 0,
 	// Switches thinking off in LM Studio, Ollama, llama.cpp, SGLang, new vLLM and OpenAI, for models that allow it.
 	reasoning_effort: 'none',
@@ -87,19 +91,20 @@ const NAMED: Readonly<Record<Field, RegExp>> = {
 	temperature: /\btemperature\b/i,
 	reasoning_effort: /\breasoning/i,
 	chat_template_kwargs: /\b(?:chat_template_kwargs|enable_thinking)\b/i,
+	response_format: /\b(?:response_format|json_schema)\b/i,
 	max_tokens: /\bmax_tokens\b/i,
 };
 /** When a refusal names none of them: the least common field goes first. */
-const LEAST_COMMON_FIRST: readonly Field[] = ['reasoning_effort', 'chat_template_kwargs', 'temperature', 'max_tokens'];
+const LEAST_COMMON_FIRST: readonly Field[] = ['response_format', 'reasoning_effort', 'chat_template_kwargs', 'temperature', 'max_tokens'];
 /** OpenAI answers with HTTP 400 when a model thinks until its tokens run out. The request itself was fine. */
 const RAN_OUT = /could not finish the message because max_tokens/i;
 
 /** The fields given up so far. `max_tokens` is not left out but sent as `max_completion_tokens`, as OpenAI wants it. */
 type GivenUp = ReadonlySet<Field>;
 
-/** Gives up the field that the refusal is about, or null when none is left. So there are four changes at most. */
-function giveUp(givenUp: GivenUp, fixed: Readonly<Record<string, unknown>>, { text, param }: { readonly text: string; readonly param: string | undefined }): GivenUp | null {
-	const left = LEAST_COMMON_FIRST.filter(field => !givenUp.has(field) && !(field in fixed));
+/** Gives up the field that the refusal is about, or null when none is left. So there are five changes at most. */
+function giveUp(givenUp: GivenUp, wishes: Wishes, fixed: Readonly<Record<string, unknown>>, { text, param }: { readonly text: string; readonly param: string | undefined }): GivenUp | null {
+	const left = LEAST_COMMON_FIRST.filter(field => (field === 'max_tokens' || field in wishes) && !givenUp.has(field) && !(field in fixed));
 	const byParam = param === undefined ? undefined : left.find(field => NAMED[field].test(param));
 	// “Unsupported parameter: 'max_tokens'… Use 'max_completion_tokens'”: what is wrong comes first.
 	const named = left.map(field => ({ field, at: text.search(NAMED[field]) })).filter(({ at }) => at >= 0).sort((a, b) => a.at - b.at)[0]?.field;
@@ -108,49 +113,55 @@ function giveUp(givenUp: GivenUp, fixed: Readonly<Record<string, unknown>>, { te
 	return field ? new Set([...givenUp, field]) : null;
 }
 
-function fieldsFor(givenUp: ReadonlySet<string>, maxTokens: number, fixed: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
-	const own = Object.entries(FIELDS).filter(([field]) => !givenUp.has(field));
+function fieldsFor(givenUp: ReadonlySet<string>, maxTokens: number, wishes: Wishes, fixed: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
+	const own = Object.entries(wishes).filter(([field]) => !givenUp.has(field));
 
 	return { [givenUp.has('max_tokens') ? 'max_completion_tokens' : 'max_tokens']: maxTokens, ...Object.fromEntries(own), ...fixed };
 }
 
-/** Asks with `post`. One of these belongs to one model on one server, and remembers what that takes. */
-export function createDecisionRequest(settings: DecisionRequestSettings, post: (fields: Readonly<Record<string, unknown>>, prompt: string, signal: AbortSignal) => Promise<Posted>) {
-	const rooms = [...FIRST_TRIES.filter(room => room < settings.maxTokens), settings.maxTokens];
-	let known: GivenUp = new Set();
-	let logged = '';
+type Post = (fields: Readonly<Record<string, unknown>>, prompt: string, signal: AbortSignal) => Promise<Posted>;
 
-	async function askOnce(prompt: string, room: number, signal: AbortSignal) {
+/** Asks with `post`, leaving out what the server refuses. One of these belongs to one model on one server, and remembers what that takes. */
+export function createFieldRequest(fixed: Readonly<Record<string, unknown>>, post: Post) {
+	let known: GivenUp = new Set();
+
+	return async (prompt: string, room: number, wishes: Wishes, signal: AbortSignal) => {
 		for (let givenUp = known; ;) {
-			const fields = fieldsFor(givenUp, room, settings.body);
+			const fields = fieldsFor(givenUp, room, wishes, fixed);
 			const posted = await post(fields, prompt, signal);
 			const ranOut = posted.kind === 'refused' && RAN_OUT.test(posted.text);
 
 			if (posted.kind === 'answer' || ranOut) {
 				// Only now: a request that is refused to the end has another problem, which says nothing about the fields.
 				known = givenUp;
-				const names = Object.keys(fields);
 
-				if (logged !== names.join(',')) console.error(`The decision layer asks the model with ${names.join(', ')}.`);
-
-				logged = names.join(',');
-
-				return { names, ...(posted.kind === 'answer' ? posted : { content: '', isCut: true, tokens: undefined }) };
+				return { names: Object.keys(fields), ...(posted.kind === 'answer' ? posted : { content: '', isCut: true, tokens: undefined }) };
 			}
 
-			const next = giveUp(givenUp, settings.body, posted);
+			const next = giveUp(givenUp, wishes, fixed, posted);
 
 			if (!next) throw posted.error;
 
 			givenUp = next;
 		}
-	}
+	};
+}
+
+/** Asks for Y or N, with more room each time the answer did not fit. */
+export function createDecisionRequest(settings: DecisionRequestSettings, post: Post) {
+	const rooms = [...FIRST_TRIES.filter(room => room < settings.maxTokens), settings.maxTokens];
+	const askOnce = createFieldRequest(settings.body, post);
+	let logged = '';
 
 	return async (prompt: string, signal: AbortSignal): Promise<Answered> => {
 		let tokens: number | undefined;
 
 		for (const [index, room] of rooms.entries()) {
-			const { content, isCut, names, tokens: used } = await askOnce(prompt, room, signal);
+			const { content, isCut, names, tokens: used } = await askOnce(prompt, room, NO_THINKING, signal);
+
+			if (logged !== names.join(',')) console.error(`The decision layer asks the model with ${names.join(', ')}.`);
+
+			logged = names.join(',');
 
 			if (used !== undefined) tokens = (tokens ?? 0) + used;
 

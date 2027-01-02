@@ -1,0 +1,13 @@
+test/mcp/stdio.test.ts | the program for AI clients that start one explains what is missing instead of starting
+test/mcp/stdio.test.ts | the program for AI clients that start one is the same server, in its own process
+test/mcp/stdio.test.ts | the program for AI clients that start one keeps analyses in a private data folder of each process, and removes it at the end
+test/mcp/stdio.test.ts | the program for AI clients that start one starts with profiles without an HTTP token or a warning
+test/mcp/stdio.test.ts | the program for AI clients that start one writes only the protocol to its output, and ends with the AI client that started it
+test/server/program.test.ts | the server program explains wrong settings instead of showing a stack trace
+test/server/program.test.ts | the server program names the profiles and warns only when the operator opts out of a token (token: false)
+test/server/program.test.ts | the server program names the profiles and warns only when the operator opts out of a token (token: true)
+test/server/program.test.ts | the server program refuses profiles without a token on 0.0.0.0 unless explicitly allowed
+test/server/program.test.ts | the server program refuses profiles without a token on 127.0.0.1 unless explicitly allowed
+test/server/program.test.ts | the server program says where AI clients and the model are, and stops when asked to
+test/server/program.test.ts | the server program still starts without a token when there are no profiles
+test/tools/analysis.test.ts | analysing for the model says how far it has got while it waits, and how to keep waiting when that takes too long

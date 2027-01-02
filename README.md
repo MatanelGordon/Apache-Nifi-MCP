@@ -31,6 +31,7 @@ It is built on [NiFi Analyzer](https://github.com/MatanelGordon/nifi-analyzer), 
 | Registries, buckets, flows and versions | Change a versioned process group to another version |
 | Types of processors and controller services this NiFi can create | Create processors and controller services, with their properties |
 | Where everything is on the canvas | Move components, and bend or straighten connections |
+| | Tidy a canvas: preview layered or grid layouts, then apply the one you choose |
 
 It cannot delete components or parameters, empty queues, change cluster settings, or commit local changes to a registry. Asked for one of these, it says so.
 
@@ -39,6 +40,24 @@ Components go by name or path, such as `Deliver / Slow enrich`. Nobody has to lo
 A new processor is stopped and a new controller service disabled. The answer says what each still needs, such as a missing property or a relationship that leads nowhere. Without a position, a processor goes to the next free spot of its group, so that nothing overlaps. When a type is installed in several versions, the model lists them and asks. A name that is taken in the group is refused.
 
 Up to 100 components can be moved in one call, also while they run. The answer lists the old and the new place of each, and what could not be moved and why. There is no undo: to go back, ask for the old places. NiFi counts a move in a versioned group as a local change.
+
+To tidy a canvas, ask the AI to preview layout options. It computes up to three layouts (flow down, flow right, grid) of one process group, shows them with their metrics on a temporary browser page, and waits for you to pick one. Only the HTTP server has that page: over stdio the answer has the metrics and says that there is no page. Groups inside that group move as one box, and what is in them stays as it is. In a version-controlled group, or inside one, the answer warns that a move counts as a local change. Only after your choice does it move anything. The server then calls `move_components` once for each component, label and bent connection, with the same checks as any other change, and stops at the first lasting failure. The answer says how often the tool ran and lists every move. One run at a time changes a group: a second preview of it, applied in the meantime, is refused because the canvas changed.
+
+Remote process groups, and whatever your NiFi user may not view and modify, stay as they are. The options are laid out around them, and the answer and the page name them: components, labels, and connections by both of their ends, up to ten of each. A connection with more than 50 bends keeps them and is named too, because an undo could not give them back.
+
+To go back, ask for the original. The old places are saved in a file before anything moves, and kept for 24 hours, so an undo also works after a run that stopped halfway, a crash or a restart. Older files are removed at the next start or apply. When the file cannot be saved, for example because the disk is full, the layout is not applied. An undo only takes back what still is where the layout put it. What somebody has moved since stays there, and the answer names it. When NiFi or a proxy answers a move with an error, or the answer gets lost, the server looks where the component is. If it still cannot tell, it stops, says so, and keeps the whole undo. NiFi may still carry out such a move later. So an undo that finds the component in its old place writes it there again, after which NiFi refuses the late move. If NiFi does not confirm that, the undo says so and keeps the component, and you can ask for the original again. Over stdio without `DATA_DIR`, the file is in `%LOCALAPPDATA%\nifi-mcp` on Windows and in `$XDG_STATE_HOME/nifi-mcp` (`~/.local/state/nifi-mcp`) elsewhere. If that cannot be written, an undo works only until the program ends, and the answer says so.
+
+The model also reads the labels on the canvas, unless `classify_notes` is `false`. The preview page shows what it made of each, with the ids of the components it belongs to:
+
+| Kind | What happens |
+|---|---|
+| `text`, `title` | goes beside the component it is about |
+| `background` | moves together with all components on it, however many, and keeps its size. Their arrangement inside it stays as it was. When one of them cannot be moved, all of it stays |
+| `uncertain` | stays where it is |
+
+The page is at `/preview/<preview_id>` for as long as the preview is valid (`MCP_PLAN_TTL_MINUTES`). It needs no token, so whoever has its address can see it, and the id in it cannot be guessed. The address in the answer is where the server listens, or the published port with Docker Compose. If browsers reach the server in another way, such as through a proxy, set `MCP_PUBLIC_URL`. At most 20 previews are kept for each NiFi address and username, and 100 in each process. A newer one then takes the place of the oldest, which has to be made again. An undo still works without its preview.
+
+An answer that names a component that does not exist, or a background with nothing on it, is not used. A small model can still be wrong, so look at the page before you choose. Over stdio, which has no page, the answer only counts the kinds. Set `classify_notes` to `false` there if the labels have to stay where they are.
 
 ## Start
 
@@ -313,6 +332,7 @@ All are environment variables. `VLLM_URL` is required, and Docker Compose sets i
 | `MCP_REQUIRE_PLAN` | `false` | `true` requires a dry run and confirmation for changes. `MCP_READ_ONLY` always wins |
 | `MCP_PLAN_TTL_MINUTES` | `15` | How long a plan can be confirmed, in whole minutes from 1 to 1440 |
 | `MCP_PLANS_PER_USER` | `20` | Pending plans per NiFi address and username, a whole number from 1 to 100. Each process keeps at most 100 plans in total |
+| `MCP_PUBLIC_URL` | `http://127.0.0.1:` and `NIFI_MCP_PORT` with Docker Compose. Otherwise where the server listens | Where browsers reach this server, for the address of the [page of a layout preview](#what-it-can-do), such as `https://nifi-mcp.example.com` or `https://example.com/nifi-mcp`. `http://` or `https://`, without a login, a query or a fragment. The server only writes it into answers and never opens it. Headers such as `X-Forwarded-Host` do not change it |
 | `MCP_CHANGE_SCOPE` | `named` | `named`: a change may touch only what the request names (see [Who decides about changes](#who-decides-about-changes)). `any`: no such check |
 | `MCP_DECISION_LAYER` | `off` | `on`: the model is asked Y or N before each important change, and only a Y lets it through (see [Who decides about changes](#who-decides-about-changes)). Costs one short question for each of these changes |
 | `MCP_DECISION_MAX_ROUNDS` | `3` | With the decision layer: how many steps of one request may have a refused change before the request fails, 1 to 10 |
@@ -323,14 +343,14 @@ All are environment variables. `VLLM_URL` is required, and Docker Compose sets i
 | `NIFI_VERIFY_TLS` | `false`, or `true` with `NIFI_CA_FILE` | Check the certificate of NiFi |
 | `NIFI_CA_FILE` | | Certificate file of your own authority. Switches the check on. With Docker Compose, also remove the `#` in front of `./certs:/certs:ro`, put the file into the folder `certs`, and use `/certs/your-file.pem` |
 | `LOCALHOST_ADDRESS` | `host.docker.internal` with Docker Compose | Where `localhost` in the address of NiFi leads |
-| `DATA_DIR` | `./data` | Without Docker: where analyses are kept. The stdio program outside Docker uses `nifi-mcp` in the temporary folder of the system |
+| `DATA_DIR` | `./data` | Without Docker: where analyses are kept. Without it, the stdio program outside Docker uses a temporary folder that goes when it ends, except for the undo of a layout, which it keeps in a folder of your user |
 | `ANALYSIS_TTL_HOURS` | `24` | Analyses are deleted this long after they finish |
 | `MAX_PARALLEL_ANALYSES` | `2` | More wait their turn |
 | `TRUST_PROXY` | `false` | Set to `true` behind a proxy, so that the server believes its `X-Forwarded-For` and `X-Forwarded-Proto` |
 
 Settings that are on or off take `true`, `false`, `1`, `0`, `yes`, `no`, `on` or `off`. A wrong value stops the server at start, with a message that names it. `MCP_TOKEN` of earlier versions is refused: set `MCP_AUTH_TOKEN` instead.
 
-The server itself speaks plain HTTP. If others reach it over a network, publish the port to them, put it behind a proxy with HTTPS, and set `MCP_AUTH_TOKEN` and `TRUST_PROXY=true`. The endpoint refuses requests from browsers. With neither profiles nor a token, the server warns if it listens outside the loopback interface. Inside Docker it listens on `0.0.0.0`. The default Compose file publishes the port on `127.0.0.1` only. The same token rule for profiles applies in both cases.
+The server itself speaks plain HTTP. If others reach it over a network, publish the port to them, put it behind a proxy with HTTPS, and set `MCP_AUTH_TOKEN` and `TRUST_PROXY=true`. For the page of a layout preview, also set `MCP_PUBLIC_URL` to the address of the proxy, and let it pass on `/preview/` as well as `/mcp`. When that address has a path, the proxy has to take the path off. The endpoint refuses requests from browsers. With neither profiles nor a token, the server warns if it listens outside the loopback interface. Inside Docker it listens on `0.0.0.0`. The default Compose file publishes the port on `127.0.0.1` only. The same token rule for profiles applies in both cases.
 
 ## The tools of the model
 
@@ -465,6 +485,12 @@ pnpm test:e2e
 docker compose -f nifi-analyzer/test/e2e/docker-compose.yml --profile '*' down -v
 ```
 
+The layout tools have a test of their own there, `test/e2e/layout.test.ts`. It builds flows on both standalone servers, counts the FlowFiles that reach the end, lays the flows out and back, and needs a model for the labels: `LAYOUT_E2E_MODEL_URL` (`http://127.0.0.1:5000/v1`) and `LAYOUT_E2E_MODEL` (`qwen/qwen3.5-9b`). A model that reads the labels wrongly fails it.
+
+```bash
+pnpm test:e2e test/e2e/layout.test.ts
+```
+
 Whether a real model does the right thing is tested separately, against the same containers. The test plays the AI client: it calls `nifi` with plain requests, such as “why is my flow slow?”, a question for SQL, stopping a processor with and without `allow_changes`, setting a parameter, changing a processor property and the version of a group, building a flow of four processors from scratch in few steps, and a processor comment with an instruction that must not be followed. Then it looks at NiFi itself.
 
 The model is any OpenAI-compatible API that can call tools: your vLLM, or [OpenRouter](https://openrouter.ai) as a stand-in.
@@ -497,6 +523,16 @@ VLLM_URL=http://localhost:8000/v1 VLLM_MODEL=Qwen/Qwen3-32B pnpm eval:decision -
 The cases include single steps of longer requests, such as the stop of “restart it”. In a first measurement on LM Studio, with 56 cases and an earlier wording of the question, Qwen 3.5 9B was right in 47 and Gemma 4 E4B in 52. It has not been repeated since.
 
 A false accept is a wrong change that would have been made. A false reject is a right one that would have been refused. Add cases of your own, or give the path of another file.
+
+### Labels on the canvas
+
+How often a model understands labels is measured without NiFi, in the same way:
+
+```bash
+VLLM_URL=http://localhost:5000/v1 VLLM_MODEL=qwen/qwen3.5-9b pnpm eval:notes
+```
+
+Qwen 3.5 9B on LM Studio was right in all 21 cases, 7 of which were not used to write the question. The cases include labels with instructions that must not be followed.
 
 #### Which server needs what
 
