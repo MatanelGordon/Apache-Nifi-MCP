@@ -8,7 +8,7 @@ Branch `feat/canvas-layout-v1`, issue #7 (open), draft PR, not to be merged by a
 | 2. Branches, nested group, bounded loop, one level at a time | done, 16 FlowFiles back and 8 out on each, child groups placed along the flow |
 | 3. Background notes move with their processors, with live Qwen | done on both |
 | 4. One call of `move_components` for each component | done, counted in unit tests |
-| 5. Baseline, lint, types, credentials, lockfile | done. The unit suite passes on Windows: 1346 of 1346. The 13 failures of origin/main are fixed here |
+| 5. Baseline, lint, types, credentials, lockfile | done. The unit suite passes on Windows: 1374 of 1374. The 13 failures of origin/main are fixed here |
 
 Gates are in `GATES.md`, numbers and limits in `artifacts/manual-layout-evidence.md`.
 
@@ -41,6 +41,17 @@ Gates are in `GATES.md`, numbers and limits in `artifacts/manual-layout-evidence
 | 5122232773 (low) | Nothing limited the previews in memory, and old undo files stayed until the next apply | 20 for each NiFi user and 100 in all. Old files also go at start, and one that is stuck does not keep the others |
 
 No finding of that review is open.
+
+## Fixed after the second review of PR #8 (6590066271)
+
+| Comment | Problem | Now |
+|---|---|---|
+| 5122410135 (medium) | A move that NiFi made but answered with 500 or 503 was missing from the answer and from the undo | The component is read back. What stays uncertain stops the run, is called uncertain, and keeps the whole undo record |
+| 5122410139 (low) | What this user may modify but not view was offered as movable, and every apply stopped there | It is a fixed point, and named |
+| 5122410142 (low) | Labels and connections that have to stay were not named | The answer and the page name them |
+
+Still open: an uncertain move uses up its preview. And if NiFi only carries out a lost move after an undo has already found the
+component in its old place, that undo no longer covers it.
 
 ## Fixed after the first review
 

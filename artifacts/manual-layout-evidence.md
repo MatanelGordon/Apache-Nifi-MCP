@@ -82,6 +82,19 @@ Three more live tests, run on both versions with the fixes and, on 1.28.0, with 
 | Option B applied, then "Two" dragged to 7777, 8888 by REST, then undo | "Two" stayed and was reported, and everything else went back, also two bends that were there before. Dragged again, a second undo left it alone | The undo moved "Two" and reported success |
 | Two previews of one group applied at the same time, B and C | One applied. The other: "The canvas changed since the preview". Undo gave back the canvas exactly | The second also moved components, then stopped early at "Two" |
 
+### The three findings of the second review (6590066271), on `942e13e`
+
+Each fix began with tests that failed for the reason the review gives: 20 of 87 in the five test files concerned.
+
+| Comment | Shown by | Before |
+|---|---|---|
+| 5122410135 (medium), a move that NiFi made but answered with an error | A live test on both versions, through a proxy on this computer that passes a change on to NiFi and then answers 503. Five parts moved, two of them with a broken answer: all five listed, and undo gave back the canvas exactly. Then a broken answer with a refusal of the next component: the one that had moved was undone. Unit tests add 500, 502, a lost answer, a place that cannot be read, a cancelled request and a NiFi that keeps failing | With the old rule for errors and the rest of the fix, the same live test listed 3 of the 5 on both versions |
+| 5122410139 (low), may be changed but not viewed | `test/nifi/canvas.test.ts` for every kind of component, connections and labels. `test/mcp/layout-tools.test.ts` with a 403 on reading one processor: named, left alone, and the rest applied | The preview offered to move it, and the apply stopped there |
+| 5122410142 (low), labels and connections that stay | `test/layout/fixed.test.ts`, in the answer and on the page | Neither named them |
+
+Not shown: permissions on a real NiFi, because the users of the test containers may do everything, and a real proxy or a NiFi that fails in
+this way by itself.
+
 What only the unit tests show, with a fake NiFi, because real NiFi cannot be made to do it on demand:
 
 - `test/mcp/stdio.test.ts` kills the real stdio program at the third of 5 moves, starts it again and undoes the run.
@@ -119,15 +132,15 @@ check, decision layer and change log. It is an internal call of the server: not 
 
 | Check | origin/main (50ecb03) | this branch |
 |---|---|---|
-| `pnpm test` | exit 1: 1110 passed, **13 failed** of 1123 | exit 0: **1346 passed, 0 failed, 0 skipped** |
+| `pnpm test` | exit 1: 1110 passed, **13 failed** of 1123 | exit 0: **1374 passed, 0 failed, 0 skipped** |
 | `pnpm lint` | | exit 0, lint rules as on origin/main |
 | `pnpm typecheck` | | exit 0 |
 | `pnpm install --frozen-lockfile` | | exit 0, already up to date |
-| `test/e2e/layout.test.ts` | | exit 0: 18 passed, 9 on each NiFi version |
+| `test/e2e/layout.test.ts` | | exit 0: 20 passed, 10 on each NiFi version |
 | `pnpm eval:notes` | | exit 0: 21 of 21 |
 
-All of this branch ran again on `82e0116`, after the fixes for the four low findings, and so did all 25 gates. The raw data in `layout-evidence` is from the
-same code. The comparison with the code before the fixes in section 4 is from the earlier run on `0eca20a`.
+All of this branch ran again after the fixes for the second review, and so did all 28 gates. The raw data in `layout-evidence` is from
+`82e0116`. The comparison with the code before the fixes in section 4 is from the earlier run on `0eca20a`.
 
 ### The 13 failures on Windows
 

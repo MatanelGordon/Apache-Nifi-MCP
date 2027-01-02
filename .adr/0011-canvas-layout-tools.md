@@ -38,11 +38,13 @@ Which components are on it comes from the geometry, without a limit, because a m
 shown 20 of 25 or names two of three would have the block torn apart.
 
 **What cannot move** is a fixed point of every option: remote process groups, which
-`move_components` does not know, and whatever the user may not write. The layout is
+`move_components` does not know, and whatever the user may not both read and write, because a move
+reads the component first and NiFi has a policy for each. The layout is
 computed as if all could move, then shifted so that one fixed component is where it really
 is. If something would still lie on a fixed one, all of it goes beside them. A background with
 a fixed part stays as a whole. So the metrics and the page show what an apply leaves behind,
-and the answers name what stays. Write permission is part of the canvas fingerprint.
+and the answers name what stays: components, labels, and connections, which keep their bends.
+What may be changed is part of the canvas fingerprint.
 
 **Apply** takes a `preview_id` and the option letter the user chose. It dispatches the
 existing `move_components` tool once per component, label or bent connection
@@ -52,6 +54,13 @@ Calls are counted where they are made, which is not the number of REST requests:
 call reads, writes and reads back. A canvas fingerprint (SHA-256) is checked before
 the first write. A conflict is tried again three times, and the first lasting failure
 stops the run.
+
+**An error is not a refusal.** NiFi or a proxy can answer 500, 502, 503 or 504, or nothing, after the move was made.
+Only a 4xx, or a request that never left, is sure to have moved nothing. After anything else
+`move_components` reads the component back: in its new place, it has moved. Otherwise the layout tries again, which is
+safe because the goal is the same and the old place is checked. When that does not settle it either, the run stops, says
+that NiFi may have moved the component, and leaves the undo record as it was before the first move. The rule is
+`isNoRefusal` in `src/nifi/writes.ts`. Other changes keep the narrower one of the analyzer, because they cannot all be read back.
 
 **One run at a time** changes a group. Apply and undo hold a lock per NiFi address and group
 id, from before the fingerprint is read until the run ends, so the second of two previews
@@ -66,7 +75,7 @@ expired or the server has restarted.
 
 - The record of everything the run is going to move is on disk **before the first move**. It is
   written to a file of its own, synced and renamed, so a crash leaves the whole record or none.
-  Without it nothing moves. After the run it is cut down to what may have moved. If that
+  Without it nothing moves. After the run it is cut down to what moved, unless that is uncertain. If that
   write fails, the longer record stays, which an undo can use as well.
 - Each entry has the old place and the one the layout gives. An undo writes only what still
   is at the latter. What is in its old place already needs nothing, and anything else was

@@ -43,8 +43,8 @@ ends with 0 when a filter matches nothing.
       EVIDENCE: 2027-01-02, exit 0, 6 passed
 
 - [x] The undo record is on disk before the first move, nothing moves without it, and no undo overwrites a later change
-      CHECK: out=$(pnpm exec vitest run test/mcp/layout-undo.test.ts 2>&1) && echo "$out" | grep -E "Tests +11 passed"
-      EVIDENCE: 2027-01-02, exit 0, 11 passed
+      CHECK: out=$(pnpm exec vitest run test/mcp/layout-undo.test.ts 2>&1) && echo "$out" | grep -E "Tests +15 passed"
+      EVIDENCE: 2027-01-02, exit 0, 15 passed
 
 - [x] An undo works after the stdio program ended or was killed in the middle of an apply, and the answer says when it will not
       CHECK: out=$(pnpm exec vitest run test/mcp/stdio.test.ts -t "the undo of a layout" 2>&1) && echo "$out" | grep -E "Tests +3 passed"
@@ -55,8 +55,8 @@ ends with 0 when a filter matches nothing.
       EVIDENCE: 2027-01-02, exit 0, 8 passed
 
 - [x] Every option shows what an apply would leave behind, with nothing on what cannot move
-      CHECK: out=$(pnpm exec vitest run test/layout/fixed.test.ts 2>&1) && echo "$out" | grep -E "Tests +11 passed"
-      EVIDENCE: 2027-01-02, exit 0, 11 passed
+      CHECK: out=$(pnpm exec vitest run test/layout/fixed.test.ts 2>&1) && echo "$out" | grep -E "Tests +14 passed"
+      EVIDENCE: 2027-01-02, exit 0, 14 passed
 
 - [x] A background keeps everything that lies on it, and no name from the flow starts a line of its own
       CHECK: out=$(pnpm exec vitest run test/layout/classify.test.ts test/mcp/layout-tools.test.ts -t "takes what is on a background|inside their line" 2>&1) && echo "$out" | grep -E "Tests +7 passed"
@@ -78,6 +78,20 @@ ends with 0 when a filter matches nothing.
       CHECK: out=$(pnpm exec vitest run test/mcp/layout-previews.test.ts test/mcp/layout-undo.test.ts test/layout/layout.test.ts -t "layout previews|at start|clears away" 2>&1) && echo "$out" | grep -E "Tests +11 passed"
       EVIDENCE: 2027-01-02, exit 0, 11 passed
 
+## Second review of PR #8
+
+- [x] On real NiFi, what moved although 503 came back is listed and undone, also when the next change is refused
+      CHECK: out=$(pnpm test:e2e test/e2e/layout.test.ts -t "although 503 came back" 2>&1) && echo "$out" | grep -E "Tests +2 passed"
+      EVIDENCE: 2027-01-02, exit 0, 2 passed. 5 parts moved on each version, 2 of them with a broken answer
+
+- [x] A move whose answer broke or got lost is never called unmoved, and stays in the undo until it is known where the component is
+      CHECK: out=$(pnpm exec vitest run test/layout/apply.test.ts test/mcp/layout-undo.test.ts test/tools/move-components.test.ts -t "answer is an error or gets lost|answered with an error|but answered" 2>&1) && echo "$out" | grep -E "Tests +18 passed"
+      EVIDENCE: 2027-01-02, exit 0, 18 passed
+
+- [x] What this user may not both view and modify is a fixed point, and components, connections and labels that stay are named
+      CHECK: out=$(pnpm exec vitest run test/nifi/canvas.test.ts test/mcp/layout-tools.test.ts test/layout/fixed.test.ts -t "what may be moved|change but not read|preview of a canvas with components that cannot move" 2>&1) && echo "$out" | grep -E "Tests +11 passed"
+      EVIDENCE: 2027-01-02, exit 0, 11 passed
+
 ## Model
 
 - [x] Live Qwen reads at least 19 of the 21 labels of the evaluation rightly
@@ -87,8 +101,8 @@ ends with 0 when a filter matches nothing.
 ## Tool calls
 
 - [x] `move_components` itself runs once for each component with only that one in it, counted at the tool and not at the REST API
-      CHECK: out=$(pnpm exec vitest run test/layout/apply.test.ts test/mcp/layout-tools.test.ts 2>&1) && echo "$out" | grep -E "Tests +38 passed"
-      EVIDENCE: 2027-01-02, exit 0, 38 passed
+      CHECK: out=$(pnpm exec vitest run test/layout/apply.test.ts test/mcp/layout-tools.test.ts 2>&1) && echo "$out" | grep -E "Tests +49 passed"
+      EVIDENCE: 2027-01-02, exit 0, 49 passed
 
 ## Code
 
@@ -101,8 +115,8 @@ ends with 0 when a filter matches nothing.
       EVIDENCE: 2027-01-02, exit 0
 
 - [x] The whole unit suite passes on Windows, which the pre-push hook needs: none failed and none skipped
-      CHECK: rm -f node_modules/.unit.json; pnpm test --reporter=json --outputFile=node_modules/.unit.json >/dev/null 2>&1 && node -e 'const r=JSON.parse(require("fs").readFileSync("node_modules/.unit.json","utf8"));console.log(r.numPassedTests+" passed, "+r.numFailedTests+" failed, "+r.numPendingTests+" skipped");process.exit(r.numFailedTests||r.numPendingTests||r.numPassedTests<1346?1:0)'
-      EVIDENCE: 2027-01-02, exit 0. 1346 passed, 0 failed, 0 skipped
+      CHECK: rm -f node_modules/.unit.json; pnpm test --reporter=json --outputFile=node_modules/.unit.json >/dev/null 2>&1 && node -e 'const r=JSON.parse(require("fs").readFileSync("node_modules/.unit.json","utf8"));console.log(r.numPassedTests+" passed, "+r.numFailedTests+" failed, "+r.numPendingTests+" skipped");process.exit(r.numFailedTests||r.numPendingTests||r.numPassedTests<1374?1:0)'
+      EVIDENCE: 2027-01-02, exit 0. 1374 passed, 0 failed, 0 skipped
 
 - [x] The 13 tests that fail on Windows on origin/main (`artifacts/baseline-failures.txt`) pass here, and hooks, lint rules and the analyzer are as on origin/main
       CHECK: git diff --quiet origin/main -- lefthook.yml .oxlintrc.json nifi-analyzer && test -z "$(git -C nifi-analyzer status --porcelain)" && out=$(pnpm exec vitest run test/mcp/stdio.test.ts test/server/program.test.ts test/tools/analysis.test.ts test/support/programs.test.ts test/support/tool-context.test.ts 2>&1) && echo "$out" | grep -E "Tests +29 passed"
