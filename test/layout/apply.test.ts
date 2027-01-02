@@ -95,6 +95,17 @@ describe('applying a layout', () => {
 		expect(invocations).toEqual([]);
 	});
 
+	it('makes no call for a connection with more bends than the tool could put back, whatever the layout says', async () => {
+		const { level, layout, mover, invocations } = await setUp();
+		const [first, second] = level.edges;
+		const bends = Array.from({ length: 51 }, (_, i) => ({ x: i, y: i }));
+		const result = await applyLayout(mover, { ...level, nodes: [], notes: [], edges: [{ ...first!, bends }, second!] }, layout);
+
+		expect(result).toMatchObject({ toolCalls: 1, movedConnections: 1 });
+		expect(result).not.toHaveProperty('stop');
+		expect(JSON.stringify(invocations)).not.toContain(first!.id);
+	});
+
 	it('tries again after an error of the server that passes', async () => {
 		const { nifi, apply, level } = await setUp();
 

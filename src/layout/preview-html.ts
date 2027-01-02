@@ -173,7 +173,7 @@ function suggestion(kind: string, related: number, placement: NotePlacement | un
 	return kind === 'background' ? 'moves with its components, same size' : `${SIDE_WORDS[placement ?? 'right']} the first component, or the next free side`;
 }
 
-const NOTHING_STAYS: Staying = { cannotMove: [], onFixedBackground: [], connections: [], labels: [], heldLabels: [] };
+const NOTHING_STAYS: Staying = { cannotMove: [], onFixedBackground: [], connections: [], tooManyBends: [], labels: [], heldLabels: [] };
 
 export function buildPreviewHtml(
 	level: Level,

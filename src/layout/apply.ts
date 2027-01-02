@@ -15,7 +15,7 @@ import type { Llm } from '../agent/llm.js';
 import { errorDetail, type AgentTool, type ToolContext } from '../agent/tool.js';
 import { ChangeError, quoteName, singleLine } from '../changes/resolve.js';
 import { changedSince } from '../nifi/positions.js';
-import { isMovable, nameOfNote, type Layout, type Level } from './model.js';
+import { canBend, isMovable, nameOfNote, type Layout, type Level } from './model.js';
 import type { NoteUndoEntry, UndoBendEntry, UndoEntries, UndoEntry, UndoPlan } from './undo.js';
 
 /** Waits before the next try. Its length is the number of retries. */
@@ -144,7 +144,7 @@ function stepsOf(level: Level, layout: Layout): readonly Step[] {
 		...level.edges.flatMap((edge): readonly Step[] => {
 			const bends = layout.edges.get(edge.key);
 
-			if (!bends || !edge.canWrite || isSameBends(bends, edge.bends)) return [];
+			if (!bends || !canBend(edge) || isSameBends(bends, edge.bends)) return [];
 
 			return [{ kind: 'connections', id: edge.id, name: `connection ${edge.id}`, from: edge.bends, goal: { bends }, entry: { connectionId: edge.id, bends: edge.bends, labelIndex: edge.labelIndex, applied: bends } }];
 		}),

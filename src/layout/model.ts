@@ -1,5 +1,6 @@
 /** In-memory model of one NiFi canvas level, used by all layout algorithms. */
 import type { Point } from 'nifi-analyzer';
+import { MAX_BENDS } from '../nifi/positions.js';
 
 export type NodeKind = 'PROCESSOR' | 'PROCESS_GROUP' | 'INPUT_PORT' | 'OUTPUT_PORT' | 'FUNNEL' | 'REMOTE_GROUP';
 
@@ -33,6 +34,12 @@ export interface Edge {
 	/** Whether this user may change it, which takes the right to read it too. */
 	readonly canWrite: boolean;
 }
+
+/** With more bends than this, `move_components` could change the connection, but an undo could not give them back. */
+export const hasTooManyBends = ({ bends }: Edge): boolean => bends.length > MAX_BENDS;
+
+/** Whether a layout may give it other bends. Otherwise it keeps its own, also when an end of it moves. */
+export const canBend = (edge: Edge): boolean => edge.canWrite && !hasTooManyBends(edge);
 
 export interface Note {
 	readonly key: string;

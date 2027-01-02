@@ -14,7 +14,7 @@ import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import type { ScriptedCall } from '../support/fake-vllm.js';
 import { picturesIn, problemsOf } from '../support/pictures.js';
 import {
-	addLabel, addRemoteGroup, byName, canvasOf, checkValid, contains, countsOf, dragProcessor, gapBetween, limitQueues, movedBetween, openLayoutStage, overlapping, provenanceOf, startBreakingProxy,
+	addLabel, addRemoteGroup, bendArrow, byName, canvasOf, checkValid, contains, countsOf, dragProcessor, gapBetween, limitQueues, movedBetween, openLayoutStage, overlapping, provenanceOf, startBreakingProxy,
 	type Canvas, type LayoutStage,
 } from './layout-stage.js';
 import { removeOwnGroup } from './stage.js';
@@ -315,6 +315,40 @@ describe.each([TARGETS.v1, TARGETS.v2])('layout on NiFi $name', target => {
 			expect(applied).toContain(line);
 			expect(remoteOf(after)).toEqual(remoteOf(before));
 		}
+	});
+
+	it('keeps an arrow with 51 bends, says so, and undoes a run that ended and one that stopped', async () => {
+		const { http } = stage;
+		const { id, path } = await makeChain('Many bends');
+		const start = await canvasOf(http, id);
+		const one = byName(start.nodes, 'One').id;
+		const arrow = start.arrows.find(({ from }) => from === one)!.id;
+		const arrowOf = (canvas: Canvas) => canvas.arrows.find(candidate => candidate.id === arrow)!;
+		const line = `Keep their bends, because an undo could not give back more than 50: connection “One” -> “Two” (${arrow}).`;
+
+		await bendArrow(http, arrow, Array.from({ length: 51 }, (_, i) => ({ x: 700 + i, y: 700 + i * 10 })));
+
+		for (const option of ['B', 'C', 'D']) {
+			const preview = await stage.preview(path, false);
+			const { before, after, applied } = await applyAndUndo(stage, id, preview.id, option);
+
+			expect(preview.answer.text).toContain(line);
+			expect(applied).toContain(line);
+			expect(arrowOf(before).bends).toHaveLength(51);
+			expect(arrowOf(after)).toEqual(arrowOf(before));
+		}
+
+		const before = await canvasOf(http, id);
+		const proxy = await startBreakingProxy(resources, target);
+		const login = { nifi: `${proxy.url}/nifi` };
+		const preview = await stage.preview(path, false, login);
+
+		// Components move before arrows, and this one is the last of them.
+		proxy.refuse(byName(before.nodes, 'Three').id);
+		expect(await stage.apply(preview.id, 'B', login)).toMatchObject({ isError: true, text: expect.stringContaining('Stopped early at “Three”') });
+		expect(movedBetween(before, await canvasOf(http, id)).length).toBeGreaterThan(0);
+		expect(await stage.apply(preview.id, 'original', login)).toMatchObject({ isError: false });
+		expect(await canvasOf(http, id)).toEqual(before);
 	});
 
 	it('leaves alone in an undo what somebody has moved since, and takes back the rest', async () => {

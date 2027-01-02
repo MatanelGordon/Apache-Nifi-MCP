@@ -6,14 +6,13 @@ import { count } from '../agent/words.js';
 import { digest } from '../changes/basis.js';
 import { ChangeError, findComponent, quoteName, shownPath, singleLine } from '../changes/resolve.js';
 import { componentReference, pointFields } from '../changes/steps.js';
-import { bendConnection, moveComponent, showBends, showPoint } from '../nifi/positions.js';
+import { bendConnection, MAX_BENDS, moveComponent, showBends, showPoint } from '../nifi/positions.js';
 import { isNoRefusal, watchWrites } from '../nifi/writes.js';
 import { canvasItems, findOnCanvas, type CanvasItem } from './canvas.js';
 import { pathOf } from './format.js';
 import { componentTarget } from './targets.js';
 
 const MAX_COMPONENTS = 100;
-const MAX_BENDS = 50;
 /** With more components than this, the request has to name their group instead of each of them. */
 const MAX_NAMED_ONE_BY_ONE = 10;
 

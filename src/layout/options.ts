@@ -5,6 +5,7 @@
 import type { Point } from 'nifi-analyzer';
 import type { Llm } from '../agent/llm.js';
 import { quoteName, singleLine } from '../changes/resolve.js';
+import { MAX_BENDS } from '../nifi/positions.js';
 import { layoutAroundFixed, stayingParts, type Staying, type StayingConnection } from './fixed.js';
 import type { LayoutAlgorithm } from './frames.js';
 import { orthogonalBends, routeLayered } from './geometry.js';
@@ -151,7 +152,7 @@ export function formatPreviewSummary(
 const MAX_NAMED = 10;
 
 /** What a person may miss among the moves, by name. */
-export function stayingLines({ cannotMove, onFixedBackground, connections, labels, heldLabels }: Staying): readonly string[] {
+export function stayingLines({ cannotMove, onFixedBackground, connections, tooManyBends, labels, heldLabels }: Staying): readonly string[] {
 	const line = <T>(what: string, items: readonly T[], show: (item: T) => string): readonly string[] => items.length === 0 ? [] : [
 		`${what}: ${items.slice(0, MAX_NAMED).map(show).join(', ')}${items.length > MAX_NAMED ? ` and ${items.length - MAX_NAMED} more` : ''}.`,
 	];
@@ -164,6 +165,7 @@ export function stayingLines({ cannotMove, onFixedBackground, connections, label
 		...line('Cannot be moved and stay where they are', cannotMove, component),
 		...line('Stay too, because the background they are on cannot be moved', onFixedBackground, component),
 		...line('Cannot be changed and keep their bends', connections, connection),
+		...line(`Keep their bends, because an undo could not give back more than ${MAX_BENDS}`, tooManyBends, connection),
 		...line('Labels that cannot be moved and stay where they are', labels, label),
 		...line('Labels that stay too, because their background holds something that cannot be moved', heldLabels, label),
 	];

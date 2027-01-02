@@ -320,6 +320,13 @@ export async function dragProcessor(http: Http, id: string, position: { readonly
 	await http.put(`/processors/${id}`, { revision, component: { id, position } });
 }
 
+/** As somebody does who bends an arrow in NiFi, which has no limit for it. */
+export async function bendArrow(http: Http, id: string, bends: Arrow['bends']): Promise<void> {
+	const { revision } = (await http.get(`/connections/${id}`)).data;
+
+	await http.put(`/connections/${id}`, { revision, component: { id, bends } });
+}
+
 /** There is no tool that makes labels. */
 export async function addLabel(http: Http, groupId: string, label: string, box: Omit<Box, 'id' | 'name'>): Promise<string> {
 	const { x, y, width, height } = box;

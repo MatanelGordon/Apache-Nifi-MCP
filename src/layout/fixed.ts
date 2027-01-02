@@ -9,7 +9,7 @@
 import type { Point } from 'nifi-analyzer';
 import { backgroundBlocks, isTextOn, layoutAroundFrames, type Block, type LayoutAlgorithm } from './frames.js';
 import { GAP, overlaps, snap, snapPoint, type Box } from './geometry.js';
-import { isMovable, type Edge, type Layout, type Node, type Note } from './model.js';
+import { canBend, hasTooManyBends, isMovable, type Edge, type Layout, type Node, type Note } from './model.js';
 import type { NoteClassification } from './notes.js';
 
 export interface Staying {
@@ -19,6 +19,8 @@ export interface Staying {
 	readonly onFixedBackground: readonly Node[];
 	/** Connections this user may not change. They keep their bends, also when an end of them moves. */
 	readonly connections: readonly StayingConnection[];
+	/** Connections this user may change, but with more bends than an undo could give back. They keep them too. */
+	readonly tooManyBends: readonly StayingConnection[];
 	/** Labels this user may not change. */
 	readonly labels: readonly Note[];
 	/** Labels that could move: backgrounds that hold something that has to stay, and the texts on them. */
@@ -39,11 +41,13 @@ export function stayingParts(nodes: readonly Node[], edges: readonly Edge[], not
 	const held = new Set(blocks.flatMap(block => block.nodes));
 	const heldNotes = new Set(notesOf(blocks, notes, classifications));
 	const nameOf = (id: string): string => nodes.find(node => node.id === id)?.name || id;
+	const withEnds = ({ id, from, to }: Edge): StayingConnection => ({ id, from: nameOf(from), to: nameOf(to) });
 
 	return {
 		cannotMove: nodes.filter(node => !isMovable(node)),
 		onFixedBackground: nodes.filter(node => isMovable(node) && held.has(node)),
-		connections: edges.filter(edge => !edge.canWrite).map(({ id, from, to }) => ({ id, from: nameOf(from), to: nameOf(to) })),
+		connections: edges.filter(edge => !edge.canWrite).map(withEnds),
+		tooManyBends: edges.filter(edge => edge.canWrite && hasTooManyBends(edge)).map(withEnds),
 		labels: notes.filter(note => !note.canWrite),
 		heldLabels: notes.filter(note => note.canWrite && heldNotes.has(note)),
 	};
@@ -91,7 +95,7 @@ export function layoutAroundFixed(algorithm: LayoutAlgorithm, nodes: readonly No
 		const [from, to] = [ends.get(edge.from), ends.get(edge.to)];
 
 		// Between two that stay, the arrow fits as it is.
-		if (!edge.canWrite || (from?.isFixed && to?.isFixed)) return edge.bends;
+		if (!canBend(edge) || (from?.isFixed && to?.isFixed)) return edge.bends;
 
 		if (from && to && (from.isFixed || to.isFixed)) return algorithm.route(from.box, to.box);
 

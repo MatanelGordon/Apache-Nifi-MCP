@@ -13,6 +13,8 @@ const node = (key: string, x: number, y: number, more: Partial<Node> = {}): Node
 const remote = (key: string, x: number, y: number): Node => node(key, x, y, { kind: 'REMOTE_GROUP', width: 384, height: 176 });
 const note = (key: string, x: number, y: number, width: number, height: number, more: Partial<Note> = {}): Note => ({ key, id: `id-${key}`, text: key, x, y, width, height, version: 1, canWrite: true, ...more });
 const edge = (from: string, to: string, more: Partial<Edge> = {}): Edge => ({ key: `${from}-${to}`, id: `id-${from}-${to}`, from: `id-${from}`, to: `id-${to}`, bends: [], labelIndex: 0, version: 1, canWrite: true, ...more });
+/** That many bends, each in a place of its own. */
+const bendsOf = (amount: number) => Array.from({ length: amount }, (_, i) => ({ x: 600 + i, y: i * 10 }));
 const levelOf = (nodes: readonly Node[], edges: readonly Edge[] = [], notes: readonly Note[] = []): Level => ({ groupId: 'g', name: 'Group', path: 'Group', fingerprint: 'f', isVersioned: false, nodes, edges, notes });
 
 /** Gives every note the next of these answers. */
@@ -139,6 +141,33 @@ describe('a layout around components that cannot move', () => {
 		}
 	});
 
+	it('routes a connection with 50 bends, and leaves one with 51 as it is, because no undo could give those back', async () => {
+		const level = levelOf([node('a', 0, 0), node('b', 10, 10), node('c', 20, 20)], [edge('a', 'b', { bends: bendsOf(50) }), edge('b', 'c', { bends: bendsOf(51) })]);
+		const { options } = await checkOptions(level);
+
+		for (const { layout } of options) {
+			expect(layout.edges.get('a-b')!.length).toBeLessThan(50);
+			expect(layout.edges.get('b-c')).toEqual(bendsOf(51));
+			expect(plannedUndo(level, layout).connections.map(({ connectionId }) => connectionId)).toEqual(['id-a-b']);
+		}
+	});
+
+	it('leaves a connection with 51 bends as it is on a background that moves, where one with 50 moves along', async () => {
+		const level = levelOf(
+			[node('a', 1040, 1060), node('b', 1040, 1300), node('c', 5000, 0)],
+			[edge('a', 'b', { bends: bendsOf(51) }), edge('b', 'a', { bends: bendsOf(50) }), edge('c', 'a')],
+			[note('area', 1000, 1000, 900, 700)],
+		);
+		const { options } = await checkOptions(level, modelSaying({ kind: 'background', relatedNodeIds: ['a', 'b'] }));
+
+		for (const { layout } of options) {
+			expect(layout.notes.get('area')).not.toEqual({ x: 1000, y: 1000 });
+			expect(layout.edges.get('a-b')).toEqual(bendsOf(51));
+			expect(layout.edges.get('b-a')).toHaveLength(50);
+			expect(layout.edges.get('b-a')).not.toEqual(bendsOf(50));
+		}
+	});
+
 	it.each([
 		['a component on it', note('area', 0, 0, 900, 700), remote('r', 450, 400)],
 		['the label itself', note('area', 0, 0, 900, 700, { canWrite: false }), node('r', 450, 400)],
@@ -206,6 +235,18 @@ describe('the preview of a canvas with components that cannot move', () => {
 			expect(text).toContain('Labels that cannot be moved and stay where they are: “Orders from the shop”, “id-”.');
 			expect(text).not.toContain('id-b-f');
 			expect(text).not.toContain('Cannot be moved and stay where they are: “');
+		}
+	});
+
+	it('names connections with too many bends for an undo, and once only when they cannot be changed anyway', async () => {
+		const canvas = levelOf([node('a', 0, 0), node('b', 10, 10), node('c', 20, 20)], [
+			edge('a', 'b', { bends: bendsOf(51) }), edge('b', 'c', { bends: bendsOf(50) }), edge('a', 'c', { bends: bendsOf(51), canWrite: false }),
+		]);
+
+		for (const text of said(await computePreview(canvas, null, SIGNAL))) {
+			expect(text).toContain('Keep their bends, because an undo could not give back more than 50: connection “Name of a” -> “Name of b” (id-a-b).');
+			expect(text).toContain('Cannot be changed and keep their bends: connection “Name of a” -> “Name of c” (id-a-c).');
+			expect(text).not.toContain('id-b-c');
 		}
 	});
 

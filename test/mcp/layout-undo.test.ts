@@ -373,3 +373,70 @@ describe('the undo of a layout', () => {
 		expect(nifi.bendsOf(ids.toSlowId)).toEqual(bends);
 	});
 });
+
+describe('a connection with more bends than an undo could give back', () => {
+	const bends = Array.from({ length: 51 }, (_, i) => ({ x: 600 + i, y: i * 10 }));
+	const WARNING = /^Keep their bends, because an undo could not give back more than 50: connection “.+” -> “Slow enrich” \(\S+\)\.$/m;
+
+	async function setUpWithBends() {
+		const tools = await setUp();
+
+		tools.nifi.setBends(tools.ids.toSlowId, bends);
+		const before = tools.everything();
+		const { id, text, html } = await tools.preview();
+
+		return {
+			...tools, before, id, text, html,
+			changesOf: (component: string) => tools.nifi.changes.filter(change => change.endsWith(component)),
+			undo: () => tools.apply(id, 'original'),
+		};
+	}
+
+	it('is named before the choice and stays, while an apply and its undo do everything else', async () => {
+		const { id, text, html, apply, undo, nifi, ids, before, everything, changesOf, undoFile } = await setUpWithBends();
+
+		expect(text).toMatch(WARNING);
+		expect(html).toContain('because an undo could not give back more than 50');
+		const applied = await apply(id, 'B');
+
+		expect(applied).toMatchObject({ isError: false, text: expect.stringMatching(WARNING) });
+		expect(everything().slow).not.toEqual(before.slow);
+		expect(nifi.bendsOf(ids.toSlowId)).toEqual(bends);
+		expect(await undo()).toMatchObject({ isError: false });
+		expect(everything()).toEqual(before);
+		expect(changesOf(ids.toSlowId)).toEqual([]);
+		expect(entriesIn(undoFile(id))).toBe(0);
+	});
+
+	it('does not hold up the undo of an apply that NiFi stopped before the connections', async () => {
+		const { id, apply, undo, nifi, ids, before, everything, changesOf } = await setUpWithBends();
+
+		nifi.fail({ method: 'PUT', path: new RegExp(`/${ids.auditId}$`), status: 403, body: 'No.' });
+		const stopped = await apply(id, 'B');
+
+		expect(stopped).toMatchObject({ isError: true, text: expect.stringContaining('Stopped early at “Audit log”') });
+		expect(stopped.text).toMatch(WARNING);
+		expect(everything()).not.toEqual(before);
+		nifi.recover();
+		expect(await undo()).toMatchObject({ isError: false });
+		expect(everything()).toEqual(before);
+		expect(changesOf(ids.toSlowId)).toEqual([]);
+	});
+
+	it('does not hold up the undo when nothing is known about a run that ended before the connections, as after a crash', async () => {
+		const { id, apply, undo, nifi, ids, before, everything, services, changesOf, undoFile } = await setUpWithBends();
+		const { save } = services.undo;
+
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		vi.spyOn(services.undo, 'save').mockImplementationOnce(save).mockImplementationOnce(() => { throw new Error('ENOSPC: no space left on device'); });
+		nifi.fail({ method: 'PUT', path: new RegExp(`/${ids.auditId}$`), status: 403, body: 'No.' });
+		expect(await apply(id, 'B')).toMatchObject({ isError: true });
+		nifi.recover();
+		// The record is still the one from before the first move, and every entry of it is in doubt.
+		expect(readFileSync(undoFile(id), 'utf8')).not.toContain(ids.toSlowId);
+		expect(await undo()).toMatchObject({ isError: false });
+		expect(everything()).toEqual(before);
+		expect(changesOf(ids.toSlowId)).toEqual([]);
+		expect(entriesIn(undoFile(id))).toBe(0);
+	});
+});

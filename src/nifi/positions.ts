@@ -23,6 +23,9 @@ const RESOURCE: Readonly<Record<MovableKind, string>> = {
 /** NiFi takes any number. Further out than this nobody would find the component again. */
 export const COORDINATE_LIMIT = 1_000_000;
 
+/** NiFi takes any number of bends for a connection. `move_components` takes at most this many. */
+export const MAX_BENDS = 50;
+
 export interface Moved<T> {
 	readonly from: T;
 	readonly to: T;
