@@ -3,7 +3,7 @@
 This replaces an earlier version that called the work done while no FlowFile had reached LogAttribute, no
 FlowFile had gone around the loop, and no background note had moved. It also counted REST requests as tool calls.
 
-Raw data: `layout-evidence/nifi-<version>-{records,loop,notes}.json` and `-notes-preview.html`, written by
+Raw data: `layout-evidence/nifi-<version>-{records,loop,notes}.json`, `-loop-preview.html` and `-notes-preview.html`, written by
 `test/e2e/layout.test.ts` with `LAYOUT_E2E_EVIDENCE_DIR`. The ids in them belong to test groups that are deleted.
 
 ## What was real, and what was not
@@ -37,7 +37,7 @@ before the start, and the test fails when fewer than 20 records arrive.
 
 | NiFi | even / odd branch | counter in | back through the loop | exit | LogAttribute in | `hop` at the end |
 |---|---|---|---|---|---|---|
-| 1.28.0 | 7 / 1 | 24 | **16** | **8** | 8 | 3 for all 8 |
+| 1.28.0 | 2 / 6 | 24 | **16** | **8** | 8 | 3 for all 8 |
 | 2.2.0 | 4 / 4 | 24 | **16** | **8** | 8 | 3 for all 8 |
 
 8 FlowFiles, 3 passes each: 24 = 16 + 8. Layout of the outer group: 14 components moved in 14 calls. Of the nested
@@ -93,6 +93,22 @@ What only the unit tests show, with a fake NiFi, because real NiFi cannot be mad
 Not shown: a real power failure, and a disk that is really full. The lock holds within one process. Two processes at the same
 group are kept from overwriting each other by the check of each old place, which is tested with a change in the middle of a run.
 
+### The four low findings
+
+Each fix began with tests that failed: 44 of 295 in the nine test files concerned. The limit for the whole process passed at
+first for the wrong reason, because its constant did not exist. With the constant, and still without the limit, it failed too.
+
+| Comment | Shown by | Before |
+|---|---|---|
+| 5122232768, arrows cut off on the page | `test/layout/preview-picture.test.ts`. On both NiFi versions, the pages of the outer group and of the bounded loop cut off nothing. The page of the loop on 2.2.0 was also opened in a browser: the arrow back is all there | The picture was 97 px wide and the loop ran at 114, or 47 px high and the arrow back ran at 48, as the review says. Old places lay outside too |
+| 5122232770, the hint in the system prompt | `test/agent/registry.test.ts` compares every tool name in the prompt with the tools of that mode. `test/mcp/server.test.ts` checks the description of `nifi` | The prompt named both layout tools |
+| 5122232772, the address of the page | `test/mcp/layout-tools.test.ts`, `test/server/config.test.ts` and `test/server/app.test.ts`, which also sends false `X-Forwarded-Host` headers and counts that nothing arrives at the public address. `docker compose config` with `NIFI_MCP_PORT=4001` gives `http://127.0.0.1:4001`. The real program with `HOST=::1` named `http://[::1]:<port>/preview/<id>`, and that address answered 200 | The port inside the container, 127.0.0.1 behind a proxy, and `http://::1:3001` |
+| 5122232773, no limits | `test/mcp/layout-previews.test.ts`, `test/mcp/layout-undo.test.ts`, `test/layout/layout.test.ts`. One preview with its page takes about 0.4 MB of memory for 50 components and 1 MB for 300 | 60 previews of one user were all kept. Old undo files stayed at start, and a stuck one kept the others |
+
+Not shown: a real proxy with TLS, and a container of the new image. The limits count previews, not bytes, so canvases with
+thousands of components take more memory. A server that runs for long without an apply keeps old undo files until its next start.
+How Qwen answers a request to tidy a canvas with the new prompt was not tested.
+
 ## 5. Tool calls
 
 Apply runs the tool `move_components` once for each component, with only that one in it, through argument check, scope
@@ -103,14 +119,15 @@ check, decision layer and change log. It is an internal call of the server: not 
 
 | Check | origin/main (50ecb03) | this branch |
 |---|---|---|
-| `pnpm test` | exit 1: 1110 passed, **13 failed** of 1123 | exit 0: **1290 passed, 0 failed, 0 skipped** |
+| `pnpm test` | exit 1: 1110 passed, **13 failed** of 1123 | exit 0: **1346 passed, 0 failed, 0 skipped** |
 | `pnpm lint` | | exit 0, lint rules as on origin/main |
 | `pnpm typecheck` | | exit 0 |
 | `pnpm install --frozen-lockfile` | | exit 0, already up to date |
 | `test/e2e/layout.test.ts` | | exit 0: 18 passed, 9 on each NiFi version |
 | `pnpm eval:notes` | | exit 0: 21 of 21 |
 
-All of this branch ran again on `0eca20a`, after the fixes for the review of PR #8. The raw data in `layout-evidence` is from that run.
+All of this branch ran again on `82e0116`, after the fixes for the four low findings, and so did all 25 gates. The raw data in `layout-evidence` is from the
+same code. The comparison with the code before the fixes in section 4 is from the earlier run on `0eca20a`.
 
 ### The 13 failures on Windows
 

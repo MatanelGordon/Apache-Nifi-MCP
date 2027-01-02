@@ -19,6 +19,15 @@ program serves no HTTP, so its answer has the metrics and says that there is no 
 preview has an unguessable UUID, expires with the same TTL as plan objects, and is
 served from an in-memory cache. Nothing on the canvas changes.
 
+At most 20 previews are kept for each NiFi address and username, and 100 in each process, as
+for plans by default. The oldest goes first, with its page. Each holds a whole canvas, about 1 MB
+for 300 components, so these limits are fixed and not a setting. An undo does not need its preview.
+
+**The address of the page** is `MCP_PUBLIC_URL`, or else where the server listens. Docker Compose
+fills in the port it publishes. Only the operator can set it. It is not taken from `Host` or
+`X-Forwarded-Host`, because anyone can send those and would so choose the address that an answer
+tells the user to open. The server writes it into answers only: it never opens it and redirects nowhere.
+
 **Labels** are data, never instructions. The server works out from the geometry which
 components lie on a label, and only then offers `background` as an answer. An answer
 with an invented ID, or a background without its components on it, is not used. After
@@ -66,7 +75,7 @@ expired or the server has restarted.
 - The HTTP server keeps the files in `DATA_DIR`, and so does the stdio program when it is set.
   Without it, the data folder of the stdio program is temporary, so the files go to a folder of
   the user that stays (`src/mcp/undo-folder.ts`). Where that cannot be written, the answer says
-  that the undo ends with the program. Each save removes files older than 24 h.
+  that the undo ends with the program. Each save and each start remove files older than 24 h.
 
 ### Why separate tools (not one)
 
@@ -85,4 +94,6 @@ pattern and lets the operator inspect the preview page before committing.
   page is made and no address is given. The stdio program opens no port for one: that
   would be a second web server to protect. It writes no file either, because it may run
   in a container (`docker exec`), where the user cannot open it.
-- The system prompt bullet points the layout tools for the AI client.
+- The description of the `nifi` tool leads the AI client to `nifi_layout_preview`. The system prompt is
+  for the model behind `nifi`, which has no layout tools, so it names none and only says that tidying a
+  whole canvas is not its job.

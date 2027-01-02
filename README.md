@@ -45,7 +45,7 @@ To tidy a canvas, ask the AI to preview layout options. It computes up to three 
 
 Remote process groups, and whatever your NiFi user may not change, stay where they are. The options are laid out around them, and the answer and the page name them.
 
-To go back, ask for the original. The old places are saved in a file before anything moves, and kept for 24 hours, so an undo also works after a run that stopped halfway, a crash or a restart. When the file cannot be saved, for example because the disk is full, the layout is not applied. An undo only takes back what still is where the layout put it. What somebody has moved since stays there, and the answer names it. Over stdio without `DATA_DIR`, the file is in `%LOCALAPPDATA%\nifi-mcp` on Windows and in `$XDG_STATE_HOME/nifi-mcp` (`~/.local/state/nifi-mcp`) elsewhere. If that cannot be written, an undo works only until the program ends, and the answer says so.
+To go back, ask for the original. The old places are saved in a file before anything moves, and kept for 24 hours, so an undo also works after a run that stopped halfway, a crash or a restart. Older files are removed at the next start or apply. When the file cannot be saved, for example because the disk is full, the layout is not applied. An undo only takes back what still is where the layout put it. What somebody has moved since stays there, and the answer names it. Over stdio without `DATA_DIR`, the file is in `%LOCALAPPDATA%\nifi-mcp` on Windows and in `$XDG_STATE_HOME/nifi-mcp` (`~/.local/state/nifi-mcp`) elsewhere. If that cannot be written, an undo works only until the program ends, and the answer says so.
 
 The model also reads the labels on the canvas, unless `classify_notes` is `false`. The preview page shows what it made of each, with the ids of the components it belongs to:
 
@@ -54,6 +54,8 @@ The model also reads the labels on the canvas, unless `classify_notes` is `false
 | `text`, `title` | goes beside the component it is about |
 | `background` | moves together with all components on it, however many, and keeps its size. Their arrangement inside it stays as it was. When one of them cannot be moved, all of it stays |
 | `uncertain` | stays where it is |
+
+The page is at `/preview/<preview_id>` for as long as the preview is valid (`MCP_PLAN_TTL_MINUTES`). It needs no token, so whoever has its address can see it, and the id in it cannot be guessed. The address in the answer is where the server listens, or the published port with Docker Compose. If browsers reach the server in another way, such as through a proxy, set `MCP_PUBLIC_URL`. At most 20 previews are kept for each NiFi address and username, and 100 in each process. A newer one then takes the place of the oldest, which has to be made again. An undo still works without its preview.
 
 An answer that names a component that does not exist, or a background with nothing on it, is not used. A small model can still be wrong, so look at the page before you choose. Over stdio, which has no page, the answer only counts the kinds. Set `classify_notes` to `false` there if the labels have to stay where they are.
 
@@ -330,6 +332,7 @@ All are environment variables. `VLLM_URL` is required, and Docker Compose sets i
 | `MCP_REQUIRE_PLAN` | `false` | `true` requires a dry run and confirmation for changes. `MCP_READ_ONLY` always wins |
 | `MCP_PLAN_TTL_MINUTES` | `15` | How long a plan can be confirmed, in whole minutes from 1 to 1440 |
 | `MCP_PLANS_PER_USER` | `20` | Pending plans per NiFi address and username, a whole number from 1 to 100. Each process keeps at most 100 plans in total |
+| `MCP_PUBLIC_URL` | `http://127.0.0.1:` and `NIFI_MCP_PORT` with Docker Compose. Otherwise where the server listens | Where browsers reach this server, for the address of the [page of a layout preview](#what-it-can-do), such as `https://nifi-mcp.example.com` or `https://example.com/nifi-mcp`. `http://` or `https://`, without a login, a query or a fragment. The server only writes it into answers and never opens it. Headers such as `X-Forwarded-Host` do not change it |
 | `MCP_CHANGE_SCOPE` | `named` | `named`: a change may touch only what the request names (see [Who decides about changes](#who-decides-about-changes)). `any`: no such check |
 | `MCP_DECISION_LAYER` | `off` | `on`: the model is asked Y or N before each important change, and only a Y lets it through (see [Who decides about changes](#who-decides-about-changes)). Costs one short question for each of these changes |
 | `MCP_DECISION_MAX_ROUNDS` | `3` | With the decision layer: how many steps of one request may have a refused change before the request fails, 1 to 10 |
@@ -347,7 +350,7 @@ All are environment variables. `VLLM_URL` is required, and Docker Compose sets i
 
 Settings that are on or off take `true`, `false`, `1`, `0`, `yes`, `no`, `on` or `off`. A wrong value stops the server at start, with a message that names it. `MCP_TOKEN` of earlier versions is refused: set `MCP_AUTH_TOKEN` instead.
 
-The server itself speaks plain HTTP. If others reach it over a network, publish the port to them, put it behind a proxy with HTTPS, and set `MCP_AUTH_TOKEN` and `TRUST_PROXY=true`. The endpoint refuses requests from browsers. With neither profiles nor a token, the server warns if it listens outside the loopback interface. Inside Docker it listens on `0.0.0.0`. The default Compose file publishes the port on `127.0.0.1` only. The same token rule for profiles applies in both cases.
+The server itself speaks plain HTTP. If others reach it over a network, publish the port to them, put it behind a proxy with HTTPS, and set `MCP_AUTH_TOKEN` and `TRUST_PROXY=true`. For the page of a layout preview, also set `MCP_PUBLIC_URL` to the address of the proxy, and let it pass on `/preview/` as well as `/mcp`. When that address has a path, the proxy has to take the path off. The endpoint refuses requests from browsers. With neither profiles nor a token, the server warns if it listens outside the loopback interface. Inside Docker it listens on `0.0.0.0`. The default Compose file publishes the port on `127.0.0.1` only. The same token rule for profiles applies in both cases.
 
 ## The tools of the model
 

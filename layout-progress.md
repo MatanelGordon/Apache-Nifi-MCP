@@ -8,7 +8,7 @@ Branch `feat/canvas-layout-v1`, issue #7 (open), draft PR, not to be merged by a
 | 2. Branches, nested group, bounded loop, one level at a time | done, 16 FlowFiles back and 8 out on each, child groups placed along the flow |
 | 3. Background notes move with their processors, with live Qwen | done on both |
 | 4. One call of `move_components` for each component | done, counted in unit tests |
-| 5. Baseline, lint, types, credentials, lockfile | done. The unit suite passes on Windows: 1290 of 1290. The 13 failures of origin/main are fixed here |
+| 5. Baseline, lint, types, credentials, lockfile | done. The unit suite passes on Windows: 1346 of 1346. The 13 failures of origin/main are fixed here |
 
 Gates are in `GATES.md`, numbers and limits in `artifacts/manual-layout-evidence.md`.
 
@@ -35,10 +35,12 @@ Gates are in `GATES.md`, numbers and limits in `artifacts/manual-layout-evidence
 | 5122232755 | A background with more than 20 components was torn apart | Its members come from the geometry |
 | 5122232764 | Names with line breaks could imitate lines of an answer | They are quoted, on one line |
 | 5122232765 (low) | Bends were lost for a connection this user may not read | They are read from the entity. Needed for a true undo record |
+| 5122232768 (low) | The page cut off loops, arrows that lead back and old places | The picture is as large as all that is drawn in it |
+| 5122232770 (low) | The system prompt sent the model behind `nifi` to tools it does not have | The hint is in the description of `nifi`, which the AI client reads |
+| 5122232772 (low) | The address of the page was wrong behind a published port or a proxy, and invalid for IPv6 | `MCP_PUBLIC_URL`, which Docker Compose fills in with the published port, and brackets |
+| 5122232773 (low) | Nothing limited the previews in memory, and old undo files stayed until the next apply | 20 for each NiFi user and 100 in all. Old files also go at start, and one that is stuck does not keep the others |
 
-Still open, all low: 5122232768 (arrows cut off on the page), 5122232770 (the hint in the system prompt), 5122232772
-(the address of the page behind a proxy or a published port), and of 5122232773 the limit for previews in memory. Its
-other half, old undo files, is fixed.
+No finding of that review is open.
 
 ## Fixed after the first review
 

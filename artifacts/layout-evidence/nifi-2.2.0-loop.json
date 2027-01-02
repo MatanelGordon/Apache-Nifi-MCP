@@ -43,20 +43,20 @@
 		"branches": [
 			"odd",
 			"even",
+			"odd",
 			"even",
 			"even",
 			"odd",
 			"even",
-			"odd",
 			"odd"
 		]
 	},
 	"upper": {
-		"preview": "“Branches”: 7 components, 7 connections.\nNow: 0 overlaps, 2 crossings, 4 arrows through boxes.\nB Flow down: 0 overlaps, 0 crossings, 0 arrows through boxes, moves 7, median 825 px. Recommended ★\nC Flow right: 0 overlaps, 0 crossings, 0 arrows through boxes, moves 7, median 979 px.\nD Grid: 0 overlaps, 0 crossings, 2 arrows through boxes, moves 7, median 587 px.\nPreview page: http://127.0.0.1:3001/preview/c8e8216c-cf45-4f05-8ee0-b02561ad4f15 (valid 15 min)\npreview_id: c8e8216c-cf45-4f05-8ee0-b02561ad4f15\nAsk the user to choose an option letter. Nothing has moved.",
+		"preview": "“Branches”: 7 components, 7 connections.\nNow: 0 overlaps, 2 crossings, 4 arrows through boxes.\nB Flow down: 0 overlaps, 0 crossings, 0 arrows through boxes, moves 7, median 825 px. Recommended ★\nC Flow right: 0 overlaps, 0 crossings, 0 arrows through boxes, moves 7, median 979 px.\nD Grid: 0 overlaps, 0 crossings, 2 arrows through boxes, moves 7, median 587 px.\nPreview page: http://127.0.0.1:3001/preview/e42c655a-1581-4386-8633-dcf412c792f0 (valid 15 min)\npreview_id: e42c655a-1581-4386-8633-dcf412c792f0\nAsk the user to choose an option letter. Nothing has moved.",
 		"before": {
 			"nodes": [
 				{
-					"id": "d650c8b7-01a2-1000-3003-1de2cfec3328",
+					"id": "d65e58d2-01a2-1000-7fe2-b23079fcdc7d",
 					"name": "Hop loop",
 					"x": 0,
 					"y": 0,
@@ -64,7 +64,7 @@
 					"height": 176
 				},
 				{
-					"id": "d650c8f2-01a2-1000-dcdf-cbc873eb9615",
+					"id": "d65e590b-01a2-1000-69b2-e1933aacd6f1",
 					"name": "Archive",
 					"x": 544,
 					"y": 0,
@@ -72,7 +72,7 @@
 					"height": 176
 				},
 				{
-					"id": "d650ce1f-01a2-1000-eb4a-d1d463e8bb73",
+					"id": "d65e5e26-01a2-1000-7d1d-17d714bd489c",
 					"name": "Source",
 					"x": 1200,
 					"y": 0,
@@ -80,7 +80,7 @@
 					"height": 128
 				},
 				{
-					"id": "d650cea3-01a2-1000-523d-aab27ef54cb8",
+					"id": "d65e5ea6-01a2-1000-a986-10083229f4de",
 					"name": "Draw lot",
 					"x": 0,
 					"y": 200,
@@ -88,7 +88,7 @@
 					"height": 128
 				},
 				{
-					"id": "d650cf42-01a2-1000-4456-c9504db0262e",
+					"id": "d65e5f48-01a2-1000-1bef-1831861913ac",
 					"name": "By lot",
 					"x": 400,
 					"y": 200,
@@ -96,7 +96,7 @@
 					"height": 128
 				},
 				{
-					"id": "d650cfd6-01a2-1000-6c4d-e562434b4a9b",
+					"id": "d65e5fe5-01a2-1000-c789-21ec20900c94",
 					"name": "Even",
 					"x": 800,
 					"y": 200,
@@ -104,7 +104,7 @@
 					"height": 128
 				},
 				{
-					"id": "d650d05c-01a2-1000-f819-38f3e0922901",
+					"id": "d65e6068-01a2-1000-bc4a-9824669985c5",
 					"name": "Odd",
 					"x": 1200,
 					"y": 200,
@@ -114,63 +114,63 @@
 			],
 			"arrows": [
 				{
-					"id": "d650d0e7-01a2-1000-3960-f8b2daa9c8d9",
-					"from": "d650ce1f-01a2-1000-eb4a-d1d463e8bb73",
-					"to": "d650cea3-01a2-1000-523d-aab27ef54cb8",
+					"id": "d65e60f0-01a2-1000-3f73-6b6f42c1eaee",
+					"from": "d65e5e26-01a2-1000-7d1d-17d714bd489c",
+					"to": "d65e5ea6-01a2-1000-a986-10083229f4de",
 					"relationships": [
 						"success"
 					],
 					"bends": []
 				},
 				{
-					"id": "d650d15c-01a2-1000-4bfa-0311720adf76",
-					"from": "d650cea3-01a2-1000-523d-aab27ef54cb8",
-					"to": "d650cf42-01a2-1000-4456-c9504db0262e",
+					"id": "d65e6162-01a2-1000-2fd1-613852cc242b",
+					"from": "d65e5ea6-01a2-1000-a986-10083229f4de",
+					"to": "d65e5f48-01a2-1000-1bef-1831861913ac",
 					"relationships": [
 						"success"
 					],
 					"bends": []
 				},
 				{
-					"id": "d650d1d1-01a2-1000-fcad-cd01204ad0f5",
-					"from": "d650cf42-01a2-1000-4456-c9504db0262e",
-					"to": "d650cfd6-01a2-1000-6c4d-e562434b4a9b",
+					"id": "d65e61cb-01a2-1000-44c5-62cae04a4fee",
+					"from": "d65e5f48-01a2-1000-1bef-1831861913ac",
+					"to": "d65e5fe5-01a2-1000-c789-21ec20900c94",
 					"relationships": [
 						"even"
 					],
 					"bends": []
 				},
 				{
-					"id": "d650d23f-01a2-1000-7887-5ed2f47987c0",
-					"from": "d650cf42-01a2-1000-4456-c9504db0262e",
-					"to": "d650d05c-01a2-1000-f819-38f3e0922901",
+					"id": "d65e6237-01a2-1000-00b7-a3a9ad52d06d",
+					"from": "d65e5f48-01a2-1000-1bef-1831861913ac",
+					"to": "d65e6068-01a2-1000-bc4a-9824669985c5",
 					"relationships": [
 						"unmatched"
 					],
 					"bends": []
 				},
 				{
-					"id": "d650d2c0-01a2-1000-6c40-ffc3e6c84c9a",
-					"from": "d650cfd6-01a2-1000-6c4d-e562434b4a9b",
-					"to": "d650c8b7-01a2-1000-3003-1de2cfec3328",
+					"id": "d65e62b4-01a2-1000-f6d6-bd5d96441c38",
+					"from": "d65e5fe5-01a2-1000-c789-21ec20900c94",
+					"to": "d65e58d2-01a2-1000-7fe2-b23079fcdc7d",
 					"relationships": [
 						"success"
 					],
 					"bends": []
 				},
 				{
-					"id": "d650d33c-01a2-1000-35ea-a1b7e3e2ebf0",
-					"from": "d650d05c-01a2-1000-f819-38f3e0922901",
-					"to": "d650c8b7-01a2-1000-3003-1de2cfec3328",
+					"id": "d65e6330-01a2-1000-4a49-d6d6754ba817",
+					"from": "d65e6068-01a2-1000-bc4a-9824669985c5",
+					"to": "d65e58d2-01a2-1000-7fe2-b23079fcdc7d",
 					"relationships": [
 						"success"
 					],
 					"bends": []
 				},
 				{
-					"id": "d650d3bf-01a2-1000-f149-15ec726e155b",
-					"from": "d650c8b7-01a2-1000-3003-1de2cfec3328",
-					"to": "d650c8f2-01a2-1000-dcdf-cbc873eb9615",
+					"id": "d65e63b2-01a2-1000-6a88-20fcbd2d0b61",
+					"from": "d65e58d2-01a2-1000-7fe2-b23079fcdc7d",
+					"to": "d65e590b-01a2-1000-69b2-e1933aacd6f1",
 					"relationships": [],
 					"bends": []
 				}
@@ -180,7 +180,7 @@
 		"after": {
 			"nodes": [
 				{
-					"id": "d650c8b7-01a2-1000-3003-1de2cfec3328",
+					"id": "d65e58d2-01a2-1000-7fe2-b23079fcdc7d",
 					"name": "Hop loop",
 					"x": 464,
 					"y": 1312,
@@ -188,7 +188,7 @@
 					"height": 176
 				},
 				{
-					"id": "d650c8f2-01a2-1000-dcdf-cbc873eb9615",
+					"id": "d65e590b-01a2-1000-69b2-e1933aacd6f1",
 					"name": "Archive",
 					"x": 464,
 					"y": 1648,
@@ -196,7 +196,7 @@
 					"height": 176
 				},
 				{
-					"id": "d650ce1f-01a2-1000-eb4a-d1d463e8bb73",
+					"id": "d65e5e26-01a2-1000-7d1d-17d714bd489c",
 					"name": "Source",
 					"x": 480,
 					"y": 160,
@@ -204,7 +204,7 @@
 					"height": 128
 				},
 				{
-					"id": "d650cea3-01a2-1000-523d-aab27ef54cb8",
+					"id": "d65e5ea6-01a2-1000-a986-10083229f4de",
 					"name": "Draw lot",
 					"x": 480,
 					"y": 448,
@@ -212,7 +212,7 @@
 					"height": 128
 				},
 				{
-					"id": "d650cf42-01a2-1000-4456-c9504db0262e",
+					"id": "d65e5f48-01a2-1000-1bef-1831861913ac",
 					"name": "By lot",
 					"x": 480,
 					"y": 736,
@@ -220,7 +220,7 @@
 					"height": 128
 				},
 				{
-					"id": "d650cfd6-01a2-1000-6c4d-e562434b4a9b",
+					"id": "d65e5fe5-01a2-1000-c789-21ec20900c94",
 					"name": "Even",
 					"x": 752,
 					"y": 1024,
@@ -228,7 +228,7 @@
 					"height": 128
 				},
 				{
-					"id": "d650d05c-01a2-1000-f819-38f3e0922901",
+					"id": "d65e6068-01a2-1000-bc4a-9824669985c5",
 					"name": "Odd",
 					"x": 200,
 					"y": 1024,
@@ -238,9 +238,9 @@
 			],
 			"arrows": [
 				{
-					"id": "d650d0e7-01a2-1000-3960-f8b2daa9c8d9",
-					"from": "d650ce1f-01a2-1000-eb4a-d1d463e8bb73",
-					"to": "d650cea3-01a2-1000-523d-aab27ef54cb8",
+					"id": "d65e60f0-01a2-1000-3f73-6b6f42c1eaee",
+					"from": "d65e5e26-01a2-1000-7d1d-17d714bd489c",
+					"to": "d65e5ea6-01a2-1000-a986-10083229f4de",
 					"relationships": [
 						"success"
 					],
@@ -256,9 +256,9 @@
 					]
 				},
 				{
-					"id": "d650d15c-01a2-1000-4bfa-0311720adf76",
-					"from": "d650cea3-01a2-1000-523d-aab27ef54cb8",
-					"to": "d650cf42-01a2-1000-4456-c9504db0262e",
+					"id": "d65e6162-01a2-1000-2fd1-613852cc242b",
+					"from": "d65e5ea6-01a2-1000-a986-10083229f4de",
+					"to": "d65e5f48-01a2-1000-1bef-1831861913ac",
 					"relationships": [
 						"success"
 					],
@@ -274,9 +274,9 @@
 					]
 				},
 				{
-					"id": "d650d1d1-01a2-1000-fcad-cd01204ad0f5",
-					"from": "d650cf42-01a2-1000-4456-c9504db0262e",
-					"to": "d650cfd6-01a2-1000-6c4d-e562434b4a9b",
+					"id": "d65e61cb-01a2-1000-44c5-62cae04a4fee",
+					"from": "d65e5f48-01a2-1000-1bef-1831861913ac",
+					"to": "d65e5fe5-01a2-1000-c789-21ec20900c94",
 					"relationships": [
 						"even"
 					],
@@ -292,9 +292,9 @@
 					]
 				},
 				{
-					"id": "d650d23f-01a2-1000-7887-5ed2f47987c0",
-					"from": "d650cf42-01a2-1000-4456-c9504db0262e",
-					"to": "d650d05c-01a2-1000-f819-38f3e0922901",
+					"id": "d65e6237-01a2-1000-00b7-a3a9ad52d06d",
+					"from": "d65e5f48-01a2-1000-1bef-1831861913ac",
+					"to": "d65e6068-01a2-1000-bc4a-9824669985c5",
 					"relationships": [
 						"unmatched"
 					],
@@ -310,9 +310,9 @@
 					]
 				},
 				{
-					"id": "d650d2c0-01a2-1000-6c40-ffc3e6c84c9a",
-					"from": "d650cfd6-01a2-1000-6c4d-e562434b4a9b",
-					"to": "d650c8b7-01a2-1000-3003-1de2cfec3328",
+					"id": "d65e62b4-01a2-1000-f6d6-bd5d96441c38",
+					"from": "d65e5fe5-01a2-1000-c789-21ec20900c94",
+					"to": "d65e58d2-01a2-1000-7fe2-b23079fcdc7d",
 					"relationships": [
 						"success"
 					],
@@ -328,9 +328,9 @@
 					]
 				},
 				{
-					"id": "d650d33c-01a2-1000-35ea-a1b7e3e2ebf0",
-					"from": "d650d05c-01a2-1000-f819-38f3e0922901",
-					"to": "d650c8b7-01a2-1000-3003-1de2cfec3328",
+					"id": "d65e6330-01a2-1000-4a49-d6d6754ba817",
+					"from": "d65e6068-01a2-1000-bc4a-9824669985c5",
+					"to": "d65e58d2-01a2-1000-7fe2-b23079fcdc7d",
 					"relationships": [
 						"success"
 					],
@@ -346,9 +346,9 @@
 					]
 				},
 				{
-					"id": "d650d3bf-01a2-1000-f149-15ec726e155b",
-					"from": "d650c8b7-01a2-1000-3003-1de2cfec3328",
-					"to": "d650c8f2-01a2-1000-dcdf-cbc873eb9615",
+					"id": "d65e63b2-01a2-1000-6a88-20fcbd2d0b61",
+					"from": "d65e58d2-01a2-1000-7fe2-b23079fcdc7d",
+					"to": "d65e590b-01a2-1000-69b2-e1933aacd6f1",
 					"relationships": [],
 					"bends": [
 						{
@@ -364,15 +364,15 @@
 			],
 			"labels": []
 		},
-		"applied": "Applied option B to “Branches”. Moved 14 components.\nmove_components ran 14 times, with one component per call.\nTo undo within 24 hours: call nifi_layout_apply with option \"original\" and preview_id c8e8216c-cf45-4f05-8ee0-b02561ad4f15\n\nChanges made in NiFi:\n- Moved processor “Source” in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches: from 1200, 0 to 480, 160.\n- Moved processor “Draw lot” in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches: from 0, 200 to 480, 448.\n- Moved processor “By lot” in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches: from 400, 200 to 480, 736.\n- Moved processor “Even” in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches: from 800, 200 to 752, 1024.\n- Moved processor “Odd” in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches: from 1200, 200 to 200, 1024.\n- Moved process group “Hop loop” in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches: from 0, 0 to 464, 1312.\n- Moved process group “Archive” in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches: from 544, 0 to 464, 1648.\n- Moved connection from “Source” to “Draw lot” (id d650d0e7-01a2-1000-3960-f8b2daa9c8d9) in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches: bends from none to (656, 368) (656, 368).\n- Moved connection from “Draw lot” to “By lot” (id d650d15c-01a2-1000-4bfa-0311720adf76) in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches: bends from none to (656, 656) (656, 656).\n- Moved connection from “By lot” to “Even” (id d650d1d1-01a2-1000-fcad-cd01204ad0f5) in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches: bends from none to (656, 944) (928, 944).\n- Moved connection from “By lot” to “Odd” (id d650d23f-01a2-1000-7887-5ed2f47987c0) in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches: bends from none to (656, 944) (376, 944).\n- Moved connection from “Even” to “Hop loop / hop in” (id d650d2c0-01a2-1000-6c40-ffc3e6c84c9a) in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches: bends from none to (928, 1232) (656, 1232).\n- Moved connection from “Odd” to “Hop loop / hop in” (id d650d33c-01a2-1000-35ea-a1b7e3e2ebf0) in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches: bends from none to (376, 1232) (656, 1232).\n- Moved connection from “Hop loop / hop out” to “Archive / archive in” (id d650d3bf-01a2-1000-f149-15ec726e155b) in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches: bends from none to (656, 1568) (656, 1568).",
-		"undone": "Undone: restored 14 components in “Branches”.\nmove_components ran 14 times, with one component per call.\n\nChanges made in NiFi:\n- Moved processor “Source” in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches: from 480, 160 to 1200, 0.\n- Moved processor “Draw lot” in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches: from 480, 448 to 0, 200.\n- Moved processor “By lot” in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches: from 480, 736 to 400, 200.\n- Moved processor “Even” in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches: from 752, 1024 to 800, 200.\n- Moved processor “Odd” in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches: from 200, 1024 to 1200, 200.\n- Moved process group “Hop loop” in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches: from 464, 1312 to 0, 0.\n- Moved process group “Archive” in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches: from 464, 1648 to 544, 0.\n- Moved connection from “Source” to “Draw lot” (id d650d0e7-01a2-1000-3960-f8b2daa9c8d9) in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches: bends from (656, 368) (656, 368) to none.\n- Moved connection from “Draw lot” to “By lot” (id d650d15c-01a2-1000-4bfa-0311720adf76) in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches: bends from (656, 656) (656, 656) to none.\n- Moved connection from “By lot” to “Even” (id d650d1d1-01a2-1000-fcad-cd01204ad0f5) in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches: bends from (656, 944) (928, 944) to none.\n- Moved connection from “By lot” to “Odd” (id d650d23f-01a2-1000-7887-5ed2f47987c0) in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches: bends from (656, 944) (376, 944) to none.\n- Moved connection from “Even” to “Hop loop / hop in” (id d650d2c0-01a2-1000-6c40-ffc3e6c84c9a) in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches: bends from (928, 1232) (656, 1232) to none.\n- Moved connection from “Odd” to “Hop loop / hop in” (id d650d33c-01a2-1000-35ea-a1b7e3e2ebf0) in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches: bends from (376, 1232) (656, 1232) to none.\n- Moved connection from “Hop loop / hop out” to “Archive / archive in” (id d650d3bf-01a2-1000-f149-15ec726e155b) in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches: bends from (656, 1568) (656, 1568) to none."
+		"applied": "Applied option B to “Branches”. Moved 14 components.\nmove_components ran 14 times, with one component per call.\nTo undo within 24 hours: call nifi_layout_apply with option \"original\" and preview_id e42c655a-1581-4386-8633-dcf412c792f0\n\nChanges made in NiFi:\n- Moved processor “Source” in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches: from 1200, 0 to 480, 160.\n- Moved processor “Draw lot” in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches: from 0, 200 to 480, 448.\n- Moved processor “By lot” in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches: from 400, 200 to 480, 736.\n- Moved processor “Even” in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches: from 800, 200 to 752, 1024.\n- Moved processor “Odd” in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches: from 1200, 200 to 200, 1024.\n- Moved process group “Hop loop” in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches: from 0, 0 to 464, 1312.\n- Moved process group “Archive” in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches: from 544, 0 to 464, 1648.\n- Moved connection from “Source” to “Draw lot” (id d65e60f0-01a2-1000-3f73-6b6f42c1eaee) in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches: bends from none to (656, 368) (656, 368).\n- Moved connection from “Draw lot” to “By lot” (id d65e6162-01a2-1000-2fd1-613852cc242b) in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches: bends from none to (656, 656) (656, 656).\n- Moved connection from “By lot” to “Even” (id d65e61cb-01a2-1000-44c5-62cae04a4fee) in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches: bends from none to (656, 944) (928, 944).\n- Moved connection from “By lot” to “Odd” (id d65e6237-01a2-1000-00b7-a3a9ad52d06d) in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches: bends from none to (656, 944) (376, 944).\n- Moved connection from “Even” to “Hop loop / hop in” (id d65e62b4-01a2-1000-f6d6-bd5d96441c38) in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches: bends from none to (928, 1232) (656, 1232).\n- Moved connection from “Odd” to “Hop loop / hop in” (id d65e6330-01a2-1000-4a49-d6d6754ba817) in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches: bends from none to (376, 1232) (656, 1232).\n- Moved connection from “Hop loop / hop out” to “Archive / archive in” (id d65e63b2-01a2-1000-6a88-20fcbd2d0b61) in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches: bends from none to (656, 1568) (656, 1568).",
+		"undone": "Undone: restored 14 components in “Branches”.\nmove_components ran 14 times, with one component per call.\n\nChanges made in NiFi:\n- Moved processor “Source” in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches: from 480, 160 to 1200, 0.\n- Moved processor “Draw lot” in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches: from 480, 448 to 0, 200.\n- Moved processor “By lot” in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches: from 480, 736 to 400, 200.\n- Moved processor “Even” in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches: from 752, 1024 to 800, 200.\n- Moved processor “Odd” in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches: from 200, 1024 to 1200, 200.\n- Moved process group “Hop loop” in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches: from 464, 1312 to 0, 0.\n- Moved process group “Archive” in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches: from 464, 1648 to 544, 0.\n- Moved connection from “Source” to “Draw lot” (id d65e60f0-01a2-1000-3f73-6b6f42c1eaee) in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches: bends from (656, 368) (656, 368) to none.\n- Moved connection from “Draw lot” to “By lot” (id d65e6162-01a2-1000-2fd1-613852cc242b) in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches: bends from (656, 656) (656, 656) to none.\n- Moved connection from “By lot” to “Even” (id d65e61cb-01a2-1000-44c5-62cae04a4fee) in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches: bends from (656, 944) (928, 944) to none.\n- Moved connection from “By lot” to “Odd” (id d65e6237-01a2-1000-00b7-a3a9ad52d06d) in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches: bends from (656, 944) (376, 944) to none.\n- Moved connection from “Even” to “Hop loop / hop in” (id d65e62b4-01a2-1000-f6d6-bd5d96441c38) in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches: bends from (928, 1232) (656, 1232) to none.\n- Moved connection from “Odd” to “Hop loop / hop in” (id d65e6330-01a2-1000-4a49-d6d6754ba817) in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches: bends from (376, 1232) (656, 1232) to none.\n- Moved connection from “Hop loop / hop out” to “Archive / archive in” (id d65e63b2-01a2-1000-6a88-20fcbd2d0b61) in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches: bends from (656, 1568) (656, 1568) to none."
 	},
 	"inner": {
-		"preview": "“Hop loop”: 4 components, 4 connections.\nNow: 0 overlaps, 0 crossings, 2 arrows through boxes.\nB Flow down: 0 overlaps, 0 crossings, 0 arrows through boxes, moves 4, median 987 px.\nC Flow right: 0 overlaps, 0 crossings, 0 arrows through boxes, moves 4, median 283 px.\nD Grid: 0 overlaps, 0 crossings, 0 arrows through boxes, moves 3, median 736 px. Recommended ★\nPreview page: http://127.0.0.1:3001/preview/8dd0a2b8-0fd6-47d8-bd1d-5c560050dff4 (valid 15 min)\npreview_id: 8dd0a2b8-0fd6-47d8-bd1d-5c560050dff4\nAsk the user to choose an option letter. Nothing has moved.",
+		"preview": "“Hop loop”: 4 components, 4 connections.\nNow: 0 overlaps, 0 crossings, 2 arrows through boxes.\nB Flow down: 0 overlaps, 0 crossings, 0 arrows through boxes, moves 4, median 987 px.\nC Flow right: 0 overlaps, 0 crossings, 0 arrows through boxes, moves 4, median 283 px.\nD Grid: 0 overlaps, 0 crossings, 0 arrows through boxes, moves 3, median 736 px. Recommended ★\nPreview page: http://127.0.0.1:3001/preview/0a4874cd-f7e8-42fc-bb4e-7e8e90b1fd67 (valid 15 min)\npreview_id: 0a4874cd-f7e8-42fc-bb4e-7e8e90b1fd67\nAsk the user to choose an option letter. Nothing has moved.",
 		"before": {
 			"nodes": [
 				{
-					"id": "d650c92c-01a2-1000-aad5-36c31e409098",
+					"id": "d65e5945-01a2-1000-bb73-44d75e2f6714",
 					"name": "hop in",
 					"x": 0,
 					"y": 0,
@@ -380,7 +380,7 @@
 					"height": 48
 				},
 				{
-					"id": "d650c964-01a2-1000-f084-c0591384c2a7",
+					"id": "d65e5981-01a2-1000-7d43-e042e1604cd4",
 					"name": "hop out",
 					"x": 544,
 					"y": 0,
@@ -388,7 +388,7 @@
 					"height": 48
 				},
 				{
-					"id": "d650ca06-01a2-1000-0d76-443037f7da54",
+					"id": "d65e5a1f-01a2-1000-1060-a02319c43eb9",
 					"name": "Count hop",
 					"x": 800,
 					"y": 0,
@@ -396,7 +396,7 @@
 					"height": 128
 				},
 				{
-					"id": "d650caae-01a2-1000-ea77-189b2c4b93c1",
+					"id": "d65e5abe-01a2-1000-c7a7-ee9c691e25f3",
 					"name": "Enough hops",
 					"x": 1200,
 					"y": 0,
@@ -406,25 +406,25 @@
 			],
 			"arrows": [
 				{
-					"id": "d650cb4f-01a2-1000-a39c-cceb800a1be4",
-					"from": "d650c92c-01a2-1000-aad5-36c31e409098",
-					"to": "d650ca06-01a2-1000-0d76-443037f7da54",
+					"id": "d65e5b65-01a2-1000-e200-c1a83b091f54",
+					"from": "d65e5945-01a2-1000-bb73-44d75e2f6714",
+					"to": "d65e5a1f-01a2-1000-1060-a02319c43eb9",
 					"relationships": [],
 					"bends": []
 				},
 				{
-					"id": "d650cbbd-01a2-1000-20d8-74dcd96148ae",
-					"from": "d650ca06-01a2-1000-0d76-443037f7da54",
-					"to": "d650caae-01a2-1000-ea77-189b2c4b93c1",
+					"id": "d65e5bdb-01a2-1000-b4f9-5ea8b43111b6",
+					"from": "d65e5a1f-01a2-1000-1060-a02319c43eb9",
+					"to": "d65e5abe-01a2-1000-c7a7-ee9c691e25f3",
 					"relationships": [
 						"success"
 					],
 					"bends": []
 				},
 				{
-					"id": "d650cc32-01a2-1000-ef7d-267c76d035a0",
-					"from": "d650caae-01a2-1000-ea77-189b2c4b93c1",
-					"to": "d650ca06-01a2-1000-0d76-443037f7da54",
+					"id": "d65e5c4a-01a2-1000-1a46-6ab3319b8876",
+					"from": "d65e5abe-01a2-1000-c7a7-ee9c691e25f3",
+					"to": "d65e5a1f-01a2-1000-1060-a02319c43eb9",
 					"relationships": [
 						"unmatched"
 					],
@@ -436,9 +436,9 @@
 					]
 				},
 				{
-					"id": "d650cca3-01a2-1000-705f-2d20bef4cce1",
-					"from": "d650caae-01a2-1000-ea77-189b2c4b93c1",
-					"to": "d650c964-01a2-1000-f084-c0591384c2a7",
+					"id": "d65e5cbc-01a2-1000-271a-1b9c122dba37",
+					"from": "d65e5abe-01a2-1000-c7a7-ee9c691e25f3",
+					"to": "d65e5981-01a2-1000-7d43-e042e1604cd4",
 					"relationships": [
 						"done"
 					],
@@ -450,7 +450,7 @@
 		"after": {
 			"nodes": [
 				{
-					"id": "d650c92c-01a2-1000-aad5-36c31e409098",
+					"id": "d65e5945-01a2-1000-bb73-44d75e2f6714",
 					"name": "hop in",
 					"x": 256,
 					"y": 160,
@@ -458,7 +458,7 @@
 					"height": 48
 				},
 				{
-					"id": "d650c964-01a2-1000-f084-c0591384c2a7",
+					"id": "d65e5981-01a2-1000-7d43-e042e1604cd4",
 					"name": "hop out",
 					"x": 256,
 					"y": 944,
@@ -466,7 +466,7 @@
 					"height": 48
 				},
 				{
-					"id": "d650ca06-01a2-1000-0d76-443037f7da54",
+					"id": "d65e5a1f-01a2-1000-1060-a02319c43eb9",
 					"name": "Count hop",
 					"x": 200,
 					"y": 368,
@@ -474,7 +474,7 @@
 					"height": 128
 				},
 				{
-					"id": "d650caae-01a2-1000-ea77-189b2c4b93c1",
+					"id": "d65e5abe-01a2-1000-c7a7-ee9c691e25f3",
 					"name": "Enough hops",
 					"x": 200,
 					"y": 656,
@@ -484,9 +484,9 @@
 			],
 			"arrows": [
 				{
-					"id": "d650cb4f-01a2-1000-a39c-cceb800a1be4",
-					"from": "d650c92c-01a2-1000-aad5-36c31e409098",
-					"to": "d650ca06-01a2-1000-0d76-443037f7da54",
+					"id": "d65e5b65-01a2-1000-e200-c1a83b091f54",
+					"from": "d65e5945-01a2-1000-bb73-44d75e2f6714",
+					"to": "d65e5a1f-01a2-1000-1060-a02319c43eb9",
 					"relationships": [],
 					"bends": [
 						{
@@ -500,9 +500,9 @@
 					]
 				},
 				{
-					"id": "d650cbbd-01a2-1000-20d8-74dcd96148ae",
-					"from": "d650ca06-01a2-1000-0d76-443037f7da54",
-					"to": "d650caae-01a2-1000-ea77-189b2c4b93c1",
+					"id": "d65e5bdb-01a2-1000-b4f9-5ea8b43111b6",
+					"from": "d65e5a1f-01a2-1000-1060-a02319c43eb9",
+					"to": "d65e5abe-01a2-1000-c7a7-ee9c691e25f3",
 					"relationships": [
 						"success"
 					],
@@ -518,9 +518,9 @@
 					]
 				},
 				{
-					"id": "d650cc32-01a2-1000-ef7d-267c76d035a0",
-					"from": "d650caae-01a2-1000-ea77-189b2c4b93c1",
-					"to": "d650ca06-01a2-1000-0d76-443037f7da54",
+					"id": "d65e5c4a-01a2-1000-1a46-6ab3319b8876",
+					"from": "d65e5abe-01a2-1000-c7a7-ee9c691e25f3",
+					"to": "d65e5a1f-01a2-1000-1060-a02319c43eb9",
 					"relationships": [
 						"unmatched"
 					],
@@ -536,9 +536,9 @@
 					]
 				},
 				{
-					"id": "d650cca3-01a2-1000-705f-2d20bef4cce1",
-					"from": "d650caae-01a2-1000-ea77-189b2c4b93c1",
-					"to": "d650c964-01a2-1000-f084-c0591384c2a7",
+					"id": "d65e5cbc-01a2-1000-271a-1b9c122dba37",
+					"from": "d65e5abe-01a2-1000-c7a7-ee9c691e25f3",
+					"to": "d65e5981-01a2-1000-7d43-e042e1604cd4",
 					"relationships": [
 						"done"
 					],
@@ -556,7 +556,7 @@
 			],
 			"labels": []
 		},
-		"applied": "Applied option B to “Hop loop”. Moved 8 components.\nmove_components ran 8 times, with one component per call.\nTo undo within 24 hours: call nifi_layout_apply with option \"original\" and preview_id 8dd0a2b8-0fd6-47d8-bd1d-5c560050dff4\n\nChanges made in NiFi:\n- Moved processor “Count hop” in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches / Hop loop: from 800, 0 to 200, 368.\n- Moved processor “Enough hops” in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches / Hop loop: from 1200, 0 to 200, 656.\n- Moved input port “hop in” in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches / Hop loop: from 0, 0 to 256, 160.\n- Moved output port “hop out” in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches / Hop loop: from 544, 0 to 256, 944.\n- Moved connection from “hop in” to “Count hop” (id d650cb4f-01a2-1000-a39c-cceb800a1be4) in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches / Hop loop: bends from none to (376, 288) (376, 288).\n- Moved connection from “Count hop” to “Enough hops” (id d650cbbd-01a2-1000-20d8-74dcd96148ae) in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches / Hop loop: bends from none to (376, 576) (376, 576).\n- Moved connection from “Enough hops” to “Count hop” (id d650cc32-01a2-1000-ef7d-267c76d035a0) in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches / Hop loop: bends from (1176, 174) to (672, 720) (672, 432).\n- Moved connection from “Enough hops” to “hop out” (id d650cca3-01a2-1000-705f-2d20bef4cce1) in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches / Hop loop: bends from none to (376, 864) (376, 864).",
-		"undone": "Undone: restored 8 components in “Hop loop”.\nmove_components ran 8 times, with one component per call.\n\nChanges made in NiFi:\n- Moved processor “Count hop” in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches / Hop loop: from 200, 368 to 800, 0.\n- Moved processor “Enough hops” in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches / Hop loop: from 200, 656 to 1200, 0.\n- Moved input port “hop in” in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches / Hop loop: from 256, 160 to 0, 0.\n- Moved output port “hop out” in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches / Hop loop: from 256, 944 to 544, 0.\n- Moved connection from “hop in” to “Count hop” (id d650cb4f-01a2-1000-a39c-cceb800a1be4) in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches / Hop loop: bends from (376, 288) (376, 288) to none.\n- Moved connection from “Count hop” to “Enough hops” (id d650cbbd-01a2-1000-20d8-74dcd96148ae) in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches / Hop loop: bends from (376, 576) (376, 576) to none.\n- Moved connection from “Enough hops” to “Count hop” (id d650cc32-01a2-1000-ef7d-267c76d035a0) in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches / Hop loop: bends from (672, 720) (672, 432) to (1176, 174).\n- Moved connection from “Enough hops” to “hop out” (id d650cca3-01a2-1000-705f-2d20bef4cce1) in NiFi Flow / layout e2e v2 1798891941971 43c669ce / Branches / Hop loop: bends from (376, 864) (376, 864) to none."
+		"applied": "Applied option B to “Hop loop”. Moved 8 components.\nmove_components ran 8 times, with one component per call.\nTo undo within 24 hours: call nifi_layout_apply with option \"original\" and preview_id 0a4874cd-f7e8-42fc-bb4e-7e8e90b1fd67\n\nChanges made in NiFi:\n- Moved processor “Count hop” in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches / Hop loop: from 800, 0 to 200, 368.\n- Moved processor “Enough hops” in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches / Hop loop: from 1200, 0 to 200, 656.\n- Moved input port “hop in” in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches / Hop loop: from 0, 0 to 256, 160.\n- Moved output port “hop out” in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches / Hop loop: from 544, 0 to 256, 944.\n- Moved connection from “hop in” to “Count hop” (id d65e5b65-01a2-1000-e200-c1a83b091f54) in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches / Hop loop: bends from none to (376, 288) (376, 288).\n- Moved connection from “Count hop” to “Enough hops” (id d65e5bdb-01a2-1000-b4f9-5ea8b43111b6) in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches / Hop loop: bends from none to (376, 576) (376, 576).\n- Moved connection from “Enough hops” to “Count hop” (id d65e5c4a-01a2-1000-1a46-6ab3319b8876) in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches / Hop loop: bends from (1176, 174) to (672, 720) (672, 432).\n- Moved connection from “Enough hops” to “hop out” (id d65e5cbc-01a2-1000-271a-1b9c122dba37) in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches / Hop loop: bends from none to (376, 864) (376, 864).",
+		"undone": "Undone: restored 8 components in “Hop loop”.\nmove_components ran 8 times, with one component per call.\n\nChanges made in NiFi:\n- Moved processor “Count hop” in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches / Hop loop: from 200, 368 to 800, 0.\n- Moved processor “Enough hops” in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches / Hop loop: from 200, 656 to 1200, 0.\n- Moved input port “hop in” in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches / Hop loop: from 256, 160 to 0, 0.\n- Moved output port “hop out” in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches / Hop loop: from 256, 944 to 544, 0.\n- Moved connection from “hop in” to “Count hop” (id d65e5b65-01a2-1000-e200-c1a83b091f54) in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches / Hop loop: bends from (376, 288) (376, 288) to none.\n- Moved connection from “Count hop” to “Enough hops” (id d65e5bdb-01a2-1000-b4f9-5ea8b43111b6) in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches / Hop loop: bends from (376, 576) (376, 576) to none.\n- Moved connection from “Enough hops” to “Count hop” (id d65e5c4a-01a2-1000-1a46-6ab3319b8876) in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches / Hop loop: bends from (672, 720) (672, 432) to (1176, 174).\n- Moved connection from “Enough hops” to “hop out” (id d65e5cbc-01a2-1000-271a-1b9c122dba37) in NiFi Flow / layout e2e v2 1798892831714 5c0e97bf / Branches / Hop loop: bends from (376, 864) (376, 864) to none."
 	}
 }
