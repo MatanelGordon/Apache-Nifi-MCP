@@ -12,6 +12,7 @@ import { eventually, openOwnGroup } from '../../nifi-analyzer/test/e2e/own-group
 import { TARGETS } from '../../nifi-analyzer/test/e2e/seed.js';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import type { ScriptedCall } from '../support/fake-vllm.js';
+import { picturesIn, problemsOf } from '../support/pictures.js';
 import {
 	addLabel, addRemoteGroup, byName, canvasOf, checkValid, contains, countsOf, dragProcessor, gapBetween, limitQueues, movedBetween, openLayoutStage, overlapping, provenanceOf,
 	type Canvas, type LayoutStage,
@@ -213,6 +214,14 @@ describe.each([TARGETS.v1, TARGETS.v2])('layout on NiFi $name', target => {
 		expect(feedback.bends).not.toEqual([...forward.bends].reverse());
 		expect(await canvasOf(http, outer.id)).toEqual(upperNow);
 		expect(await canvasOf(http, archiveId)).toEqual(before.archive);
+
+		// The arrow that leads back runs beside the components, and the page shows all of it.
+		for (const { html } of [upper, inner]) {
+			expect(picturesIn(html).length).toBeGreaterThan(1);
+			expect(problemsOf(picturesIn(html))).toEqual([]);
+		}
+
+		stage.record('loop-preview.html', inner.html);
 		stage.record('loop.json', { version: stage.version, maxHops: MAX_HOPS, counts: flowed, provenance: { type: 'DROP', events: logged.length, hops: logged.map(({ hop }) => hop), branches: logged.map(({ branch }) => branch) }, upper: { preview: upper.answer.text, ...upperResult }, inner: { preview: inner.answer.text, ...innerResult } });
 	});
 

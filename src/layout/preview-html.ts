@@ -2,6 +2,7 @@
  * Generates a view-only HTML preview page showing all layout options side by side.
  * No scripts from external sources, no write endpoints, SVG only.
  */
+import type { Point } from 'nifi-analyzer';
 import type { Staying } from './fixed.js';
 import type { LayoutOption, Level, LayoutMetrics } from './model.js';
 import type { NoteClassification, NotePlacement } from './notes.js';
@@ -19,6 +20,8 @@ const COLORS: Readonly<Record<string, string>> = {
 const SCALE = 0.18;
 const MAX_SVG_WIDTH = 900;
 const MAX_SVG_HEIGHT = 700;
+/** Pixels around a picture, whatever its scale, so that a line at the edge keeps its full width. */
+const MARGIN = 4;
 
 function escape(text: string): string {
 	return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
@@ -28,29 +31,42 @@ function svgForOption(level: Level, option: LayoutOption): string {
 	const { nodes, edges, notes } = level;
 	const layout = option.layout;
 
-	// Compute bounding box of everything that is placed
-	let maxX = -Infinity, maxY = -Infinity, minX = Infinity, minY = Infinity;
-
-	for (const box of [...nodes, ...notes]) {
-		const pos = layout.nodes.get(box.key) ?? layout.notes.get(box.key) ?? { x: box.x, y: box.y };
-
-		minX = Math.min(minX, pos.x);
-		minY = Math.min(minY, pos.y);
-		maxX = Math.max(maxX, pos.x + box.width);
-		maxY = Math.max(maxY, pos.y + box.height);
-	}
-
 	if (nodes.length === 0) return '<svg width="200" height="100"></svg>';
 
-	const padding = 20;
-	const rawW = maxX - minX + 2 * padding;
-	const rawH = maxY - minY + 2 * padding;
-	const scale = Math.min(SCALE, MAX_SVG_WIDTH / rawW, MAX_SVG_HEIGHT / rawH);
-	const svgW = Math.ceil(rawW * scale);
-	const svgH = Math.ceil(rawH * scale);
+	const arrows = edges.flatMap(edge => {
+		const from = nodes.find(n => n.id === edge.from);
+		const to = nodes.find(n => n.id === edge.to);
 
-	const cx = (x: number): number => Math.round((x - minX + padding) * scale);
-	const cy = (y: number): number => Math.round((y - minY + padding) * scale);
+		return from && to ? [{ from, to, bends: layout.edges.get(edge.key) ?? edge.bends }] : [];
+	});
+
+	// The bounding box of everything that is drawn. What lies outside it, the page would hide.
+	let maxX = -Infinity, maxY = -Infinity, minX = Infinity, minY = Infinity;
+
+	const include = ({ x, y }: Point, width = 0, height = 0): void => {
+		minX = Math.min(minX, x);
+		minY = Math.min(minY, y);
+		maxX = Math.max(maxX, x + width);
+		maxY = Math.max(maxY, y + height);
+	};
+
+	for (const node of nodes) {
+		include(layout.nodes.get(node.key) ?? node, node.width, node.height);
+		// Its old place, drawn as an outline
+		include(node, node.width, node.height);
+	}
+
+	for (const note of notes) include(layout.notes.get(note.key) ?? note, note.width, note.height);
+
+	// Arrows that lead back and loops run beside the components.
+	for (const bend of arrows.flatMap(({ bends }) => bends)) include(bend);
+
+	const scale = Math.min(SCALE, (MAX_SVG_WIDTH - 2 * MARGIN) / (maxX - minX), (MAX_SVG_HEIGHT - 2 * MARGIN) / (maxY - minY));
+	const svgW = Math.ceil((maxX - minX) * scale) + 2 * MARGIN;
+	const svgH = Math.ceil((maxY - minY) * scale) + 2 * MARGIN;
+
+	const cx = (x: number): number => Math.round((x - minX) * scale) + MARGIN;
+	const cy = (y: number): number => Math.round((y - minY) * scale) + MARGIN;
 	const cs = (v: number): number => Math.round(v * scale);
 
 	const parts: string[] = [`<svg width="${svgW}" height="${svgH}" xmlns="http://www.w3.org/2000/svg">`, arrowDefs(option.letter)];
@@ -74,20 +90,14 @@ function svgForOption(level: Level, option: LayoutOption): string {
 	}
 
 	// Draw connections
-	for (const edge of edges) {
-		const fromNode = nodes.find(n => n.id === edge.from);
-		const toNode = nodes.find(n => n.id === edge.to);
+	for (const { from, to, bends } of arrows) {
+		const fromPos = layout.nodes.get(from.key) ?? from;
+		const toPos = layout.nodes.get(to.key) ?? to;
 
-		if (!fromNode || !toNode) continue;
-
-		const fromPos = layout.nodes.get(fromNode.key) ?? { x: fromNode.x, y: fromNode.y };
-		const toPos = layout.nodes.get(toNode.key) ?? { x: toNode.x, y: toNode.y };
-		const bends = layout.edges.get(edge.key) ?? edge.bends;
-
-		const fx = cx(fromPos.x + fromNode.width / 2);
-		const fy = cy(fromPos.y + fromNode.height / 2);
-		const tx = cx(toPos.x + toNode.width / 2);
-		const ty = cy(toPos.y + toNode.height / 2);
+		const fx = cx(fromPos.x + from.width / 2);
+		const fy = cy(fromPos.y + from.height / 2);
+		const tx = cx(toPos.x + to.width / 2);
+		const ty = cy(toPos.y + to.height / 2);
 
 		const bendStr = bends.map(b => `${cx(b.x)},${cy(b.y)}`).join(' ');
 		const pathStr = bends.length > 0
