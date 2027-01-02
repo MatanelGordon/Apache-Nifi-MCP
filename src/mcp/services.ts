@@ -1,7 +1,7 @@
 import { createJobManager, createLlmDoc, type JobManager } from 'nifi-analyzer';
 import { createLlm, type Llm } from '../agent/llm.js';
 import type { McpConfig } from '../config.js';
-import { createUndoStore, type UndoFolder, type UndoStore } from '../layout/undo.js';
+import { createUndoStore, removeExpiredUndo, type UndoFolder, type UndoStore } from '../layout/undo.js';
 import { createConnectionCache, type ConnectionCache } from './connections.js';
 import { createLayoutLocks, type LayoutLocks } from './layout-locks.js';
 import { createPreviews, type Previews } from './layout-previews.js';
@@ -34,6 +34,9 @@ export interface ServicesOptions extends Pick<Services, 'servesPreviewPages'> {
 }
 
 export function createServices(config: McpConfig, { servesPreviewPages, undoFolder = () => ({ dir: config.dataDir, isLasting: true }) }: ServicesOptions): Services {
+	// Those in a folder of its own are cleared by who gives that (see `undo-folder.ts`).
+	removeExpiredUndo(config.dataDir);
+
 	const connections = createConnectionCache(config.nifi);
 	const plans = createPlans(config.mcp.planTtlMs, config.mcp.plansPerUser);
 	const previewHtmlCache = new Map<string, string>();

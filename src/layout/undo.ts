@@ -5,7 +5,7 @@
  * The whole record is on disk before the first move, so a crash in the middle of a run cannot lose it.
  * Each entry also holds the place the layout gives the component. So an undo can tell what still is where
  * the layout put it from what never moved, and from what somebody has moved since.
- * Files are kept for 24 hours and named by preview ID.
+ * Files are kept for 24 hours and named by preview ID. Older ones go at the next save or start.
  */
 import { randomUUID } from 'node:crypto';
 import { closeSync, fsyncSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -107,21 +107,32 @@ export function saveUndo(dataDir: string, record: UndoRecord): void {
 		throw error;
 	}
 
-	removeExpired(dataDir);
+	removeExpiredUndo(dataDir);
 }
 
 const OWN_FILE = /^layout-undo-[\w-]+\.json(?:\.[\w-]+\.tmp)?$/;
 
-/** Nobody asks for most records again, and the folder may be one that is never cleared. */
-function removeExpired(dir: string): void {
-	try {
-		for (const name of readdirSync(dir).filter(file => OWN_FILE.test(file))) {
-			const file = path.join(dir, name);
+/**
+ * Nobody asks for most records again, and the folder may be one that is never cleared. So this runs at each
+ * save, and at start for when no other layout is applied. A folder that does not exist has none.
+ */
+export function removeExpiredUndo(dir: string): void {
+	for (const name of undoFilesIn(dir)) {
+		const file = path.join(dir, name);
 
+		try {
 			if (Date.now() - statSync(file).mtimeMs > UNDO_TTL_MS) rmSync(file, { force: true });
+		} catch {
+			// Another process may have been faster, or has it open. The others still go, and the next time tries again.
 		}
+	}
+}
+
+function undoFilesIn(dir: string): readonly string[] {
+	try {
+		return readdirSync(dir).filter(file => OWN_FILE.test(file));
 	} catch {
-		// Another process may have been faster. The next save tries again.
+		return [];
 	}
 }
 

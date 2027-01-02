@@ -2,7 +2,7 @@
  * Unit tests for layout modules: geometry, metrics, notes classifier, undo, preview page.
  * These cover the regressions and correctness gaps identified in the review.
  */
-import { writeFileSync, rmSync, mkdtempSync, existsSync, readdirSync, utimesSync } from 'node:fs';
+import { writeFileSync, rmSync, mkdirSync, mkdtempSync, existsSync, readdirSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -565,6 +565,21 @@ describe('undo', () => {
 
 		saveUndo(tmpDir, record);
 		expect(readdirSync(tmpDir).sort()).toEqual(['layout-undo-abc123.json', 'layout-undo-new.json', 'my-layout-undo-x.json', 'other.json']);
+	});
+
+	it('clears away the others when one that is too old cannot be removed', () => {
+		const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
+		const stuck = ['layout-undo-0.json', 'layout-undo-5.json', 'layout-undo-f.json'];
+
+		// A folder is not removed like a file, which is an error on every system.
+		for (const name of stuck) mkdirSync(join(tmpDir, name));
+
+		for (const name of ['layout-undo-1.json', 'layout-undo-6.json']) writeFileSync(join(tmpDir, name), '{}', 'utf8');
+
+		for (const name of readdirSync(tmpDir)) utimesSync(join(tmpDir, name), old, old);
+
+		expect(() => saveUndo(tmpDir, record)).not.toThrow();
+		expect(readdirSync(tmpDir).sort()).toEqual([...stuck, 'layout-undo-abc123.json'].sort());
 	});
 
 	it('deletes the file', () => {

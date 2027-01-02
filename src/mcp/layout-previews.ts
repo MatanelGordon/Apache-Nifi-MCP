@@ -1,6 +1,7 @@
 /**
  * In-memory store for layout previews. Each preview holds the computed layout options,
- * the canvas fingerprint, and who requested it. Expires after a configurable TTL.
+ * the canvas fingerprint, and who requested it. Expires after a configurable TTL, or earlier when
+ * newer ones need the room. An undo does not need it: its record is on disk (see `layout/undo.ts`).
  *
  * A preview can be applied once; after that its id only serves to undo. Who applies it claims it
  * first, and gives it back only when nothing can have moved. An undo does not give it back.
@@ -8,6 +9,11 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { LayoutPreviewResult } from '../layout/options.js';
+
+/** As many as plans by default. Each preview holds a whole canvas and its page, so these limits are fixed. */
+export const MAX_PREVIEWS_PER_USER = 20;
+/** For the whole process, whoever asked for them. */
+export const MAX_PREVIEWS = 100;
 
 export interface LayoutPreview {
 	readonly id: string;
@@ -59,6 +65,15 @@ export function createPreviews(ttlMs: number, onForget: (id: string) => void = (
 
 	return {
 		save(nifiUrl, user, result) {
+			// As for plans: at both limits, removing this user's oldest one already makes room.
+			const own = [...store.values()].filter(({ preview }) => preview.nifiUrl === nifiUrl && preview.user === user);
+
+			if (own.length >= MAX_PREVIEWS_PER_USER) forget(own[0]!.preview.id);
+
+			const oldest = store.keys().next().value;
+
+			if (store.size >= MAX_PREVIEWS && oldest) forget(oldest);
+
 			const id = randomUUID();
 			const expires = Date.now() + ttlMs;
 			const preview: LayoutPreview = { id, nifiUrl, user, result, expires, claimed: false };

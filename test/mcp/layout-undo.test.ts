@@ -1,9 +1,12 @@
 /** What the undo of a layout survives, and what it leaves alone, as an AI client sees it. */
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
+import { createServices } from '../../src/mcp/services.js';
+import { lastingUndoFolder } from '../../src/mcp/undo-folder.js';
 import { setUpLayoutTools } from '../support/layout-tools.js';
+import { testConfig } from '../support/mcp.js';
 
 const resources = useResources();
 
@@ -100,6 +103,50 @@ describe('the undo record of a layout', () => {
 		// It also holds what never moved. That is in its old place, so it takes no change.
 		expect(await apply(id, 'original')).toMatchObject({ isError: false });
 		expect(everything()).toMatchObject({ slow: before.slow, audit: before.audit });
+	});
+});
+
+describe('at start', () => {
+	const DAY = 24 * 60 * 60 * 1000;
+	const MINUTE = 60_000;
+
+	/** Two records that are too old, one of them half-written, one that is not yet, and a file of somebody else. */
+	function fill(dir: string): void {
+		const ages = { 'layout-undo-01d.json': DAY + MINUTE, 'layout-undo-01d.json.1234.tmp': DAY + MINUTE, 'layout-undo-5e7.json': DAY - MINUTE, 'other.json': DAY * 9 };
+
+		for (const [name, age] of Object.entries(ages)) {
+			const then = new Date(Date.now() - age);
+
+			writeFileSync(join(dir, name), '{}', 'utf8');
+			utimesSync(join(dir, name), then, then);
+		}
+	}
+
+	const LEFT = ['layout-undo-5e7.json', 'other.json'];
+
+	it('undo records that are too old go from the data folder, without an apply', () => {
+		const config = testConfig(resources, { VLLM_URL: 'http://127.0.0.1:9/v1' });
+
+		fill(config.dataDir);
+		resources.defer(createServices(config, { servesPreviewPages: true }).close);
+		expect(readdirSync(config.dataDir).filter(name => name.endsWith('.json') || name.endsWith('.tmp')).sort()).toEqual(LEFT);
+	});
+
+	it('they go from the folder of the user that the stdio program uses, too', () => {
+		const state = resources.tempDir();
+		const folder = join(state, 'nifi-mcp');
+
+		mkdirSync(folder);
+		fill(folder);
+		lastingUndoFolder(resources.tempDir(), { LOCALAPPDATA: state, XDG_STATE_HOME: state });
+		expect(readdirSync(folder).sort()).toEqual(LEFT);
+	});
+
+	it('no folder is made for that', () => {
+		const state = resources.tempDir();
+
+		lastingUndoFolder(resources.tempDir(), { LOCALAPPDATA: state, XDG_STATE_HOME: state });
+		expect(readdirSync(state)).toEqual([]);
 	});
 });
 
