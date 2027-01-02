@@ -42,6 +42,7 @@ function setUp(env: NodeJS.ProcessEnv = {}) {
 		plans: { save: () => { throw new Error('unexpected'); }, check: () => null, take: () => { throw new Error('unexpected'); }, close: () => {} },
 		previews: { save: () => '', get: () => null, claim: () => false, release: () => {}, close: () => {} },
 		previewHtmlCache: new Map(), servesPreviewPages: false, undo: { save: () => {}, load: () => null, remove: () => {} },
+		layoutLocks: { run: (_url, _group, _signal, work) => work() },
 	};
 	const sendNotification = vi.fn<Parameters<typeof answerCall>[2]['sendNotification']>().mockImplementation(async () => {});
 	const ask = () => answerCall(services, { nifi: 'http://nifi', user: '', password: '', request: REQUEST, allow_changes: true }, {

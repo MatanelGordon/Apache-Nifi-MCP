@@ -1,13 +1,12 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { APP_VERSION } from '../config.js';
-import { registerLayoutTools } from './layout-tools.js';
+import { registerLayoutTools, type AroundCall } from './layout-tools.js';
 import { answerCall, nifiDescription, nifiInput } from './nifi-tool.js';
 import type { Services } from './services.js';
 
 export interface McpServerOptions {
-	/** Wraps every call of the tool, such as to know whether one is in progress. */
-	readonly aroundCall?: (call: () => Promise<CallToolResult>) => Promise<CallToolResult>;
+	/** Wraps every call of every tool, such as to know whether one is in progress. */
+	readonly aroundCall?: AroundCall;
 }
 
 /**
@@ -25,7 +24,7 @@ export function createMcpServer(services: Services, { aroundCall = call => call(
 		annotations: { title: 'NiFi', readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
 	}, (input, extra) => aroundCall(() => answerCall(services, input, extra)));
 
-	registerLayoutTools(services, server);
+	registerLayoutTools(services, server, aroundCall);
 
 	return server;
 }

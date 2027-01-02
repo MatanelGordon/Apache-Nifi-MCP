@@ -32,6 +32,7 @@ type PreviewInput = LoginInput & { readonly group: string; readonly classify_not
 type ApplyInput = LoginInput & { readonly preview_id: string; readonly option: string };
 
 type Extra = RequestHandlerExtra<ServerRequest, ServerNotification>;
+export type AroundCall = (call: () => Promise<CallToolResult>) => Promise<CallToolResult>;
 
 const previewInput = {
 	group: z.string().trim().min(1)
@@ -47,6 +48,7 @@ const applyInput = {
 		.describe('Which layout to apply: "B", "C", "D", or "original" to undo a previous apply.'),
 };
 
+const NO_UNDO = 'No undo record for this preview_id. It may have expired (24h) or was never applied, nothing was moved, or its file is damaged.';
 const NOT_USABLE = 'Unknown, expired or already used preview_id. Call nifi_layout_preview again.';
 
 function text(content: string): CallToolResult {
@@ -64,7 +66,7 @@ function previewBase(host: string, port: number): string {
 	return `http://${h}:${port}`;
 }
 
-export function registerLayoutTools(services: Services, server: McpServer): void {
+export function registerLayoutTools(services: Services, server: McpServer, aroundCall: AroundCall): void {
 	const { config } = services;
 
 	server.registerTool('nifi_layout_preview', {
@@ -73,7 +75,7 @@ export function registerLayoutTools(services: Services, server: McpServer): void
 			+ `Returns ${services.servesPreviewPages ? 'a temporary preview page URL and ' : ''}a text summary of the options with quality metrics. Nothing moves until you call nifi_layout_apply.`,
 		inputSchema: loginInput(config).extend(previewInput) as z.ZodType<PreviewInput>,
 		annotations: { title: 'NiFi Layout Preview', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-	}, (input: PreviewInput, extra: Extra) => withNiFi(services, input, extra, async ({ client, signal }) => {
+	}, (input: PreviewInput, extra: Extra) => aroundCall(() => withNiFi(services, input, extra, async ({ client, signal }) => {
 		const group = await findComponent(client, input.group, ['PROCESS_GROUP']);
 		const level = await readCanvas(client, group.id);
 
@@ -108,14 +110,14 @@ export function registerLayoutTools(services: Services, server: McpServer): void
 		}
 
 		return text(summary);
-	}));
+	})));
 
 	server.registerTool('nifi_layout_apply', {
 		title: 'NiFi Layout Apply',
 		description: 'Applies a layout option chosen from nifi_layout_preview, or undoes a previous apply with option "original". Call it only after the user chose an option. Each component is moved by a tool call of its own, with scope and revision checks. The canvas fingerprint must match the preview.',
 		inputSchema: loginInput(config).extend(applyInput) as z.ZodType<ApplyInput>,
 		annotations: { title: 'NiFi Layout Apply', readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
-	}, async (input: ApplyInput, extra: Extra) => {
+	}, (input: ApplyInput, extra: Extra) => aroundCall(async () => {
 		if (config.mcp.readOnly) return fail('This server is read-only. nifi_layout_apply is not available.');
 
 		const isUndo = input.option.toUpperCase() === 'ORIGINAL';
@@ -123,7 +125,7 @@ export function registerLayoutTools(services: Services, server: McpServer): void
 		// An undo outlives the preview. The record on disk has all it needs.
 		const undo = isUndo ? services.undo.load(input.preview_id) : null;
 
-		if (isUndo && !undo) return fail('No undo record for this preview_id. It may have expired (24h) or was never applied, nothing was moved, or its file is damaged.');
+		if (isUndo && !undo) return fail(NO_UNDO);
 
 		if (!isUndo && !preview) return fail(NOT_USABLE);
 
@@ -137,7 +139,7 @@ export function registerLayoutTools(services: Services, server: McpServer): void
 
 			return undo ? undoPreview(services, mover, undo) : applyPreview(services, mover, preview!, input.option);
 		});
-	});
+	}));
 }
 
 /** Signs in and runs the work with what a tool needs. Expected problems become an answer. With a profile, its password never shows. */
@@ -189,7 +191,16 @@ function shorten({ undo }: Services, record: UndoRecord, entries: UndoEntries, m
 	}
 }
 
-async function undoPreview(services: Services, mover: Mover, undo: UndoRecord): Promise<CallToolResult> {
+function undoPreview(services: Services, mover: Mover, { nifiUrl, groupId, previewId }: UndoRecord): Promise<CallToolResult> {
+	return services.layoutLocks.run(nifiUrl, groupId, mover.context.signal, async () => {
+		// Read again, because the run this one waited for may have been the apply itself, or another undo.
+		const undo = services.undo.load(previewId);
+
+		return undo ? runUndo(services, mover, undo) : fail(NO_UNDO);
+	});
+}
+
+async function runUndo(services: Services, mover: Mover, undo: UndoRecord): Promise<CallToolResult> {
 	const { client, changes, mask } = mover.context;
 	const level = await readCanvas(client, undo.groupId);
 	const { restored, alreadyBack, toolCalls, skipped, left } = await undoLayout(mover, undo, level);
@@ -208,59 +219,62 @@ async function undoPreview(services: Services, mover: Mover, undo: UndoRecord): 
 }
 
 async function applyPreview(services: Services, mover: Mover, { id, result }: LayoutPreview, letter: string): Promise<CallToolResult> {
-	const { previews, undo } = services;
-	const { client, changes, mask } = mover.context;
+	const { previews, undo, layoutLocks } = services;
+	const { client, changes, mask, signal } = mover.context;
 	const { level } = result;
 	const chosen = result.options.find(option => option.letter === letter.toUpperCase());
 
 	if (!chosen) return fail(`Option "${letter}" is not available. Choose one of: ${result.options.map(option => option.letter).join(', ')}`);
 
-	// The fingerprint alone does not stop a second run: it fits again after an undo, and for two calls at the same time.
+	// The fingerprint alone does not stop a second run: it fits again after an undo.
 	if (!previews.claim(id)) return fail(NOT_USABLE);
 
 	let mayHaveMoved = false;
 
 	try {
-		const current = await readCanvas(client, level.groupId);
+		// From before the fingerprint is read, so that a run of another preview of this group counts as a change.
+		return await layoutLocks.run(client.url, level.groupId, signal, async () => {
+			const current = await readCanvas(client, level.groupId);
 
-		if (current.fingerprint !== level.fingerprint) return fail('The canvas changed since the preview. Call nifi_layout_preview again.');
+			if (current.fingerprint !== level.fingerprint) return fail('The canvas changed since the preview. Call nifi_layout_preview again.');
 
-		const planned = plannedUndo(current, chosen.layout);
+			const planned = plannedUndo(current, chosen.layout);
 
-		if (countEntries(planned) === 0) return text(`Everything is where option ${chosen.letter} puts it already. Nothing was moved in "${level.name}". ${formatToolCalls(0)}`);
+			if (countEntries(planned) === 0) return text(`Everything is where option ${chosen.letter} puts it already. Nothing was moved in "${level.name}". ${formatToolCalls(0)}`);
 
-		const record: UndoRecord = { previewId: id, groupId: level.groupId, nifiUrl: client.url, user: client.username, ...planned, createdAt: Date.now() };
+			const record: UndoRecord = { previewId: id, groupId: level.groupId, nifiUrl: client.url, user: client.username, ...planned, createdAt: Date.now() };
 
-		// Before the first move: whatever ends this run, even a crash, the way back is on disk.
-		try {
-			undo.save(record);
-		} catch (error) {
-			console.error('The undo record of a layout could not be saved:', errorDetail(error, mask));
+			// Before the first move: whatever ends this run, even a crash, the way back is on disk.
+			try {
+				undo.save(record);
+			} catch (error) {
+				console.error('The undo record of a layout could not be saved:', errorDetail(error, mask));
 
-			return fail(`The undo record could not be saved, so the layout was not applied. Nothing was moved in "${level.name}". Check the free space and the permissions of the data folder of NiFi MCP, then try again.`);
-		}
+				return fail(`The undo record could not be saved, so the layout was not applied. Nothing was moved in "${level.name}". Check the free space and the permissions of the data folder of NiFi MCP, then try again.`);
+			}
 
-		// Until the run says otherwise, so that the preview stays used when something breaks.
-		mayHaveMoved = true;
-		const applied = await applyLayout(mover, current, chosen.layout);
-		const { stop, undoNodes: nodes, undoConnections: connections, undoNotes: notes } = applied;
+			// Until the run says otherwise, so that the preview stays used when something breaks.
+			mayHaveMoved = true;
+			const applied = await applyLayout(mover, current, chosen.layout);
+			const { stop, undoNodes: nodes, undoConnections: connections, undoNotes: notes } = applied;
 
-		mayHaveMoved = nodes.length + connections.length + notes.length > 0;
+			mayHaveMoved = nodes.length + connections.length + notes.length > 0;
 
-		if (!mayHaveMoved) {
-			undo.remove(id);
-			const nothing = `Nothing was moved in "${level.name}". ${formatToolCalls(applied.toolCalls)}`;
+			if (!mayHaveMoved) {
+				undo.remove(id);
+				const nothing = `Nothing was moved in "${level.name}". ${formatToolCalls(applied.toolCalls)}`;
 
-			return stop ? fail(`Stopped at "${stop.stoppedAt}": ${stop.reason}\n${nothing}`) : text(`Everything is where option ${chosen.letter} puts it already. ${nothing}`);
-		}
+				return stop ? fail(`Stopped at "${stop.stoppedAt}": ${stop.reason}\n${nothing}`) : text(`Everything is where option ${chosen.letter} puts it already. ${nothing}`);
+			}
 
-		if (countEntries({ nodes, connections, notes }) < countEntries(planned)) shorten(services, record, { nodes, connections, notes }, mask);
+			if (countEntries({ nodes, connections, notes }) < countEntries(planned)) shorten(services, record, { nodes, connections, notes }, mask);
 
-		const summary = formatApplySummary(applied.movedNodes + applied.movedConnections + applied.movedNotes, applied.toolCalls, id, chosen.letter, level.name);
+			const summary = formatApplySummary(applied.movedNodes + applied.movedConnections + applied.movedNotes, applied.toolCalls, id, chosen.letter, level.name);
 
-		if (!stop) return text(withChanges(summary, changes.lines()));
+			if (!stop) return text(withChanges(summary, changes.lines()));
 
-		return fail(withChanges(`Stopped early at "${stop.stoppedAt}": ${stop.reason}\nWhat comes after it was not moved. An undo covers what was.\n\n${summary}`, changes.lines()));
+			return fail(withChanges(`Stopped early at "${stop.stoppedAt}": ${stop.reason}\nWhat comes after it was not moved. An undo covers what was.\n\n${summary}`, changes.lines()));
+		});
 	} finally {
 		if (!mayHaveMoved) previews.release(id);
 	}

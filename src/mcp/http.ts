@@ -15,7 +15,7 @@ interface McpSession {
 	readonly server: McpServer;
 	readonly transport: StreamableHTTPServerTransport;
 	readonly lastUsedAt: number;
-	/** A call of the tool is in progress, which closing the session would break off. */
+	/** A call of any tool is in progress, which closing the session would break off. */
 	readonly isBusy: () => boolean;
 }
 

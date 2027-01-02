@@ -1,7 +1,7 @@
 /** How often a layout preview can be applied and undone, as an AI client sees it. */
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import { setUpLayoutTools } from '../support/layout-tools.js';
 
@@ -55,6 +55,42 @@ describe('the life of a layout preview: the tools', () => {
 		expect(await apply(first.id, 'original')).toMatchObject({ isError: false });
 		expect(before).toBeDefined();
 		expect(fingerprintOf((await preview()).id)).toBe(before);
+	});
+
+	it('let only one of two previews of a group win, and never mix their places', async () => {
+		const { preview, apply, nifi, ids } = await setUpLayoutTools(resources);
+		const [first, second] = [await preview(), await preview()];
+		const places = () => [ids.slowId, ids.auditId].map(id => nifi.flow.processors.get(id)!).map(({ x, y }) => ({ x, y }));
+		const before = places();
+
+		// Slow enough that both would read the canvas before either moves anything, and that their moves would interleave.
+		nifi.fail({ method: 'GET', path: /^\/flow\/process-groups\//, delayMs: 10 });
+		const [down, right] = await Promise.all([apply(first.id, 'B'), apply(second.id, 'C')]);
+
+		expect([down.isError, right.isError].sort()).toEqual([false, true]);
+		const [won, lost] = down.isError ? [second, down] : [first, right];
+
+		expect(lost.text).toContain('The canvas changed since the preview');
+		expect(lost.text).not.toMatch(/^- Moved /m);
+		expect(await apply(won.id, 'original')).toMatchObject({ isError: false });
+		expect(places()).toEqual(before);
+	});
+
+	it('do not undo while an apply of the same group runs', async () => {
+		const { preview, apply, nifi, ids } = await setUpLayoutTools(resources);
+		const places = () => [ids.slowId, ids.auditId].map(id => nifi.flow.processors.get(id)!).map(({ x, y }) => ({ x, y }));
+		const before = places();
+		const { id } = await preview();
+
+		nifi.fail({ method: 'PUT', path: /./, delayMs: 100 });
+		const applying = apply(id, 'B');
+
+		await vi.waitFor(() => expect(nifi.changes.length).toBeGreaterThan(1), { timeout: 5000 });
+		const undoing = apply(id, 'original');
+
+		expect(await applying).toMatchObject({ isError: false });
+		expect(await undoing).toMatchObject({ isError: false });
+		expect(places()).toEqual(before);
 	});
 
 	it('leave a preview usable when nothing moved, and offer no undo for it', async () => {
