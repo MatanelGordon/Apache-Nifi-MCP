@@ -230,3 +230,46 @@ key. Until the last fix, the check for this in `GATES.md` spelled out most of th
 reads the value from the fixture. The tests read the login from the fixture of the submodule. Three commits of this branch (`e2d1499`, `3318024`,
 `82f0f92`) add or remove that fixture password, so it is still in the history. It is the public password of the throwaway
 containers, and the history was not rewritten.
+
+## 9. A real vLLM, CPU only, 2027-01-02
+
+`vllm/vllm-openai-cpu:latest` (v0.36.0, image `sha256:9fa5d65a9d1c`) in Docker on this PC, no GPU:
+
+```
+docker run --memory 12g --cpus 8 --shm-size 2g -p 127.0.0.1:4188:8000 -e VLLM_CPU_KVCACHE_SPACE=4 \
+  vllm/vllm-openai-cpu:latest Qwen/Qwen3-0.6B --dtype float32 --max-model-len 8192 \
+  --enable-auto-tool-choice --tool-call-parser hermes --host 0.0.0.0 --port 8000
+```
+
+The first start failed with `Engine core initialization failed`. The cause, higher in its log, was the 64 MiB of
+`/dev/shm` that Docker gives by default: `160 MiB required, 64 MiB free`. `--shm-size 2g` fixes it. The container used
+10.5 GiB of memory.
+
+**Notes: the exchange works, the answers of this model do not.** `VLLM_URL=http://127.0.0.1:4188/v1
+VLLM_MODEL=Qwen/Qwen3-0.6B pnpm eval:notes` gave **8 of 21**, exit 1. 8 of the 9 background cases were right. The other
+was `frame, no text`. All 12 cases of kind text, title or uncertain were wrong: the model answered `text`, mostly with
+several components. That includes both instructions hidden in notes.
+
+- 22 requests to `POST /v1/chat/completions`, all HTTP 200 with `finish_reason` `stop`, 6 to 15 s each with 3 at a time.
+  The one extra request is the second try of `frame, no text`, after an answer that called it a background of a
+  component that does not lie on it.
+- Sent: `model`, `messages`, `max_tokens` 400, `temperature` 0, `reasoning_effort` `none`,
+  `chat_template_kwargs.enable_thinking` false and `response_format` with a strict `json_schema`. None was refused.
+- Every answer was one JSON object with no thoughts around it. vLLM enforces the schema: asked for the capital of France
+  under a schema that only allows `{"animal":"zebra"}`, it answered that.
+- The classifier's checks cannot catch a wrong kind with ids that exist, so such an answer reaches the preview as a
+  suggestion. A text note would be moved beside the first component on apply. The preview is what lets the user see it.
+
+Every request and response of the evaluation is in `layout-evidence/vllm-0.36.0-qwen3-0.6b-notes.jsonl`, the result in the `.txt`
+beside it.
+
+The same client (`createLlm`) was also asked directly:
+
+| Call | What vLLM did | Result |
+|---|---|---|
+| `chat` with one tool | a `tool_calls` entry, `{"parentId": "root"}`; the content was an empty `<think>` block | right call |
+| `decide`, "Is 2 greater than 1?" and "Is 1 greater than 2?" | `Answer: Y.` for both, three times each | **failed**: `UnclearAnswerError`, and "Y" would have been wrong for the second |
+| `json` and `chat` with more than 8192 input tokens | HTTP 400 "maximum context length is 8192 tokens" | `ContextLengthError` |
+
+This is one model of 0.6B parameters on one server version. It says nothing about a larger model on vLLM, about vLLM on
+a GPU, or about other providers. `move_components` and the layout tools were not run against NiFi with this model.

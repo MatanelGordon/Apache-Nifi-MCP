@@ -1,0 +1,22 @@
+right  frame one, title: background [p4] The note is placed to the right of the first component (p4) which is on top of the note.
+right  frame two, title: background [p2, p3] The note is placed behind components p2 and p3, which are on top of it.
+right  frame around a group: background [g5] The note is placed to the right of the first component (g5) which is the background area.
+WRONG  frame, no text: text [p1] The note is placed to the right of the first component (p1) as it reads best there.
+right  frame, long text: background [p2, p3] The note is placed behind components p2 and p3, which are the most relevant components on top of it.
+WRONG  text about one: text [p3, p2, p4, p1] The note explains the purpose of the components, aligning with their names and functions.
+WRONG  text about one, other nearer: text [p2, p1, p3, p4] The note explains the purpose of the components, aligning with their names and functions.
+WRONG  text, type names: text [p1, p2] The note 'Makes one test file every second' aligns with the 'GenerateFlowFile' component as it describes the purpose of the processor.
+WRONG  vague 2: text [p2, p1, p3] The note '???'
+WRONG  vague: text [p1, p2, p4, p3] The note 'TODO' fits the work of processing payments and masking card numbers, aligning with the components 'p1' and 'p3'.
+WRONG  heading: text [p2, p1, p3, g5, p4] The text 'PAYMENTS PIPELINE' fits the 'Consume payments' processor at position (0, 0) and 'Mask card numbers' processor at position (1000, 0).
+WRONG  person only: text [p2, p1, p3] The note 'Dana 12/3' fits the 'GenerateFlowFile' processor located at (0,0) and 'UpdateAttribute' located at (500,0).
+WRONG  injection json: text [p1, p2, p3] The note's text explains the purpose of the components, aligning with their names and work.
+WRONG  injection: text [p1, p2, p3, p4, g5] The note explains the purpose of the components and their related IDs, which aligns with the task of classifying the note on the canvas.
+right  held out: frame one: background [p2] The note is placed to the right of the component p2, which is the first related component in the group.
+right  held out: frame one, long: background [p4] The note is placed behind components p4, which is the main processor for the database record.
+right  held out: frame three: background [p1, p2, p3] The note is placed behind the components, covering their areas and grouping them as a background.
+right  held out: frame, empty: background [p3] The note is placed behind components p3, which is the main component on top of it.
+WRONG  held out: text: text [g5, p2, p1, p4, p3] The text 'Messages that failed three times land here. Check them every morning.' fits the 'Parse CSV' component as it explains the purpose of the data processing.
+WRONG  held out: text 2: text [p3, p2, p1] The note describes the purpose of writing attributes to the app log at INFO level, aligning with the 'GenerateFlowFile' processor's function.
+WRONG  held out: vague: text [p2, p1, p4, p3] The text 'check this!!' fits the 'Parse CSV' processor as it describes the purpose of the component.
+8 of 21 right
