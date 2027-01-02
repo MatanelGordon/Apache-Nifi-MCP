@@ -17,19 +17,19 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-async function setUp(requireProfiles = false, readOnly = false, password: string = LOGIN.password) {
+async function setUp(requireProfiles = false, readOnly = false, password: string = LOGIN.password, inline = false) {
 	const nifi = await resources.nifi({ login: { ...LOGIN, password } });
 	const vllm = await startFakeVllm(resources);
 	const NIFI_PROFILES_FILE = path.join(resources.tempDir(), 'profiles.json');
 	const login = { url: nifi.url, username: LOGIN.username };
 
 	writeFileSync(NIFI_PROFILES_FILE, JSON.stringify({ profiles: {
-		prod: { ...login, passwordEnv: 'PROD_PASSWORD', label: 'Order processing' },
+		prod: { ...login, ...(inline ? { password } : { passwordEnv: 'PROD_PASSWORD' }), label: 'Order processing' },
 		other: { ...login, passwordEnv: 'OTHER_PASSWORD' },
 	} }));
 	const ai = await connectDirectly(resources, {
 		VLLM_URL: vllm.url, NIFI_PROFILES_FILE, MCP_REQUIRE_PROFILES: String(requireProfiles), MCP_READ_ONLY: String(readOnly),
-		PROD_PASSWORD: password, OTHER_PASSWORD: 'another+password',
+		...(!inline && { PROD_PASSWORD: password }), OTHER_PASSWORD: 'another+password',
 	});
 
 	return { nifi, vllm, ai };
@@ -65,6 +65,19 @@ describe('a NiFi profile', () => {
 		expect(messages).toEqual(['Profile prod: Step 1: overview']);
 		expect(vllm.requests[0]?.messages[1]?.content).toBe(request);
 		expect(JSON.stringify(vllm.calls)).not.toContain(LOGIN.password);
+	});
+
+	it('never shows a password written in the profile to the AI client or to vLLM', async () => {
+		const { ai, vllm, nifi } = await setUp(true, false, LOGIN.password, true);
+		const { tools: [tool] } = await ai.client.listTools();
+
+		nifi.fail({ path: /^\/flow\/status$/, status: 403, body: `Repeated ${LOGIN.password}` });
+		vllm.script(lookUp({ name: 'overview' }), lookUp({ name: 'overview' }), { text: `Repeated ${LOGIN.password}` });
+		const answer = await ai.ask(input);
+
+		expect(nifi.logins).toBe(1);
+		expect(answer.text).toContain('Repeated ***');
+		expect(JSON.stringify([tool, answer, vllm.calls])).not.toContain(LOGIN.password);
 	});
 
 	it('shares the cached connection with the same explicit login, and signs in anew with another password', async () => {

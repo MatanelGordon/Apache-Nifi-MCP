@@ -10,6 +10,7 @@ data/
 *.sqlite3
 
 # Settings with passwords
+profiles.json
 .env
 .env.*
 certs/
