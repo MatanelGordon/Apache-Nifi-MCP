@@ -41,14 +41,18 @@ A new processor is stopped and a new controller service disabled. The answer say
 
 Up to 100 components can be moved in one call, also while they run. The answer lists the old and the new place of each, and what could not be moved and why. There is no undo: to go back, ask for the old places. NiFi counts a move in a versioned group as a local change.
 
-To tidy a canvas, ask the AI to preview layout options. It computes up to three layouts (flow down, flow right, grid) of one process group, shows them with their metrics on a temporary browser page, and waits for you to pick one. Only the HTTP server has that page: over stdio the answer has the metrics and says that there is no page. Groups inside that group move as one box, and what is in them stays as it is. In a version-controlled group, or inside one, the answer warns that a move counts as a local change. Only after your choice does it move anything. The server then calls `move_components` once for each component, label and bent connection, with the same checks as any other change, and stops at the first lasting failure. The answer says how often the tool ran and lists every move. To go back, ask for the original. The old places are kept in a file for 24 hours, also when a run stopped halfway.
+To tidy a canvas, ask the AI to preview layout options. It computes up to three layouts (flow down, flow right, grid) of one process group, shows them with their metrics on a temporary browser page, and waits for you to pick one. Only the HTTP server has that page: over stdio the answer has the metrics and says that there is no page. Groups inside that group move as one box, and what is in them stays as it is. In a version-controlled group, or inside one, the answer warns that a move counts as a local change. Only after your choice does it move anything. The server then calls `move_components` once for each component, label and bent connection, with the same checks as any other change, and stops at the first lasting failure. The answer says how often the tool ran and lists every move. One run at a time changes a group: a second preview of it, applied in the meantime, is refused because the canvas changed.
+
+Remote process groups, and whatever your NiFi user may not change, stay where they are. The options are laid out around them, and the answer and the page name them.
+
+To go back, ask for the original. The old places are saved in a file before anything moves, and kept for 24 hours, so an undo also works after a run that stopped halfway, a crash or a restart. When the file cannot be saved, for example because the disk is full, the layout is not applied. An undo only takes back what still is where the layout put it. What somebody has moved since stays there, and the answer names it. Over stdio without `DATA_DIR`, the file is in `%LOCALAPPDATA%\nifi-mcp` on Windows and in `$XDG_STATE_HOME/nifi-mcp` (`~/.local/state/nifi-mcp`) elsewhere. If that cannot be written, an undo works only until the program ends, and the answer says so.
 
 The model also reads the labels on the canvas, unless `classify_notes` is `false`. The preview page shows what it made of each, with the ids of the components it belongs to:
 
 | Kind | What happens |
 |---|---|
 | `text`, `title` | goes beside the component it is about |
-| `background` | moves together with the components on it and keeps its size. Their arrangement inside it stays as it was |
+| `background` | moves together with all components on it, however many, and keeps its size. Their arrangement inside it stays as it was. When one of them cannot be moved, all of it stays |
 | `uncertain` | stays where it is |
 
 An answer that names a component that does not exist, or a background with nothing on it, is not used. A small model can still be wrong, so look at the page before you choose. Over stdio, which has no page, the answer only counts the kinds. Set `classify_notes` to `false` there if the labels have to stay where they are.
@@ -336,7 +340,7 @@ All are environment variables. `VLLM_URL` is required, and Docker Compose sets i
 | `NIFI_VERIFY_TLS` | `false`, or `true` with `NIFI_CA_FILE` | Check the certificate of NiFi |
 | `NIFI_CA_FILE` | | Certificate file of your own authority. Switches the check on. With Docker Compose, also remove the `#` in front of `./certs:/certs:ro`, put the file into the folder `certs`, and use `/certs/your-file.pem` |
 | `LOCALHOST_ADDRESS` | `host.docker.internal` with Docker Compose | Where `localhost` in the address of NiFi leads |
-| `DATA_DIR` | `./data` | Without Docker: where analyses are kept. The stdio program outside Docker uses `nifi-mcp` in the temporary folder of the system |
+| `DATA_DIR` | `./data` | Without Docker: where analyses are kept. Without it, the stdio program outside Docker uses a temporary folder that goes when it ends, except for the undo of a layout, which it keeps in a folder of your user |
 | `ANALYSIS_TTL_HOURS` | `24` | Analyses are deleted this long after they finish |
 | `MAX_PARALLEL_ANALYSES` | `2` | More wait their turn |
 | `TRUST_PROXY` | `false` | Set to `true` behind a proxy, so that the server believes its `X-Forwarded-For` and `X-Forwarded-Proto` |

@@ -22,23 +22,23 @@
 		"type": "DROP",
 		"events": 20,
 		"first": {
-			"filename": "e5c70c79-48c9-4bb9-a257-64f9edca983f",
+			"filename": "84ed706b-a2ce-4958-bf3f-4d4f866c6b75",
 			"fragment.count": "10",
-			"fragment.identifier": "0de62938-3e58-4410-8d25-3f10c150c15e",
+			"fragment.identifier": "16946389-0dd8-4bf7-beff-05be996a3668",
 			"fragment.index": "9",
 			"mime.type": "application/json",
 			"origin": "layout-e2e",
 			"path": "./",
 			"record.count": "1",
-			"segment.original.filename": "e5c70c79-48c9-4bb9-a257-64f9edca983f",
-			"uuid": "f40849d6-29ba-4210-bc72-ee6b74f4d949"
+			"segment.original.filename": "84ed706b-a2ce-4958-bf3f-4d4f866c6b75",
+			"uuid": "42e867b4-05a1-439b-80d0-ca0167e57026"
 		}
 	},
-	"preview": "\"Records\": 4 components, 3 connections.\nNow: 0 overlaps, 0 crossings, 0 arrows through boxes.\nB Flow down: 0 overlaps, 0 crossings, 0 arrows through boxes, moves 4, median 950 px.\nC Flow right: 0 overlaps, 0 crossings, 0 arrows through boxes, moves 4, median 453 px.\nD Grid: 0 overlaps, 0 crossings, 1 arrows through boxes, moves 3, median 648 px.\nPreview page: http://127.0.0.1:3001/preview/d526e98e-1aa9-4d5d-ba79-c555dcb14cd2 (valid 15 min)\npreview_id: d526e98e-1aa9-4d5d-ba79-c555dcb14cd2\nAsk the user to choose an option letter. Nothing has moved.",
+	"preview": "“Records”: 4 components, 3 connections.\nNow: 0 overlaps, 0 crossings, 0 arrows through boxes.\nB Flow down: 0 overlaps, 0 crossings, 0 arrows through boxes, moves 4, median 950 px.\nC Flow right: 0 overlaps, 0 crossings, 0 arrows through boxes, moves 4, median 453 px.\nD Grid: 0 overlaps, 0 crossings, 1 arrows through boxes, moves 3, median 648 px.\nPreview page: http://127.0.0.1:3001/preview/d0a88afb-4843-4806-978a-da9f39f5d49d (valid 15 min)\npreview_id: d0a88afb-4843-4806-978a-da9f39f5d49d\nAsk the user to choose an option letter. Nothing has moved.",
 	"before": {
 		"nodes": [
 			{
-				"id": "d446b086-01a2-1000-fb1d-98cef102207e",
+				"id": "d650b855-01a2-1000-12f9-5d46e49580bb",
 				"name": "Generate",
 				"x": 0,
 				"y": 0,
@@ -46,7 +46,7 @@
 				"height": 128
 			},
 			{
-				"id": "d446b10a-01a2-1000-644c-810806202477",
+				"id": "d650b8be-01a2-1000-6160-a7c7dd6d144b",
 				"name": "Split",
 				"x": 400,
 				"y": 0,
@@ -54,7 +54,7 @@
 				"height": 128
 			},
 			{
-				"id": "d446b192-01a2-1000-2809-a2802a149c53",
+				"id": "d650b928-01a2-1000-4719-b0b2335db6b9",
 				"name": "Mark",
 				"x": 800,
 				"y": 0,
@@ -62,7 +62,7 @@
 				"height": 128
 			},
 			{
-				"id": "d446b2b9-01a2-1000-39ac-0c7b74d4baba",
+				"id": "d650ba22-01a2-1000-610d-f0e558d4c0ee",
 				"name": "Log",
 				"x": 1200,
 				"y": 0,
@@ -72,27 +72,27 @@
 		],
 		"arrows": [
 			{
-				"id": "d446b355-01a2-1000-c76c-3cd6830be439",
-				"from": "d446b086-01a2-1000-fb1d-98cef102207e",
-				"to": "d446b10a-01a2-1000-644c-810806202477",
+				"id": "d650ba94-01a2-1000-b736-4c084eefc11e",
+				"from": "d650b855-01a2-1000-12f9-5d46e49580bb",
+				"to": "d650b8be-01a2-1000-6160-a7c7dd6d144b",
 				"relationships": [
 					"success"
 				],
 				"bends": []
 			},
 			{
-				"id": "d446b3d4-01a2-1000-3dd1-4571f4f397ce",
-				"from": "d446b10a-01a2-1000-644c-810806202477",
-				"to": "d446b192-01a2-1000-2809-a2802a149c53",
+				"id": "d650bb00-01a2-1000-23a6-097006f5aa3f",
+				"from": "d650b8be-01a2-1000-6160-a7c7dd6d144b",
+				"to": "d650b928-01a2-1000-4719-b0b2335db6b9",
 				"relationships": [
 					"splits"
 				],
 				"bends": []
 			},
 			{
-				"id": "d446b450-01a2-1000-79ca-85b5ed13240e",
-				"from": "d446b192-01a2-1000-2809-a2802a149c53",
-				"to": "d446b2b9-01a2-1000-39ac-0c7b74d4baba",
+				"id": "d650bb62-01a2-1000-0cd3-8c0acdcb9c35",
+				"from": "d650b928-01a2-1000-4719-b0b2335db6b9",
+				"to": "d650ba22-01a2-1000-610d-f0e558d4c0ee",
 				"relationships": [
 					"success"
 				],
@@ -104,7 +104,7 @@
 	"after": {
 		"nodes": [
 			{
-				"id": "d446b086-01a2-1000-fb1d-98cef102207e",
+				"id": "d650b855-01a2-1000-12f9-5d46e49580bb",
 				"name": "Generate",
 				"x": 200,
 				"y": 160,
@@ -112,7 +112,7 @@
 				"height": 128
 			},
 			{
-				"id": "d446b10a-01a2-1000-644c-810806202477",
+				"id": "d650b8be-01a2-1000-6160-a7c7dd6d144b",
 				"name": "Split",
 				"x": 200,
 				"y": 448,
@@ -120,7 +120,7 @@
 				"height": 128
 			},
 			{
-				"id": "d446b192-01a2-1000-2809-a2802a149c53",
+				"id": "d650b928-01a2-1000-4719-b0b2335db6b9",
 				"name": "Mark",
 				"x": 200,
 				"y": 736,
@@ -128,7 +128,7 @@
 				"height": 128
 			},
 			{
-				"id": "d446b2b9-01a2-1000-39ac-0c7b74d4baba",
+				"id": "d650ba22-01a2-1000-610d-f0e558d4c0ee",
 				"name": "Log",
 				"x": 200,
 				"y": 1024,
@@ -138,9 +138,9 @@
 		],
 		"arrows": [
 			{
-				"id": "d446b355-01a2-1000-c76c-3cd6830be439",
-				"from": "d446b086-01a2-1000-fb1d-98cef102207e",
-				"to": "d446b10a-01a2-1000-644c-810806202477",
+				"id": "d650ba94-01a2-1000-b736-4c084eefc11e",
+				"from": "d650b855-01a2-1000-12f9-5d46e49580bb",
+				"to": "d650b8be-01a2-1000-6160-a7c7dd6d144b",
 				"relationships": [
 					"success"
 				],
@@ -156,9 +156,9 @@
 				]
 			},
 			{
-				"id": "d446b3d4-01a2-1000-3dd1-4571f4f397ce",
-				"from": "d446b10a-01a2-1000-644c-810806202477",
-				"to": "d446b192-01a2-1000-2809-a2802a149c53",
+				"id": "d650bb00-01a2-1000-23a6-097006f5aa3f",
+				"from": "d650b8be-01a2-1000-6160-a7c7dd6d144b",
+				"to": "d650b928-01a2-1000-4719-b0b2335db6b9",
 				"relationships": [
 					"splits"
 				],
@@ -174,9 +174,9 @@
 				]
 			},
 			{
-				"id": "d446b450-01a2-1000-79ca-85b5ed13240e",
-				"from": "d446b192-01a2-1000-2809-a2802a149c53",
-				"to": "d446b2b9-01a2-1000-39ac-0c7b74d4baba",
+				"id": "d650bb62-01a2-1000-0cd3-8c0acdcb9c35",
+				"from": "d650b928-01a2-1000-4719-b0b2335db6b9",
+				"to": "d650ba22-01a2-1000-610d-f0e558d4c0ee",
 				"relationships": [
 					"success"
 				],
@@ -194,6 +194,6 @@
 		],
 		"labels": []
 	},
-	"applied": "Applied option B to \"Records\". Moved 7 components.\nmove_components ran 7 times, with one component per call.\nTo undo: call nifi_layout_apply with option \"original\" and preview_id d526e98e-1aa9-4d5d-ba79-c555dcb14cd2\n\nChanges made in NiFi:\n- Moved processor “Generate” in NiFi Flow / layout e2e v1 1798857731116 / Records: from 0, 0 to 200, 160.\n- Moved processor “Split” in NiFi Flow / layout e2e v1 1798857731116 / Records: from 400, 0 to 200, 448.\n- Moved processor “Mark” in NiFi Flow / layout e2e v1 1798857731116 / Records: from 800, 0 to 200, 736.\n- Moved processor “Log” in NiFi Flow / layout e2e v1 1798857731116 / Records: from 1200, 0 to 200, 1024.\n- Moved connection from “Generate” to “Split” (id d446b355-01a2-1000-c76c-3cd6830be439) in NiFi Flow / layout e2e v1 1798857731116 / Records: bends from none to (376, 368) (376, 368).\n- Moved connection from “Split” to “Mark” (id d446b3d4-01a2-1000-3dd1-4571f4f397ce) in NiFi Flow / layout e2e v1 1798857731116 / Records: bends from none to (376, 656) (376, 656).\n- Moved connection from “Mark” to “Log” (id d446b450-01a2-1000-79ca-85b5ed13240e) in NiFi Flow / layout e2e v1 1798857731116 / Records: bends from none to (376, 944) (376, 944).",
-	"undone": "Undone: restored 7 components in \"Records\".\nmove_components ran 7 times, with one component per call.\n\nChanges made in NiFi:\n- Moved processor “Generate” in NiFi Flow / layout e2e v1 1798857731116 / Records: from 200, 160 to 0, 0.\n- Moved processor “Split” in NiFi Flow / layout e2e v1 1798857731116 / Records: from 200, 448 to 400, 0.\n- Moved processor “Mark” in NiFi Flow / layout e2e v1 1798857731116 / Records: from 200, 736 to 800, 0.\n- Moved processor “Log” in NiFi Flow / layout e2e v1 1798857731116 / Records: from 200, 1024 to 1200, 0.\n- Moved connection from “Generate” to “Split” (id d446b355-01a2-1000-c76c-3cd6830be439) in NiFi Flow / layout e2e v1 1798857731116 / Records: bends from (376, 368) (376, 368) to none.\n- Moved connection from “Split” to “Mark” (id d446b3d4-01a2-1000-3dd1-4571f4f397ce) in NiFi Flow / layout e2e v1 1798857731116 / Records: bends from (376, 656) (376, 656) to none.\n- Moved connection from “Mark” to “Log” (id d446b450-01a2-1000-79ca-85b5ed13240e) in NiFi Flow / layout e2e v1 1798857731116 / Records: bends from (376, 944) (376, 944) to none."
+	"applied": "Applied option B to “Records”. Moved 7 components.\nmove_components ran 7 times, with one component per call.\nTo undo within 24 hours: call nifi_layout_apply with option \"original\" and preview_id d0a88afb-4843-4806-978a-da9f39f5d49d\n\nChanges made in NiFi:\n- Moved processor “Generate” in NiFi Flow / layout e2e v1 1798891941985 adc48c6a / Records: from 0, 0 to 200, 160.\n- Moved processor “Split” in NiFi Flow / layout e2e v1 1798891941985 adc48c6a / Records: from 400, 0 to 200, 448.\n- Moved processor “Mark” in NiFi Flow / layout e2e v1 1798891941985 adc48c6a / Records: from 800, 0 to 200, 736.\n- Moved processor “Log” in NiFi Flow / layout e2e v1 1798891941985 adc48c6a / Records: from 1200, 0 to 200, 1024.\n- Moved connection from “Generate” to “Split” (id d650ba94-01a2-1000-b736-4c084eefc11e) in NiFi Flow / layout e2e v1 1798891941985 adc48c6a / Records: bends from none to (376, 368) (376, 368).\n- Moved connection from “Split” to “Mark” (id d650bb00-01a2-1000-23a6-097006f5aa3f) in NiFi Flow / layout e2e v1 1798891941985 adc48c6a / Records: bends from none to (376, 656) (376, 656).\n- Moved connection from “Mark” to “Log” (id d650bb62-01a2-1000-0cd3-8c0acdcb9c35) in NiFi Flow / layout e2e v1 1798891941985 adc48c6a / Records: bends from none to (376, 944) (376, 944).",
+	"undone": "Undone: restored 7 components in “Records”.\nmove_components ran 7 times, with one component per call.\n\nChanges made in NiFi:\n- Moved processor “Generate” in NiFi Flow / layout e2e v1 1798891941985 adc48c6a / Records: from 200, 160 to 0, 0.\n- Moved processor “Split” in NiFi Flow / layout e2e v1 1798891941985 adc48c6a / Records: from 200, 448 to 400, 0.\n- Moved processor “Mark” in NiFi Flow / layout e2e v1 1798891941985 adc48c6a / Records: from 200, 736 to 800, 0.\n- Moved processor “Log” in NiFi Flow / layout e2e v1 1798891941985 adc48c6a / Records: from 200, 1024 to 1200, 0.\n- Moved connection from “Generate” to “Split” (id d650ba94-01a2-1000-b736-4c084eefc11e) in NiFi Flow / layout e2e v1 1798891941985 adc48c6a / Records: bends from (376, 368) (376, 368) to none.\n- Moved connection from “Split” to “Mark” (id d650bb00-01a2-1000-23a6-097006f5aa3f) in NiFi Flow / layout e2e v1 1798891941985 adc48c6a / Records: bends from (376, 656) (376, 656) to none.\n- Moved connection from “Mark” to “Log” (id d650bb62-01a2-1000-0cd3-8c0acdcb9c35) in NiFi Flow / layout e2e v1 1798891941985 adc48c6a / Records: bends from (376, 944) (376, 944) to none."
 }

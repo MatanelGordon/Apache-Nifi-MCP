@@ -37,8 +37,8 @@ before the start, and the test fails when fewer than 20 records arrive.
 
 | NiFi | even / odd branch | counter in | back through the loop | exit | LogAttribute in | `hop` at the end |
 |---|---|---|---|---|---|---|
-| 1.28.0 | 4 / 4 | 24 | **16** | **8** | 8 | 3 for all 8 |
-| 2.2.0 | 2 / 6 | 24 | **16** | **8** | 8 | 3 for all 8 |
+| 1.28.0 | 7 / 1 | 24 | **16** | **8** | 8 | 3 for all 8 |
+| 2.2.0 | 4 / 4 | 24 | **16** | **8** | 8 | 3 for all 8 |
 
 8 FlowFiles, 3 passes each: 24 = 16 + 8. Layout of the outer group: 14 components moved in 14 calls. Of the nested
 group: 8 in 8. Each time the levels above and below stayed exactly as they were, and undo gave back every position and bend.
@@ -72,25 +72,45 @@ off, the answer has a JSON schema, and the question depends on whether component
 rose from 10 of 14, 11 of 14 and 12 of 21 with earlier wordings to **21 of 21**, 7 of them not used for the wording.
 The cases include instructions hidden in notes. That is a small set, so a real canvas can still bring a wrong answer.
 
-## 4. Tool calls
+## 4. The findings of the review of PR #8, on real NiFi
+
+Three more live tests, run on both versions with the fixes and, on 1.28.0, with `src` as of `956a345`, where all three failed.
+
+| Test | With the fixes | Before |
+|---|---|---|
+| A remote process group at 200, 160 above three processors, then options B, C and D, each applied and undone | The group stayed, 0 overlaps promised and 0 found, and preview, page and answers name it | The preview gave it a new place and named nothing |
+| Option B applied, then "Two" dragged to 7777, 8888 by REST, then undo | "Two" stayed and was reported, and everything else went back, also two bends that were there before. Dragged again, a second undo left it alone | The undo moved "Two" and reported success |
+| Two previews of one group applied at the same time, B and C | One applied. The other: "The canvas changed since the preview". Undo gave back the canvas exactly | The second also moved components, then stopped early at "Two" |
+
+What only the unit tests show, with a fake NiFi, because real NiFi cannot be made to do it on demand:
+
+- `test/mcp/stdio.test.ts` kills the real stdio program at the third of 5 moves, starts it again and undoes the run.
+- `test/mcp/layout-undo.test.ts` takes the data folder away before an apply. Nothing moves. It also lets the write after the run fail.
+- `test/mcp/endpoint.test.ts` opens 101 sessions while a preview or an apply runs. Both finish.
+- `test/layout/fixed.test.ts` checks for 150 random canvases that every option shows exactly what an apply would leave behind.
+  Components without write permission are tested only there. The users of the test containers may change everything.
+
+Not shown: a real power failure, and a disk that is really full. The lock holds within one process. Two processes at the same
+group are kept from overwriting each other by the check of each old place, which is tested with a change in the middle of a run.
+
+## 5. Tool calls
 
 Apply runs the tool `move_components` once for each component, with only that one in it, through argument check, scope
 check, decision layer and change log. It is an internal call of the server: not a separate MCP request, and no model makes it.
 `test/layout/apply.test.ts` counts the runs at the tool. The live tests compare the count the server reports with what really moved.
 
-## 5. Checks (Windows, pnpm 10.34.10)
+## 6. Checks (Windows, pnpm 10.34.10)
 
 | Check | origin/main (50ecb03) | this branch |
 |---|---|---|
-| `pnpm test` | exit 1: 1110 passed, **13 failed** of 1123 | exit 0: **1245 passed, 0 failed, 0 skipped** |
+| `pnpm test` | exit 1: 1110 passed, **13 failed** of 1123 | exit 0: **1290 passed, 0 failed, 0 skipped** |
 | `pnpm lint` | | exit 0, lint rules as on origin/main |
 | `pnpm typecheck` | | exit 0 |
 | `pnpm install --frozen-lockfile` | | exit 0, already up to date |
-| `test/e2e/layout.test.ts` | | exit 0: 12 passed, 6 on each NiFi version |
+| `test/e2e/layout.test.ts` | | exit 0: 18 passed, 9 on each NiFi version |
 | `pnpm eval:notes` | | exit 0: 21 of 21 |
 
-All of this branch ran again after the fixes for child groups, the warning and stdio. Of the raw data in `layout-evidence`,
-`*-loop.json` was written again then. The rest is from a run before `d32aba0` and was not written again.
+All of this branch ran again on `0eca20a`, after the fixes for the review of PR #8. The raw data in `layout-evidence` is from that run.
 
 ### The 13 failures on Windows
 
@@ -116,7 +136,7 @@ The same helper in `nifi-analyzer/test/support/programs.ts` still has the proble
 
 Not run: the other files of `pnpm test:e2e`, which also need the cluster on port 38080. It is not up on this PC.
 
-## 6. Left behind
+## 7. Left behind
 
 Nothing. After the last run, the top level of both NiFi versions has no groups.
 
@@ -134,7 +154,7 @@ NiFi refused the first attempt with HTTP 409, "SplitRecord is running", although
 0 threads. The old script had started them while they were invalid. They were told to stop, then the group could be
 deleted. All queues were empty, so none had to be emptied. No other group was touched.
 
-## 7. Credentials
+## 8. Credentials
 
 No tracked file has the password of the test containers in it, and the lines this branch adds have no password, token or
 key. Until the last fix, the check for this in `GATES.md` spelled out most of the password as its own search pattern. Now it

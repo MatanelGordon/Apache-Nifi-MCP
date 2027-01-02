@@ -36,6 +36,32 @@ ends with 0 when a filter matches nothing.
       CHECK: out=$(pnpm test:e2e test/e2e/layout.test.ts -t "refuses an outdated|previews the top level" 2>&1) && echo "$out" | grep -E "Tests +4 passed"
       EVIDENCE: 2027-01-02, exit 0, 4 passed
 
+## Review of PR #8
+
+- [x] On real NiFi, options go around a remote process group, an undo leaves alone what somebody dragged since, and only one of two previews applied at once wins
+      CHECK: out=$(pnpm test:e2e test/e2e/layout.test.ts -t "around a remote process group|somebody has moved since|two previews of a group" 2>&1) && echo "$out" | grep -E "Tests +6 passed"
+      EVIDENCE: 2027-01-02, exit 0, 6 passed
+
+- [x] The undo record is on disk before the first move, nothing moves without it, and no undo overwrites a later change
+      CHECK: out=$(pnpm exec vitest run test/mcp/layout-undo.test.ts 2>&1) && echo "$out" | grep -E "Tests +8 passed"
+      EVIDENCE: 2027-01-02, exit 0, 8 passed
+
+- [x] An undo works after the stdio program ended or was killed in the middle of an apply, and the answer says when it will not
+      CHECK: out=$(pnpm exec vitest run test/mcp/stdio.test.ts -t "the undo of a layout" 2>&1) && echo "$out" | grep -E "Tests +3 passed"
+      EVIDENCE: 2027-01-02, exit 0, 3 passed
+
+- [x] One run at a time changes a group, and an HTTP session with a layout call in progress is never closed
+      CHECK: out=$(pnpm exec vitest run test/mcp/layout-locks.test.ts test/mcp/layout-lifecycle.test.ts test/mcp/endpoint.test.ts -t "the lock of a canvas|two previews of a group|do not undo while|layout tool in progress" 2>&1) && echo "$out" | grep -E "Tests +8 passed"
+      EVIDENCE: 2027-01-02, exit 0, 8 passed
+
+- [x] Every option shows what an apply would leave behind, with nothing on what cannot move
+      CHECK: out=$(pnpm exec vitest run test/layout/fixed.test.ts 2>&1) && echo "$out" | grep -E "Tests +11 passed"
+      EVIDENCE: 2027-01-02, exit 0, 11 passed
+
+- [x] A background keeps everything that lies on it, and no name from the flow starts a line of its own
+      CHECK: out=$(pnpm exec vitest run test/layout/classify.test.ts test/mcp/layout-tools.test.ts -t "takes what is on a background|inside their line" 2>&1) && echo "$out" | grep -E "Tests +7 passed"
+      EVIDENCE: 2027-01-02, exit 0, 7 passed
+
 ## Model
 
 - [x] Live Qwen reads at least 19 of the 21 labels of the evaluation rightly
@@ -45,8 +71,8 @@ ends with 0 when a filter matches nothing.
 ## Tool calls
 
 - [x] `move_components` itself runs once for each component with only that one in it, counted at the tool and not at the REST API
-      CHECK: out=$(pnpm exec vitest run test/layout/apply.test.ts test/mcp/layout-tools.test.ts 2>&1) && echo "$out" | grep -E "Tests +19 passed"
-      EVIDENCE: 2027-01-02, exit 0, 19 passed
+      CHECK: out=$(pnpm exec vitest run test/layout/apply.test.ts test/mcp/layout-tools.test.ts 2>&1) && echo "$out" | grep -E "Tests +26 passed"
+      EVIDENCE: 2027-01-02, exit 0, 26 passed
 
 ## Code
 
@@ -59,12 +85,12 @@ ends with 0 when a filter matches nothing.
       EVIDENCE: 2027-01-02, exit 0
 
 - [x] The whole unit suite passes on Windows, which the pre-push hook needs: none failed and none skipped
-      CHECK: rm -f node_modules/.unit.json; pnpm test --reporter=json --outputFile=node_modules/.unit.json >/dev/null 2>&1 && node -e 'const r=JSON.parse(require("fs").readFileSync("node_modules/.unit.json","utf8"));console.log(r.numPassedTests+" passed, "+r.numFailedTests+" failed, "+r.numPendingTests+" skipped");process.exit(r.numFailedTests||r.numPendingTests||r.numPassedTests<1245?1:0)'
-      EVIDENCE: 2027-01-02, exit 0. 1245 passed, 0 failed, 0 skipped
+      CHECK: rm -f node_modules/.unit.json; pnpm test --reporter=json --outputFile=node_modules/.unit.json >/dev/null 2>&1 && node -e 'const r=JSON.parse(require("fs").readFileSync("node_modules/.unit.json","utf8"));console.log(r.numPassedTests+" passed, "+r.numFailedTests+" failed, "+r.numPendingTests+" skipped");process.exit(r.numFailedTests||r.numPendingTests||r.numPassedTests<1290?1:0)'
+      EVIDENCE: 2027-01-02, exit 0. 1290 passed, 0 failed, 0 skipped
 
 - [x] The 13 tests that fail on Windows on origin/main (`artifacts/baseline-failures.txt`) pass here, and hooks, lint rules and the analyzer are as on origin/main
-      CHECK: git diff --quiet origin/main -- lefthook.yml .oxlintrc.json nifi-analyzer && test -z "$(git -C nifi-analyzer status --porcelain)" && out=$(pnpm exec vitest run test/mcp/stdio.test.ts test/server/program.test.ts test/tools/analysis.test.ts test/support/programs.test.ts test/support/tool-context.test.ts 2>&1) && echo "$out" | grep -E "Tests +26 passed"
-      EVIDENCE: 2027-01-02, exit 0, 26 passed
+      CHECK: git diff --quiet origin/main -- lefthook.yml .oxlintrc.json nifi-analyzer && test -z "$(git -C nifi-analyzer status --porcelain)" && out=$(pnpm exec vitest run test/mcp/stdio.test.ts test/server/program.test.ts test/tools/analysis.test.ts test/support/programs.test.ts test/support/tool-context.test.ts 2>&1) && echo "$out" | grep -E "Tests +29 passed"
+      EVIDENCE: 2027-01-02, exit 0, 29 passed
 
 - [x] The lockfile fits `package.json` with the pinned pnpm
       CHECK: test "$(pnpm --version)" = 10.34.10 && pnpm install --frozen-lockfile --lockfile-only
