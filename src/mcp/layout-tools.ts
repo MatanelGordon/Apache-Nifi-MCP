@@ -17,10 +17,10 @@ import { createChangeLog } from '../agent/change-log.js';
 import { errorDetail, isExpected, type ToolContext } from '../agent/tool.js';
 import { count } from '../agent/words.js';
 import { findComponent } from '../changes/resolve.js';
-import { applyLayout, undoLayout, type Mover } from '../layout/apply.js';
+import { applyLayout, plannedUndo, undoLayout, type Mover } from '../layout/apply.js';
 import { computePreview, formatApplySummary, formatPreviewSummary, formatToolCalls } from '../layout/options.js';
 import { buildPreviewHtml } from '../layout/preview-html.js';
-import { loadUndo, saveUndo, type UndoRecord } from '../layout/undo.js';
+import { countEntries, type UndoEntries, type UndoRecord } from '../layout/undo.js';
 import { readCanvas } from '../nifi/canvas.js';
 import { moveComponents } from '../tools/move-components.js';
 import type { LayoutPreview } from './layout-previews.js';
@@ -121,7 +121,7 @@ export function registerLayoutTools(services: Services, server: McpServer): void
 		const isUndo = input.option.toUpperCase() === 'ORIGINAL';
 		const preview = services.previews.get(input.preview_id);
 		// An undo outlives the preview. The record on disk has all it needs.
-		const undo = isUndo ? loadUndo(config.dataDir, input.preview_id) : null;
+		const undo = isUndo ? services.undo.load(input.preview_id) : null;
 
 		if (isUndo && !undo) return fail('No undo record for this preview_id. It may have expired (24h) or was never applied, nothing was moved, or its file is damaged.');
 
@@ -135,7 +135,7 @@ export function registerLayoutTools(services: Services, server: McpServer): void
 
 			const mover: Mover = { tool: moveComponents, context, judge: config.mcp.decision && services.llm };
 
-			return undo ? undoPreview(mover, undo) : applyPreview(services, mover, preview!, input.option);
+			return undo ? undoPreview(services, mover, undo) : applyPreview(services, mover, preview!, input.option);
 		});
 	});
 }
@@ -177,12 +177,29 @@ async function withNiFi(services: Services, input: LoginInput, extra: Extra, wor
 	}
 }
 
-async function undoPreview(mover: Mover, undo: UndoRecord): Promise<CallToolResult> {
-	const { client, changes } = mover.context;
+/** Saves the record again with less in it. When that fails, the longer one stays: an undo checks where each component is before it moves it. */
+function shorten({ undo }: Services, record: UndoRecord, entries: UndoEntries, mask: ToolContext['mask']): void {
+	try {
+		undo.save({ ...record, ...entries });
+	} catch (error) {
+		console.error('The undo record of a layout could not be shortened:', errorDetail(error, mask));
+
+		// A full disk still lets go of a file, and there is nothing in this one to go back to.
+		if (countEntries(entries) === 0) undo.remove(record.previewId);
+	}
+}
+
+async function undoPreview(services: Services, mover: Mover, undo: UndoRecord): Promise<CallToolResult> {
+	const { client, changes, mask } = mover.context;
 	const level = await readCanvas(client, undo.groupId);
-	const { restored, toolCalls, skipped } = await undoLayout(mover, undo, level);
+	const { restored, alreadyBack, toolCalls, skipped, left } = await undoLayout(mover, undo, level);
+
+	// What is back belongs to whoever moves it next, so a second undo must not touch it.
+	if (countEntries(left) < countEntries(undo)) shorten(services, undo, left, mask);
+
 	const lines = [
-		`Undone: restored ${count(restored, 'component')} in "${level.name}".`,
+		countEntries(undo) === 0 ? `Nothing is left to undo in "${level.name}".` : `Undone: restored ${count(restored, 'component')} in "${level.name}".`,
+		...alreadyBack > 0 ? [`In the old place already: ${alreadyBack}.`] : [],
 		formatToolCalls(toolCalls),
 		...skipped.length > 0 ? [`Could not restore ${skipped.length}:`, ...skipped.map(line => `- ${line}`)] : [],
 	];
@@ -190,8 +207,9 @@ async function undoPreview(mover: Mover, undo: UndoRecord): Promise<CallToolResu
 	return { ...text(withChanges(lines.join('\n'), changes.lines())), ...skipped.length > 0 && { isError: true } };
 }
 
-async function applyPreview({ config, previews }: Services, mover: Mover, { id, result }: LayoutPreview, letter: string): Promise<CallToolResult> {
-	const { client, changes } = mover.context;
+async function applyPreview(services: Services, mover: Mover, { id, result }: LayoutPreview, letter: string): Promise<CallToolResult> {
+	const { previews, undo } = services;
+	const { client, changes, mask } = mover.context;
 	const { level } = result;
 	const chosen = result.options.find(option => option.letter === letter.toUpperCase());
 
@@ -207,6 +225,21 @@ async function applyPreview({ config, previews }: Services, mover: Mover, { id, 
 
 		if (current.fingerprint !== level.fingerprint) return fail('The canvas changed since the preview. Call nifi_layout_preview again.');
 
+		const planned = plannedUndo(current, chosen.layout);
+
+		if (countEntries(planned) === 0) return text(`Everything is where option ${chosen.letter} puts it already. Nothing was moved in "${level.name}". ${formatToolCalls(0)}`);
+
+		const record: UndoRecord = { previewId: id, groupId: level.groupId, nifiUrl: client.url, user: client.username, ...planned, createdAt: Date.now() };
+
+		// Before the first move: whatever ends this run, even a crash, the way back is on disk.
+		try {
+			undo.save(record);
+		} catch (error) {
+			console.error('The undo record of a layout could not be saved:', errorDetail(error, mask));
+
+			return fail(`The undo record could not be saved, so the layout was not applied. Nothing was moved in "${level.name}". Check the free space and the permissions of the data folder of NiFi MCP, then try again.`);
+		}
+
 		// Until the run says otherwise, so that the preview stays used when something breaks.
 		mayHaveMoved = true;
 		const applied = await applyLayout(mover, current, chosen.layout);
@@ -215,12 +248,14 @@ async function applyPreview({ config, previews }: Services, mover: Mover, { id, 
 		mayHaveMoved = nodes.length + connections.length + notes.length > 0;
 
 		if (!mayHaveMoved) {
+			undo.remove(id);
 			const nothing = `Nothing was moved in "${level.name}". ${formatToolCalls(applied.toolCalls)}`;
 
 			return stop ? fail(`Stopped at "${stop.stoppedAt}": ${stop.reason}\n${nothing}`) : text(`Everything is where option ${chosen.letter} puts it already. ${nothing}`);
 		}
 
-		saveUndo(config.dataDir, { previewId: id, groupId: level.groupId, nifiUrl: client.url, user: client.username, nodes, connections, notes, createdAt: Date.now() });
+		if (countEntries({ nodes, connections, notes }) < countEntries(planned)) shorten(services, record, { nodes, connections, notes }, mask);
+
 		const summary = formatApplySummary(applied.movedNodes + applied.movedConnections + applied.movedNotes, applied.toolCalls, id, chosen.letter, level.name);
 
 		if (!stop) return text(withChanges(summary, changes.lines()));

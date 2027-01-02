@@ -77,7 +77,7 @@ describe('applying a layout', () => {
 		const result = await apply();
 
 		expect(places(await now())).not.toEqual(places(level));
-		expect(await undo(result)).toEqual({ restored: 6, toolCalls: 6, skipped: [] });
+		expect(await undo(result)).toEqual({ restored: 6, alreadyBack: 0, toolCalls: 6, skipped: [], left: { nodes: [], connections: [], notes: [] } });
 		expect(invocations).toHaveLength(12);
 		expect(new Set(places(await now()).map(String))).toEqual(new Set(places(level).map(String)));
 	});
@@ -137,7 +137,7 @@ describe('applying a layout', () => {
 		const canvas = await now();
 		const undone = await undoLayout(mover, { nodes: result.undoNodes, connections: [], notes: result.undoNotes }, canvas);
 
-		expect(undone).toEqual({ restored: 3, toolCalls: 3, skipped: [gone] });
+		expect(undone).toEqual({ restored: 3, alreadyBack: 0, toolCalls: 3, skipped: [gone], left: { nodes: [result.undoNodes[0]], connections: [], notes: [] } });
 		expect(level.nodes.map(({ id }) => id)).toContain(gone);
 	});
 
@@ -150,6 +150,47 @@ describe('applying a layout', () => {
 		expect(decide.mock.calls[0]![0]).toContain(`Component ${level.nodes[0]!.id}`);
 		expect(result).toMatchObject({ movedNodes: 1, toolCalls: 2, stop: { reason: expect.stringContaining('decision layer') } });
 		expect(invocations).toHaveLength(1);
+	});
+
+	describe('when somebody changes a component right before its turn', () => {
+		/** Moves the second component by hand once the run has read the canvas and moved the first. */
+		const interrupted = (mover: Mover, nifi: Awaited<ReturnType<typeof setUp>>['nifi'], id: string): Mover => {
+			let calls = 0;
+
+			return { ...mover, tool: { ...mover.tool, prepare: (args, context) => {
+				calls += 1;
+
+				if (calls === 2) {
+					const processor = nifi.flow.processors.get(id)!;
+
+					nifi.flow.processors.set(id, { ...processor, x: 7777, y: 8888, revision: processor.revision + 1 });
+				}
+
+				return mover.tool.prepare!(args, context);
+			} } };
+		};
+
+		it('an apply stops there, so that no undo record has a wrong old place', async () => {
+			const { mover, nifi, level, layout } = await setUp();
+			const second = level.nodes.filter(({ kind }) => kind === 'PROCESSOR')[1]!;
+
+			expect(level.nodes[1]).toBe(second);
+			const result = await applyLayout(interrupted(mover, nifi, second.id), level, layout);
+
+			expect(nifi.flow.processors.get(second.id)).toMatchObject({ x: 7777, y: 8888 });
+			expect(result).toMatchObject({ movedNodes: 1, toolCalls: 2, stop: { stoppedAt: second.name, reason: expect.stringContaining('7777, 8888') } });
+			expect(result.undoNodes).toHaveLength(1);
+		});
+
+		it('an undo leaves it alone and takes back the rest', async () => {
+			const { mover, nifi, level, apply, now } = await setUp();
+			const result = await apply();
+			const second = level.nodes[1]!;
+			const undone = await undoLayout(interrupted(mover, nifi, second.id), { nodes: result.undoNodes, connections: result.undoConnections, notes: result.undoNotes }, await now());
+
+			expect(nifi.flow.processors.get(second.id)).toMatchObject({ x: 7777, y: 8888 });
+			expect(undone).toMatchObject({ restored: 5, skipped: [expect.stringContaining('7777, 8888')] });
+		});
 	});
 
 	it('moves nothing once the request is cancelled', async () => {

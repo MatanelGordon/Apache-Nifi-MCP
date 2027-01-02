@@ -128,7 +128,7 @@ interface Outcome {
 	readonly cause?: unknown;
 }
 
-async function move({ group, components, shift }: Args, { client, changes, signal }: ToolContext): Promise<string> {
+async function move({ group, components, shift }: Args, { client, changes, signal, expectedPlaces }: ToolContext): Promise<string> {
 	// What is wrong with the call itself is refused as a whole, before anything moves.
 	const wanted = components.map(entry => ({ reference: entry.component, move: moveOf(entry, shift) }));
 	const flow = await openGroup(client, group);
@@ -155,7 +155,7 @@ async function move({ group, components, shift }: Args, { client, changes, signa
 		const watched = watchWrites(client);
 
 		try {
-			const { line, changed } = await carryOut(watched.client, item, wantedMove);
+			const { line, changed } = await carryOut(watched.client, item, wantedMove, expectedPlaces?.get(item.id));
 
 			if (!changed) return { state: 'there', line: `${item.text} was there already: ${line}` };
 
@@ -205,20 +205,20 @@ function moveOf({ component, x, y, bends }: Entry, shift: Args['shift']): Move {
 	return { kind: 'place', to: { x, y } };
 }
 
-async function carryOut(client: NiFiClient, item: CanvasItem, wanted: Move): Promise<{ readonly line: string; readonly changed: boolean }> {
+async function carryOut(client: NiFiClient, item: CanvasItem, wanted: Move, expected?: Point | readonly Point[]): Promise<{ readonly line: string; readonly changed: boolean }> {
 	const shifted = (from: Point): Point => wanted.kind === 'shift' ? { x: from.x + wanted.dx, y: from.y + wanted.dy } : from;
 
 	if (item.kind === 'CONNECTION') {
 		if (wanted.kind === 'place') throw new ChangeError('A connection has no position. Give bends instead.');
 
-		const { from, to, changed } = await bendConnection(client, item.id, wanted.kind === 'bend' ? wanted.bends : bends => bends.map(shifted));
+		const { from, to, changed } = await bendConnection(client, item.id, wanted.kind === 'bend' ? wanted.bends : bends => bends.map(shifted), expected && 'x' in expected ? undefined : expected);
 
 		return { line: changed ? `bends from ${showBends(from)} to ${showBends(to)}` : `bends ${showBends(to)}`, changed };
 	}
 
 	if (wanted.kind === 'bend') throw new ChangeError('Only a connection has bends. Give x and y instead.');
 
-	const { from, to, changed } = await moveComponent(client, item, wanted.kind === 'place' ? wanted.to : shifted);
+	const { from, to, changed } = await moveComponent(client, item, wanted.kind === 'place' ? wanted.to : shifted, expected && 'x' in expected ? expected : undefined);
 
 	return { line: changed ? `from ${showPoint(from)} to ${showPoint(to)}` : showPoint(to), changed };
 }

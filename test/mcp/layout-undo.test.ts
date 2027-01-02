@@ -1,0 +1,163 @@
+/** What the undo of a layout survives, and what it leaves alone, as an AI client sees it. */
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
+import { setUpLayoutTools } from '../support/layout-tools.js';
+
+const resources = useResources();
+
+afterEach(() => { vi.restoreAllMocks(); });
+
+async function setUp() {
+	const tools = await setUpLayoutTools(resources);
+	const { nifi, ids, services } = tools;
+	const { processors } = nifi.flow;
+	const placeOf = (id: string) => {
+		const { x, y } = processors.get(id)!;
+
+		return { x, y };
+	};
+
+	return {
+		...tools, placeOf,
+		undoFile: (id: string) => join(services.config.dataDir, `layout-undo-${id}.json`),
+		/** Somebody else, in NiFi itself. */
+		moveByHand(id: string, x: number, y: number) {
+			const processor = processors.get(id)!;
+
+			processors.set(id, { ...processor, x, y, revision: processor.revision + 1 });
+		},
+		everything: () => ({ slow: placeOf(ids.slowId), audit: placeOf(ids.auditId), port: nifi.flow.ports.get(ids.ordersInId), bends: nifi.bendsOf(ids.toSlowId) }),
+	};
+}
+
+const entriesIn = (file: string): number => {
+	const { nodes, connections, notes } = JSON.parse(readFileSync(file, 'utf8')) as Readonly<Record<'nodes' | 'connections' | 'notes', readonly unknown[]>>;
+
+	return nodes.length + connections.length + notes.length;
+};
+
+describe('the undo record of a layout', () => {
+	it('is complete on disk before the first component moves, and then holds what moved', async () => {
+		const { preview, apply, nifi, undoFile, services } = await setUp();
+		const { id } = await preview();
+
+		nifi.fail({ method: 'PUT', path: /./, delayMs: 200 });
+		const running = apply(id, 'B');
+
+		await vi.waitFor(() => expect(nifi.changes).toHaveLength(1), { timeout: 5000 });
+		expect(existsSync(undoFile(id))).toBe(true);
+		const planned = entriesIn(undoFile(id));
+
+		expect(await running).toMatchObject({ isError: false });
+		expect(nifi.changes.length).toBeGreaterThan(1);
+		expect(planned).toBe(nifi.changes.length);
+		expect(entriesIn(undoFile(id))).toBe(planned);
+		// No half-written file is left beside it.
+		expect(readdirSync(services.config.dataDir).filter(name => name.startsWith('layout-undo'))).toEqual([`layout-undo-${id}.json`]);
+	});
+
+	it('is needed for a start: without it nothing moves, and the preview can be used once there is room', async () => {
+		const { preview, apply, nifi, services } = await setUp();
+		const { id } = await preview();
+
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		rmSync(services.config.dataDir, { recursive: true, force: true });
+		const refused = await apply(id, 'B');
+
+		expect(nifi.changes).toEqual([]);
+		expect(refused).toMatchObject({ isError: true, text: expect.stringMatching(/undo.*could not be saved.*Nothing was moved/is) });
+		mkdirSync(services.config.dataDir);
+		expect(await apply(id, 'B')).toMatchObject({ isError: false });
+		expect(await apply(id, 'original')).toMatchObject({ isError: false });
+	});
+
+	it('goes away when nothing moved after all', async () => {
+		const { preview, apply, nifi, undoFile } = await setUp();
+		const { id } = await preview();
+
+		nifi.fail({ method: 'PUT', path: /./, status: 403, body: 'No.' });
+		expect(await apply(id, 'B')).toMatchObject({ isError: true });
+		expect(existsSync(undoFile(id))).toBe(false);
+	});
+
+	it('stays as planned when it cannot be written again after the run, and the answer still lists every move', async () => {
+		const { preview, apply, nifi, ids, services, everything } = await setUp();
+		const before = everything();
+		const { id } = await preview();
+		const { save } = services.undo;
+		const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+		vi.spyOn(services.undo, 'save').mockImplementationOnce(save).mockImplementationOnce(() => { throw new Error('ENOSPC: no space left on device'); });
+		nifi.fail({ method: 'PUT', path: new RegExp(`/${ids.auditId}$`), status: 403, body: 'No.' });
+		const stopped = await apply(id, 'B');
+
+		expect(stopped).toMatchObject({ isError: true, text: expect.stringMatching(/^- Moved /m) });
+		expect(stopped.text).toContain('option "original"');
+		expect(log).toHaveBeenCalled();
+		nifi.recover();
+		// It also holds what never moved. That is in its old place, so it takes no change.
+		expect(await apply(id, 'original')).toMatchObject({ isError: false });
+		expect(everything()).toMatchObject({ slow: before.slow, audit: before.audit });
+	});
+});
+
+describe('the undo of a layout', () => {
+	it('leaves alone what somebody moved after an undo', async () => {
+		const { preview, apply, nifi, ids, moveByHand, placeOf } = await setUp();
+		const { id } = await preview();
+
+		await apply(id, 'B');
+		await apply(id, 'original');
+		moveByHand(ids.slowId, 7777, 8888);
+		const sent = nifi.changes.length;
+
+		await apply(id, 'original');
+		expect(placeOf(ids.slowId)).toEqual({ x: 7777, y: 8888 });
+		expect(nifi.changes).toHaveLength(sent);
+	});
+
+	it('leaves alone what somebody moved after the apply, says so, and takes back the rest', async () => {
+		const { preview, apply, ids, moveByHand, placeOf } = await setUp();
+		const before = placeOf(ids.auditId);
+		const { id } = await preview();
+
+		await apply(id, 'B');
+		expect(placeOf(ids.auditId)).not.toEqual(before);
+		moveByHand(ids.slowId, 7777, 8888);
+		const undone = await apply(id, 'original');
+
+		expect(placeOf(ids.slowId)).toEqual({ x: 7777, y: 8888 });
+		expect(placeOf(ids.auditId)).toEqual(before);
+		expect(undone).toMatchObject({ isError: true, text: expect.stringMatching(/^- “Slow enrich”: .*changed.*7777, 8888/m) });
+	});
+
+	it('does not take back a later apply that put things into the same places', async () => {
+		const { preview, apply, ids, placeOf } = await setUp();
+		const first = await preview();
+
+		await apply(first.id, 'B');
+		await apply(first.id, 'original');
+		const second = await preview();
+
+		await apply(second.id, 'B');
+		const applied = placeOf(ids.slowId);
+
+		expect(await apply(first.id, 'original')).toMatchObject({ isError: false });
+		expect(placeOf(ids.slowId)).toEqual(applied);
+	});
+
+	it('gives a connection the bends it had before', async () => {
+		const { preview, apply, nifi, ids } = await setUp();
+		const bends = [{ x: 11, y: 22 }, { x: 33, y: 44 }];
+
+		nifi.setBends(ids.toSlowId, bends);
+		const { id } = await preview();
+
+		await apply(id, 'B');
+		expect(nifi.bendsOf(ids.toSlowId)).not.toEqual(bends);
+		expect(await apply(id, 'original')).toMatchObject({ isError: false });
+		expect(nifi.bendsOf(ids.toSlowId)).toEqual(bends);
+	});
+});

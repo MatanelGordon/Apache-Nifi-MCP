@@ -1,6 +1,7 @@
 import { createJobManager, createLlmDoc, type JobManager } from 'nifi-analyzer';
 import { createLlm, type Llm } from '../agent/llm.js';
 import type { McpConfig } from '../config.js';
+import { createUndoStore, type UndoStore } from '../layout/undo.js';
 import { createConnectionCache, type ConnectionCache } from './connections.js';
 import { createPreviews, type Previews } from './layout-previews.js';
 import { createPlans, type Plans } from './plans.js';
@@ -15,6 +16,8 @@ export interface Services {
 	readonly previewHtmlCache: Map<string, string>;
 	/** Whether a web server shows those pages. The stdio program has none. */
 	readonly servesPreviewPages: boolean;
+	/** What undoes an applied layout. It outlives the previews. */
+	readonly undo: UndoStore;
 	/** Analyses, kept apart by NiFi and user. */
 	readonly jobs: JobManager;
 	readonly schemaDoc: () => Promise<string>;
@@ -36,6 +39,7 @@ export function createServices(config: McpConfig, { servesPreviewPages }: Pick<S
 		previews,
 		previewHtmlCache,
 		servesPreviewPages,
+		undo: createUndoStore(config.dataDir),
 		jobs,
 		// oxlint-disable-next-line typescript/unbound-method -- The analyzer read method closes over file paths and never reads this.
 		schemaDoc: createLlmDoc(config.dataDir).read,

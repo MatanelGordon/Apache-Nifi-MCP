@@ -103,6 +103,8 @@ interface ConnectionDto {
 	readonly sourceGroupId?: string;
 	readonly destinationId?: string;
 	readonly destinationGroupId?: string;
+	/** In the same way. */
+	readonly bends?: readonly Partial<Position>[];
 	readonly component?: {
 		readonly id?: string;
 		readonly bends?: readonly Partial<Position>[];
@@ -238,7 +240,7 @@ export async function readCanvas(client: NiFiClient, groupId: string): Promise<L
 	}));
 
 	const edges: Edge[] = connections.map((e, i): Edge => {
-		const bendPoints = (e.component?.bends ?? []).map(b => ({ x: b.x ?? 0, y: b.y ?? 0 }));
+		const bendPoints = (e.bends ?? e.component?.bends ?? []).map(b => ({ x: b.x ?? 0, y: b.y ?? 0 }));
 
 		return {
 			key: connectionKey(i),

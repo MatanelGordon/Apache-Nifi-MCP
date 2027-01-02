@@ -40,39 +40,47 @@ export function checkPoint(point: Point): Point {
 	return point;
 }
 
-/** Moves one component and reads it back. Fails when it does not show the new position. */
-export function moveComponent(client: NiFiClient, { kind, id }: Movable, position: Goal<Point>): Promise<Moved<Point>> {
+const isBends = (place: Point | readonly Point[]): place is readonly Point[] => Array.isArray(place);
+
+/** Somebody else moved it, so the caller's plan for it no longer fits. */
+export const changedSince = (now: Point | readonly Point[]): string => isBends(now)
+	? `Somebody changed it in the meantime. Its bends are now ${showBends(now)}, and were left like that.`
+	: `Somebody changed it in the meantime. It is now at ${showPoint(now)}, and was left there.`;
+
+/** Moves one component and reads it back. Fails when it does not show the new position, and before any change when it is not at `expected`. */
+export function moveComponent(client: NiFiClient, { kind, id }: Movable, position: Goal<Point>, expected?: Point): Promise<Moved<Point>> {
 	return edit(client, `/${RESOURCE[kind]}/${encodeURIComponent(id)}`, {
 		read: entity => toPoint(entity.position),
 		next: from => checkPoint(typeof position === 'function' ? position(from) : position),
 		body: to => ({ id, position: { x: to.x, y: to.y } }),
-		isSame: isSamePoint, show: showPoint,
+		isSame: isSamePoint, show: showPoint, expected,
 	});
 }
 
-/** Gives a connection these bend points, in order from its source. None makes it straight. */
-export function bendConnection(client: NiFiClient, id: string, bends: Goal<readonly Point[]>): Promise<Moved<readonly Point[]>> {
+/** Gives a connection these bend points, in order from its source. None makes it straight. With `expected`, only while it has those. */
+export function bendConnection(client: NiFiClient, id: string, bends: Goal<readonly Point[]>, expected?: readonly Point[]): Promise<Moved<readonly Point[]>> {
 	return edit(client, `/connections/${encodeURIComponent(id)}`, {
 		read: entity => (entity.bends ?? []).map(toPoint),
 		next: from => (typeof bends === 'function' ? bends(from) : bends).map(checkPoint),
 		body: to => ({ id, bends: to }),
 		isSame: (a, b) => a.length === b.length && a.every((bend, i) => isSamePoint(bend, b[i] ?? { x: NaN, y: NaN })),
-		show: showBends,
+		show: showBends, expected,
 	});
 }
 
 const toPoint = (point: Partial<Point> | undefined): Point => ({ x: point?.x ?? 0, y: point?.y ?? 0 });
 const isSamePoint = (a: Point, b: Point): boolean => a.x === b.x && a.y === b.y;
 
-interface Edit<T> {
+interface Edit<T extends Point | readonly Point[]> {
 	readonly read: (entity: CanvasEntity) => T;
 	readonly next: (from: T) => T;
 	readonly body: (to: T) => object;
 	readonly isSame: (a: T, b: T) => boolean;
 	readonly show: (value: T) => string;
+	readonly expected: T | undefined;
 }
 
-async function edit<T>(client: NiFiClient, path: string, { read, next: goalFor, body, isSame, show }: Edit<T>): Promise<Moved<T>> {
+async function edit<T extends Point | readonly Point[]>(client: NiFiClient, path: string, { read, next: goalFor, body, isSame, show, expected }: Edit<T>): Promise<Moved<T>> {
 	// The revision and the old position come from the same answer, so the position cannot be older than the revision says.
 	const attempt = async (): Promise<Moved<T> & { readonly lost: unknown }> => {
 		const entity = await client.get<CanvasEntity>(path);
@@ -80,6 +88,8 @@ async function edit<T>(client: NiFiClient, path: string, { read, next: goalFor, 
 		const to = goalFor(from);
 
 		if (isSame(from, to)) return { from, to, changed: false, lost: null };
+
+		if (expected !== undefined && !isSame(from, expected)) throw new ChangeError(changedSince(from));
 
 		const revision = { version: entity.revision?.version ?? 0, clientId: CLIENT_ID };
 

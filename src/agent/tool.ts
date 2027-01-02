@@ -1,4 +1,4 @@
-import { NiFiError, SqlError, TooManyAnalyses, type JobManager, type NiFiClient } from 'nifi-analyzer';
+import { NiFiError, SqlError, TooManyAnalyses, type JobManager, type NiFiClient, type Point } from 'nifi-analyzer';
 import type { z } from 'zod';
 import { ChangeError } from '../changes/resolve.js';
 import { withHeartbeat } from './heartbeat.js';
@@ -21,6 +21,8 @@ export interface ToolContext {
 	readonly changes: ChangeLog;
 	/** Aborted when the call is cancelled or takes too long. */
 	readonly signal: AbortSignal;
+	/** Set by the server itself, never by a model: where each of these components has to be (or its bends) right before `move_components` changes it. */
+	readonly expectedPlaces?: ReadonlyMap<string, Point | readonly Point[]>;
 	/** In case NiFi repeats a secret in a reply or an error. */
 	readonly mask?: (message: string) => string;
 	/** Tells the caller that a long tool is still at work, such as an analysis that runs for minutes. */

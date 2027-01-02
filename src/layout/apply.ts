@@ -12,9 +12,10 @@ import { DecisionError } from '../agent/decision.js';
 import { dispatchChange } from '../agent/dispatch.js';
 import type { Llm } from '../agent/llm.js';
 import { errorDetail, type AgentTool, type ToolContext } from '../agent/tool.js';
-import { ChangeError } from '../changes/resolve.js';
+import { ChangeError, quoteName, singleLine } from '../changes/resolve.js';
+import { changedSince } from '../nifi/positions.js';
 import type { Layout, Level } from './model.js';
-import type { NoteUndoEntry, UndoBendEntry, UndoEntry } from './undo.js';
+import type { NoteUndoEntry, UndoBendEntry, UndoEntries, UndoEntry } from './undo.js';
 
 /** Waits before the next try. Its length is the number of retries. */
 const RETRY_DELAYS_MS: readonly number[] = [100, 200, 400];
@@ -63,8 +64,8 @@ const showGoal = (goal: Goal): string => 'bends' in goal
 	? `Set the bends of it to ${JSON.stringify(goal.bends)}`
 	: `Move it to x ${goal.x}, y ${goal.y}`;
 
-/** One component, by id, so that no name from the flow can lead to another one. */
-async function moveOne({ tool, context, judge, retryDelaysMs = RETRY_DELAYS_MS }: Mover, groupId: string, id: string, goal: Goal): Promise<Outcome> {
+/** One component, by id, so that no name from the flow can lead to another one, and only while it still is at `from`. */
+async function moveOne({ tool, context, judge, retryDelaysMs = RETRY_DELAYS_MS }: Mover, groupId: string, id: string, from: Point | readonly Point[], goal: Goal): Promise<Outcome> {
 	// Only what the user approved is in the request, so the scope check refuses anything else.
 	const request = `The user chose a layout. Component ${id}, in process group ${groupId}: ${showGoal(goal)}. Change nothing else.`;
 	const before = context.changes.lines().length;
@@ -74,7 +75,7 @@ async function moveOne({ tool, context, judge, retryDelaysMs = RETRY_DELAYS_MS }
 		let canRetry = false;
 
 		try {
-			await dispatchChange(tool, { group: groupId, components: [{ component: id, ...goal }] }, context, { request, mode: 'named' }, judge);
+			await dispatchChange(tool, { group: groupId, components: [{ component: id, ...goal }] }, { ...context, expectedPlaces: new Map([[id, from]]) }, { request, mode: 'named' }, judge);
 		} catch (error) {
 			const isExplained = error instanceof ChangeError || error instanceof NiFiError || error instanceof DecisionError;
 
@@ -99,92 +100,158 @@ async function moveOne({ tool, context, judge, retryDelaysMs = RETRY_DELAYS_MS }
 const isMovable = ({ kind, canWrite }: Level['nodes'][number]): boolean => canWrite && kind !== 'REMOTE_GROUP';
 const isSamePlace = (a: Point, b: Point): boolean => a.x === b.x && a.y === b.y;
 const isSameBends = (a: readonly Point[], b: readonly Point[]): boolean => a.length === b.length && a.every((bend, i) => isSamePlace(bend, b[i]!));
+const nameOfNote = ({ text, id }: Level['notes'][number]): string => text.slice(0, 40) || id;
+
+type Kind = keyof UndoEntries;
+/** One component that has to move: from where, to where, and its entry for the undo. */
+type Step = { readonly id: string; readonly name: string } & (
+	| { readonly kind: 'nodes'; readonly from: Point; readonly goal: Goal; readonly entry: UndoEntry }
+	| { readonly kind: 'connections'; readonly from: readonly Point[]; readonly goal: Goal; readonly entry: UndoBendEntry }
+	| { readonly kind: 'notes'; readonly from: Point; readonly goal: Goal; readonly entry: NoteUndoEntry }
+);
+
+/** What is in its place already, or may not be moved, takes no step. */
+function stepsOf(level: Level, layout: Layout): readonly Step[] {
+	return [
+		...level.nodes.flatMap((node): readonly Step[] => {
+			const goal = layout.nodes.get(node.key);
+
+			if (!goal || !isMovable(node) || isSamePlace(goal, node)) return [];
+
+			const [from, applied] = [{ x: node.x, y: node.y }, { x: goal.x, y: goal.y }];
+
+			return [{ kind: 'nodes', id: node.id, name: node.name || node.id, from, goal: applied, entry: { nodeId: node.id, ...from, applied } }];
+		}),
+		...level.edges.flatMap((edge): readonly Step[] => {
+			const bends = layout.edges.get(edge.key);
+
+			if (!bends || !edge.canWrite || isSameBends(bends, edge.bends)) return [];
+
+			return [{ kind: 'connections', id: edge.id, name: `connection ${edge.id}`, from: edge.bends, goal: { bends }, entry: { connectionId: edge.id, bends: edge.bends, labelIndex: edge.labelIndex, applied: bends } }];
+		}),
+		...level.notes.flatMap((note): readonly Step[] => {
+			const goal = layout.notes.get(note.key);
+
+			if (!goal || !note.canWrite || isSamePlace(goal, note)) return [];
+
+			const [from, applied] = [{ x: note.x, y: note.y }, { x: goal.x, y: goal.y }];
+
+			return [{ kind: 'notes', id: note.id, name: nameOfNote(note), from, goal: applied, entry: { noteId: note.id, ...from, applied } }];
+		}),
+	];
+}
+
+const entriesOf = (steps: readonly Step[]): UndoEntries => ({
+	nodes: steps.flatMap(step => step.kind === 'nodes' ? [step.entry] : []),
+	connections: steps.flatMap(step => step.kind === 'connections' ? [step.entry] : []),
+	notes: steps.flatMap(step => step.kind === 'notes' ? [step.entry] : []),
+});
+
+/** Everything `applyLayout` is going to move, to be saved before it starts. */
+export const plannedUndo = (level: Level, layout: Layout): UndoEntries => entriesOf(stepsOf(level, layout));
 
 /**
  * `level` was just read from NiFi and matches the preview, so the old places in it are the ones to go back to.
- * What is in its place already takes no call. After a stop, the undo entries hold everything that may have moved.
+ * What somebody else moves before its turn stops the run: otherwise an undo would bring back a place that is no longer the old one.
+ * After a stop, the undo entries hold everything that may have moved.
  */
 export async function applyLayout(mover: Mover, level: Level, layout: Layout): Promise<ApplyResult> {
-	const undoNodes: UndoEntry[] = [];
-	const undoConnections: UndoBendEntry[] = [];
-	const undoNotes: NoteUndoEntry[] = [];
-	const count = { nodes: 0, connections: 0, notes: 0, calls: 0 };
-	const steps: readonly { readonly id: string; readonly name: string; readonly goal: Goal; readonly kind: 'nodes' | 'connections' | 'notes'; readonly keep: () => void }[] = [
-		...level.nodes.flatMap(node => {
-			const goal = layout.nodes.get(node.key);
-
-			return goal && isMovable(node) && !isSamePlace(goal, node)
-				? [{ id: node.id, name: node.name || node.id, goal: { x: goal.x, y: goal.y }, kind: 'nodes' as const, keep: () => { undoNodes.push({ nodeId: node.id, x: node.x, y: node.y }); } }]
-				: [];
-		}),
-		...level.edges.flatMap(edge => {
-			const bends = layout.edges.get(edge.key);
-
-			return bends && edge.canWrite && !isSameBends(bends, edge.bends)
-				? [{ id: edge.id, name: `connection ${edge.id}`, goal: { bends }, kind: 'connections' as const, keep: () => { undoConnections.push({ connectionId: edge.id, bends: edge.bends, labelIndex: edge.labelIndex }); } }]
-				: [];
-		}),
-		...level.notes.flatMap(note => {
-			const goal = layout.notes.get(note.key);
-
-			return goal && note.canWrite && !isSamePlace(goal, note)
-				? [{ id: note.id, name: note.text.slice(0, 40) || note.id, goal: { x: goal.x, y: goal.y }, kind: 'notes' as const, keep: () => { undoNotes.push({ noteId: note.id, x: note.x, y: note.y }); } }]
-				: [];
-		}),
-	];
+	const count: Record<Kind, number> = { nodes: 0, connections: 0, notes: 0 };
+	let touched: readonly Step[] = [];
+	let toolCalls = 0;
 	let stop: ApplyStop | undefined;
 
-	for (const { id, name, goal, kind, keep } of steps) {
+	for (const step of stepsOf(level, layout)) {
 		if (mover.context.signal.aborted) {
-			stop = { stoppedAt: name, reason: 'cancelled' };
+			stop = { stoppedAt: step.name, reason: 'cancelled' };
 			break;
 		}
 
-		const { calls, mayHaveMoved, problem } = await moveOne(mover, level.groupId, id, goal);
-
-		count.calls += calls;
-
-		if (mayHaveMoved) keep();
-
-		if (problem !== null) {
-			stop = { stoppedAt: name, reason: problem };
-			break;
-		}
-
-		if (mayHaveMoved) count[kind]++;
-	}
-
-	return { movedNodes: count.nodes, movedConnections: count.connections, movedNotes: count.notes, toolCalls: count.calls, undoNodes, undoConnections, undoNotes, ...stop && { stop } };
-}
-
-export interface UndoResult { readonly restored: number; readonly toolCalls: number; readonly skipped: readonly string[] }
-
-/** Puts everything back that can be. What fails does not hold back the rest. */
-export async function undoLayout(mover: Mover, undo: { readonly nodes: readonly UndoEntry[]; readonly connections: readonly UndoBendEntry[]; readonly notes: readonly NoteUndoEntry[] }, level: Level): Promise<UndoResult> {
-	const nodes = new Map(level.nodes.filter(isMovable).map(node => [node.id, node.name || node.id]));
-	const edges = new Map(level.edges.filter(edge => edge.canWrite).map(edge => [edge.id, `connection ${edge.id}`]));
-	const notes = new Map(level.notes.filter(note => note.canWrite).map(note => [note.id, note.text.slice(0, 40) || note.id]));
-	const steps: readonly { readonly id: string; readonly name: string | undefined; readonly goal: Goal }[] = [
-		...undo.nodes.map(({ nodeId: id, x, y }) => ({ id, name: nodes.get(id), goal: { x, y } })),
-		...undo.connections.map(({ connectionId: id, bends }) => ({ id, name: edges.get(id), goal: { bends } })),
-		...undo.notes.map(({ noteId: id, x, y }) => ({ id, name: notes.get(id), goal: { x, y } })),
-	];
-	const skipped: string[] = [];
-	let restored = 0, toolCalls = 0;
-
-	for (const { id, name, goal } of steps) {
-		if (name === undefined || mover.context.signal.aborted) {
-			skipped.push(name ?? id);
-			continue;
-		}
-
-		const { calls, mayHaveMoved, problem } = await moveOne(mover, level.groupId, id, goal);
+		const { calls, mayHaveMoved, problem } = await moveOne(mover, level.groupId, step.id, step.from, step.goal);
 
 		toolCalls += calls;
 
-		if (problem !== null) skipped.push(`${name}: ${problem}`);
-		else if (mayHaveMoved) restored++;
+		if (mayHaveMoved) touched = [...touched, step];
+
+		if (problem !== null) {
+			stop = { stoppedAt: step.name, reason: problem };
+			break;
+		}
+
+		if (mayHaveMoved) count[step.kind]++;
 	}
 
-	return { restored, toolCalls, skipped };
+	const undo = entriesOf(touched);
+
+	return { movedNodes: count.nodes, movedConnections: count.connections, movedNotes: count.notes, toolCalls, undoNodes: undo.nodes, undoConnections: undo.connections, undoNotes: undo.notes, ...stop && { stop } };
+}
+
+export interface UndoResult {
+	readonly restored: number;
+	/** What was in its old place already: it never moved, or somebody else took it back. */
+	readonly alreadyBack: number;
+	readonly toolCalls: number;
+	readonly skipped: readonly string[];
+	/** What an undo could still restore, without everything that is back now. */
+	readonly left: UndoEntries;
+}
+
+/**
+ * Puts everything back that still is where the layout put it. What somebody has moved since stays there,
+ * and what fails does not hold back the rest.
+ */
+export async function undoLayout(mover: Mover, undo: UndoEntries, level: Level): Promise<UndoResult> {
+	const nodes = new Map(level.nodes.filter(isMovable).map(node => [node.id, { name: node.name || node.id, now: { x: node.x, y: node.y } }]));
+	const edges = new Map(level.edges.filter(edge => edge.canWrite).map(edge => [edge.id, { name: `connection ${edge.id}`, now: edge.bends }]));
+	const notes = new Map(level.notes.filter(note => note.canWrite).map(note => [note.id, { name: nameOfNote(note), now: { x: note.x, y: note.y } }]));
+	const skipped: string[] = [];
+	const back = new Set<string>();
+	let restored = 0, toolCalls = 0;
+
+	/** `current` is undefined for what is gone, or may no longer be moved. */
+	const restore = async <T extends Point | readonly Point[]>(id: string, current: { readonly name: string; readonly now: T } | undefined, old: T, applied: T, same: (a: T, b: T) => boolean, goal: Goal): Promise<void> => {
+		if (!current || mover.context.signal.aborted) {
+			skipped.push(current ? quoteName(current.name) : id);
+
+			return;
+		}
+
+		if (same(current.now, old)) {
+			back.add(id);
+
+			return;
+		}
+
+		// The same check runs again with the revision of the write, for what changes until then.
+		const { calls, mayHaveMoved, problem } = same(current.now, applied)
+			? await moveOne(mover, level.groupId, id, applied, goal)
+			: { calls: 0, mayHaveMoved: false, problem: changedSince(current.now) };
+
+		toolCalls += calls;
+
+		if (problem !== null) {
+			skipped.push(`${quoteName(current.name)}: ${singleLine(problem)}`);
+
+			return;
+		}
+
+		back.add(id);
+
+		if (mayHaveMoved) restored++;
+	};
+
+	for (const { nodeId: id, x, y, applied } of undo.nodes) await restore<Point>(id, nodes.get(id), { x, y }, applied, isSamePlace, { x, y });
+
+	for (const { connectionId: id, bends, applied } of undo.connections) await restore<readonly Point[]>(id, edges.get(id), bends, applied, isSameBends, { bends });
+
+	for (const { noteId: id, x, y, applied } of undo.notes) await restore<Point>(id, notes.get(id), { x, y }, applied, isSamePlace, { x, y });
+
+	return {
+		restored, alreadyBack: back.size - restored, toolCalls, skipped,
+		left: {
+			nodes: undo.nodes.filter(({ nodeId }) => !back.has(nodeId)),
+			connections: undo.connections.filter(({ connectionId }) => !back.has(connectionId)),
+			notes: undo.notes.filter(({ noteId }) => !back.has(noteId)),
+		},
+	};
 }

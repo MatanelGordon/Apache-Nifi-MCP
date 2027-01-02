@@ -2,7 +2,7 @@
  * Unit tests for layout modules: geometry, metrics, notes classifier, undo, preview page.
  * These cover the regressions and correctness gaps identified in the review.
  */
-import { writeFileSync, rmSync, mkdtempSync, existsSync } from 'node:fs';
+import { writeFileSync, rmSync, mkdtempSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -453,7 +453,7 @@ describe('undo', () => {
 		groupId: 'gid',
 		nifiUrl: 'http://localhost:18443',
 		user: 'admin',
-		nodes: [{ nodeId: 'n1', x: 10, y: 20 }],
+		nodes: [{ nodeId: 'n1', x: 10, y: 20, applied: { x: 30, y: 40 } }],
 		connections: [],
 		notes: [],
 		createdAt: Date.now(),
@@ -501,9 +501,9 @@ describe('undo', () => {
 	});
 
 	const point = { x: 1, y: 2 };
-	const node1 = { nodeId: 'n1', ...point };
-	const bent = { connectionId: 'c1', bends: [point], labelIndex: 0 };
-	const note1 = { noteId: 'l1', ...point };
+	const node1 = { nodeId: 'n1', ...point, applied: point };
+	const bent = { connectionId: 'c1', bends: [point], labelIndex: 0, applied: [point] };
+	const note1 = { noteId: 'l1', ...point, applied: point };
 
 	it('loads entries of every kind as they were saved', () => {
 		const full: UndoRecord = { ...record, nodes: [node1], connections: [bent, { ...bent, bends: [] }], notes: [note1] };
@@ -514,18 +514,20 @@ describe('undo', () => {
 
 	it.each<readonly [string, object]>([
 		['a node that is null', { nodes: [null] }],
-		['a node without an id', { nodes: [point] }],
+		['a node without an id', { nodes: [{ ...point, applied: point }] }],
 		['a node with an empty id', { nodes: [{ ...node1, nodeId: '' }] }],
 		['a node with text as x', { nodes: [{ ...node1, x: '1' }] }],
-		['a node without y', { nodes: [{ nodeId: 'n1', x: 1 }] }],
+		['a node without y', { nodes: [{ nodeId: 'n1', x: 1, applied: point }] }],
 		['a connection that is a text', { connections: ['c1'] }],
-		['a connection without an id', { connections: [{ bends: [], labelIndex: 0 }] }],
-		['a connection without bends', { connections: [{ connectionId: 'c1', labelIndex: 0 }] }],
+		['a connection without an id', { connections: [{ bends: [], labelIndex: 0, applied: [] }] }],
+		['a connection without bends', { connections: [{ connectionId: 'c1', labelIndex: 0, applied: [] }] }],
 		['a bend that is null', { connections: [{ ...bent, bends: [point, null] }] }],
 		['a bend without y', { connections: [{ ...bent, bends: [{ x: 1 }] }] }],
 		['a label index that is a text', { connections: [{ ...bent, labelIndex: '0' }] }],
 		['a note with a number as id', { notes: [{ ...note1, noteId: 7 }] }],
 		['a note with null as y', { notes: [{ ...note1, y: null }] }],
+		['a node without the place the layout gave it', { nodes: [{ nodeId: 'n1', ...point }] }],
+		['a connection without the bends the layout gave it', { connections: [{ connectionId: 'c1', bends: [], labelIndex: 0 }] }],
 		['one bad entry after a good one', { nodes: [node1, {}] }],
 	])('returns null for a record with %s', (_what, damage) => {
 		writeFileSync(join(tmpDir, 'layout-undo-abc123.json'), JSON.stringify({ ...record, ...damage }), 'utf8');
@@ -539,6 +541,16 @@ describe('undo', () => {
 		expect(text).toContain('1e999');
 		writeFileSync(join(tmpDir, 'layout-undo-abc123.json'), text, 'utf8');
 		expect(loadUndo(tmpDir, 'abc123')).toBeNull();
+	});
+
+	it('keeps the record it had when a new one cannot be written, and leaves no half-written file', () => {
+		saveUndo(tmpDir, record);
+		// JSON.stringify throws in the middle of the write, as a full disk would.
+		const broken = { ...record, get nodes(): never { throw new Error('ENOSPC'); } };
+
+		expect(() => saveUndo(tmpDir, broken)).toThrow('ENOSPC');
+		expect(readdirSync(tmpDir)).toEqual(['layout-undo-abc123.json']);
+		expect(loadUndo(tmpDir, 'abc123')).toEqual(record);
 	});
 
 	it('deletes the file', () => {
