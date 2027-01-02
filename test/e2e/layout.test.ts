@@ -14,7 +14,7 @@ import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import type { ScriptedCall } from '../support/fake-vllm.js';
 import { picturesIn, problemsOf } from '../support/pictures.js';
 import {
-	addLabel, addRemoteGroup, byName, canvasOf, checkValid, contains, countsOf, dragProcessor, gapBetween, limitQueues, movedBetween, openLayoutStage, overlapping, provenanceOf,
+	addLabel, addRemoteGroup, byName, canvasOf, checkValid, contains, countsOf, dragProcessor, gapBetween, limitQueues, movedBetween, openLayoutStage, overlapping, provenanceOf, startBreakingProxy,
 	type Canvas, type LayoutStage,
 } from './layout-stage.js';
 import { removeOwnGroup } from './stage.js';
@@ -335,6 +335,43 @@ describe.each([TARGETS.v1, TARGETS.v2])('layout on NiFi $name', target => {
 		await dragProcessor(http, two, { x: 9000, y: 40 });
 		await stage.apply(preview.id, 'original');
 		expect(byName((await canvasOf(http, id)).nodes, 'Two')).toMatchObject({ x: 9000, y: 40 });
+	});
+
+	it('lists and undoes what NiFi moved although 503 came back, also when the next change is refused', async () => {
+		const { http } = stage;
+		const { id, path } = await makeChain('Broken answers');
+		const before = await canvasOf(http, id);
+		const proxy = await startBreakingProxy(resources, target);
+		const login = { nifi: `${proxy.url}/nifi` };
+		const [two, arrow] = [byName(before.nodes, 'Two').id, before.arrows[0]!.id];
+		const first = await stage.preview(path, false, login);
+
+		for (const broken of [two, arrow]) proxy.breakAnswer(broken);
+
+		const applied = await stage.apply(first.id, 'B', login);
+		const moved = movedBetween(before, await canvasOf(http, id));
+
+		expect(applied).toMatchObject({ isError: false });
+		expect(proxy.broken()).toBe(2);
+		expect(moved).toEqual(expect.arrayContaining([two, arrow]));
+		expect(applied.text.match(/^- Moved /gm)).toHaveLength(moved.length);
+		expect(await stage.apply(first.id, 'original', login)).toMatchObject({ isError: false });
+		expect(await canvasOf(http, id)).toEqual(before);
+
+		const second = await stage.preview(path, false, login);
+
+		// Whichever comes first is moved with a broken answer, and the other one is refused.
+		const [start, next] = [...before.nodes].filter(node => moved.includes(node.id)).sort((a, b) => a.y - b.y || a.x - b.x);
+
+		proxy.breakAnswer(start!.id);
+		proxy.refuse(next!.id);
+		const stopped = await stage.apply(second.id, 'B', login);
+
+		expect(stopped).toMatchObject({ isError: true, text: expect.stringContaining(`Stopped early at “${next!.name}”`) });
+		expect(stopped.text).not.toContain('Nothing was moved');
+		expect(movedBetween(before, await canvasOf(http, id))).toEqual([start!.id]);
+		expect(await stage.apply(second.id, 'original', login)).toMatchObject({ isError: false });
+		expect(await canvasOf(http, id)).toEqual(before);
 	});
 
 	it('applies only one of two previews of a group at the same time', async () => {

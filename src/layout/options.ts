@@ -200,9 +200,10 @@ export function formatApplySummary(
 	optionLetter: string,
 	levelName: string,
 	isUndoLasting: boolean,
+	isCertain = true,
 ): string {
 	const lines: string[] = [
-		`Applied option ${optionLetter} to ${quoteName(levelName)}. Moved ${moved} components.`,
+		`${isCertain ? 'Applied' : 'Started to apply'} option ${optionLetter} to ${quoteName(levelName)}. ${isCertain ? 'Moved' : 'Known to have moved:'} ${moved} components.`,
 		formatToolCalls(toolCalls),
 		`To undo${isUndoLasting ? ' within 24 hours' : ''}: call nifi_layout_apply with option "original" and preview_id ${previewId}`,
 		...isUndoLasting ? [] : ['This undo works only until NiFi MCP ends: it found no folder of this user that it can write to. To keep undos for 24 hours, set DATA_DIR to one.'],

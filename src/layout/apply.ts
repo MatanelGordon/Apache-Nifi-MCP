@@ -8,6 +8,7 @@
  */
 import { setTimeout as sleep } from 'node:timers/promises';
 import { NiFiError, type Point } from 'nifi-analyzer';
+import { createChangeLog } from '../agent/change-log.js';
 import { DecisionError } from '../agent/decision.js';
 import { dispatchChange } from '../agent/dispatch.js';
 import type { Llm } from '../agent/llm.js';
@@ -36,6 +37,8 @@ export interface ApplyStop {
 	/** Name or id of the component that could not be moved, or the start of a note. As it is in the flow, so quote it before you show it. */
 	readonly stoppedAt: string;
 	readonly reason: string;
+	/** NiFi may have moved it all the same: a try ended in an error that was no refusal. */
+	readonly mayHaveMoved: boolean;
 }
 
 export interface ApplyResult {
@@ -64,18 +67,24 @@ const showGoal = (goal: Goal): string => 'bends' in goal
 	? `Set the bends of it to ${JSON.stringify(goal.bends)}`
 	: `Move it to x ${goal.x}, y ${goal.y}`;
 
-/** One component, by id, so that no name from the flow can lead to another one, and only while it still is at `from`. */
-async function moveOne({ tool, context, judge, retryDelaysMs = RETRY_DELAYS_MS }: Mover, groupId: string, id: string, from: Point | readonly Point[], goal: Goal): Promise<Outcome> {
+/**
+ * One component, by id, so that no name from the flow can lead to another one, and only while it still is at `from`.
+ * A try that NiFi did not refuse may have moved it. So then it counts as moved when a later one finds it in place,
+ * and as possibly moved when none does.
+ */
+async function moveOne({ tool, context, judge, retryDelaysMs = RETRY_DELAYS_MS }: Mover, groupId: string, { id, name }: { readonly id: string; readonly name: string }, from: Point | readonly Point[], goal: Goal): Promise<Outcome> {
 	// Only what the user approved is in the request, so the scope check refuses anything else.
 	const request = `The user chose a layout. Component ${id}, in process group ${groupId}: ${showGoal(goal)}. Change nothing else.`;
-	const before = context.changes.lines().length;
+	/** Of the last try that changed something, or may have. So one move takes one line, however many tries it took. */
+	let logged: readonly string[] = [];
 
 	for (let calls = 1; ; calls++) {
+		const changes = createChangeLog();
 		let problem: string | null = null;
 		let canRetry = false;
 
 		try {
-			await dispatchChange(tool, { group: groupId, components: [{ component: id, ...goal }] }, { ...context, expectedPlaces: new Map([[id, from]]) }, { request, mode: 'named' }, judge);
+			await dispatchChange(tool, { group: groupId, components: [{ component: id, ...goal }] }, { ...context, changes, expectedPlaces: new Map([[id, from]]) }, { request, mode: 'named' }, judge);
 		} catch (error) {
 			const isExplained = error instanceof ChangeError || error instanceof NiFiError || error instanceof DecisionError;
 
@@ -88,10 +97,20 @@ async function moveOne({ tool, context, judge, retryDelaysMs = RETRY_DELAYS_MS }
 			canRetry = !context.signal.aborted && isTransient(error);
 		}
 
+		// The tool also logs a failure after which NiFi may show the new place.
+		const lines = changes.lines();
+		const isThereAfterAll = problem === null && lines.length === 0 && logged.length > 0;
+
+		if (isThereAfterAll) logged = [`Moved ${quoteName(name)}: it is in its new place, although NiFi did not confirm the move.`];
+		else if (lines.length > 0) logged = lines;
+
 		const delay = retryDelaysMs[calls - 1];
 
-		// The tool also logs a failure after which NiFi may show the new place.
-		if (!canRetry || delay === undefined) return { calls, mayHaveMoved: context.changes.lines().length > before, problem };
+		if (!canRetry || delay === undefined) {
+			for (const line of logged) context.changes.record(line);
+
+			return { calls, mayHaveMoved: logged.length > 0, problem };
+		}
 
 		await sleep(delay, undefined, { signal: context.signal }).catch(() => {});
 	}
@@ -161,18 +180,18 @@ export async function applyLayout(mover: Mover, level: Level, layout: Layout): P
 
 	for (const step of stepsOf(level, layout)) {
 		if (mover.context.signal.aborted) {
-			stop = { stoppedAt: step.name, reason: 'cancelled' };
+			stop = { stoppedAt: step.name, reason: 'cancelled', mayHaveMoved: false };
 			break;
 		}
 
-		const { calls, mayHaveMoved, problem } = await moveOne(mover, level.groupId, step.id, step.from, step.goal);
+		const { calls, mayHaveMoved, problem } = await moveOne(mover, level.groupId, step, step.from, step.goal);
 
 		toolCalls += calls;
 
 		if (mayHaveMoved) touched = [...touched, step];
 
 		if (problem !== null) {
-			stop = { stoppedAt: step.name, reason: problem };
+			stop = { stoppedAt: step.name, reason: problem, mayHaveMoved };
 			break;
 		}
 
@@ -222,7 +241,7 @@ export async function undoLayout(mover: Mover, undo: UndoEntries, level: Level):
 
 		// The same check runs again with the revision of the write, for what changes until then.
 		const { calls, mayHaveMoved, problem } = same(current.now, applied)
-			? await moveOne(mover, level.groupId, id, applied, goal)
+			? await moveOne(mover, level.groupId, { id, name: current.name }, applied, goal)
 			: { calls: 0, mayHaveMoved: false, problem: changedSince(current.now) };
 
 		toolCalls += calls;

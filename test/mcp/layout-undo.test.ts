@@ -31,7 +31,7 @@ async function setUp() {
 
 			processors.set(id, { ...processor, x, y, revision: processor.revision + 1 });
 		},
-		everything: () => ({ slow: placeOf(ids.slowId), audit: placeOf(ids.auditId), port: nifi.flow.ports.get(ids.ordersInId), bends: nifi.bendsOf(ids.toSlowId) }),
+		everything: () => ({ slow: placeOf(ids.slowId), audit: placeOf(ids.auditId), port: [nifi.flow.ports.get(ids.ordersInId)!.x, nifi.flow.ports.get(ids.ordersInId)!.y], bends: nifi.bendsOf(ids.toSlowId) }),
 	};
 }
 
@@ -103,6 +103,64 @@ describe('the undo record of a layout', () => {
 		// It also holds what never moved. That is in its old place, so it takes no change.
 		expect(await apply(id, 'original')).toMatchObject({ isError: false });
 		expect(everything()).toMatchObject({ slow: before.slow, audit: before.audit });
+	});
+});
+
+describe('a move that NiFi made but answered with an error', () => {
+	it.each([500, 503])('is listed and undone after a %i', async status => {
+		const { preview, apply, nifi, ids, everything, undoFile } = await setUp();
+		const before = everything();
+		const { id } = await preview();
+
+		nifi.breakAnswers(ids.slowId, status);
+		const applied = await apply(id, 'B');
+
+		expect(everything().slow).not.toEqual(before.slow);
+		expect(applied).toMatchObject({ isError: false, text: expect.stringMatching(/^- Moved processor “Slow enrich”/m) });
+		expect(entriesIn(undoFile(id))).toBe(new Set(nifi.changes).size);
+		expect(await apply(id, 'original')).toMatchObject({ isError: false });
+		expect(everything()).toEqual(before);
+	});
+
+	it('is undone as well when NiFi refuses what comes next', async () => {
+		const { preview, apply, nifi, ids, everything } = await setUp();
+		const before = everything();
+		const { id } = await preview();
+
+		nifi.breakAnswers(ids.slowId, 503);
+		nifi.fail({ method: 'PUT', path: new RegExp(`/(?:${ids.auditId}|${ids.ordersInId})$`), status: 403, body: 'No.' });
+		const stopped = await apply(id, 'B');
+
+		expect(stopped).toMatchObject({ isError: true });
+		expect(stopped.text).not.toContain('Nothing was moved');
+		nifi.recover();
+		expect(await apply(id, 'original')).toMatchObject({ isError: false });
+		expect(everything()).toEqual(before);
+	});
+
+	it('leaves the whole record and says that it is not known, when NiFi keeps failing', async () => {
+		const { preview, apply, nifi, undoFile, everything } = await setUp();
+		const before = everything();
+		const { id } = await preview();
+
+		nifi.fail({ method: 'PUT', path: /./, status: 503, body: 'Busy.' });
+		const stopped = await apply(id, 'B');
+
+		expect(stopped.isError).toBe(true);
+		expect(stopped.text).not.toMatch(/Nothing was (?:moved|changed)|was not moved:|Moved 0/);
+		expect(stopped.text).toMatch(/^NiFi may have moved it all the same/m);
+		expect(stopped.text).toContain('option "original"');
+		const kept = entriesIn(undoFile(id));
+
+		nifi.recover();
+		expect(await apply(id, 'original')).toMatchObject({ isError: false });
+		expect(everything()).toEqual(before);
+		// Everything that was planned, and not only the one that was tried.
+		const whole = await preview();
+
+		await apply(whole.id, 'B');
+		expect(kept).toBe(entriesIn(undoFile(whole.id)));
+		expect(kept).toBeGreaterThan(1);
 	});
 });
 

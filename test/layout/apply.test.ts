@@ -1,5 +1,6 @@
 /** Applying and undoing a layout, with the real tool `move_components` against a fake NiFi. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { NiFiError, type RequestOptions } from 'nifi-analyzer';
 import type { Llm } from '../../src/agent/llm.js';
 import type { AgentTool } from '../../src/agent/tool.js';
 import { applyLayout, undoLayout, type ApplyResult, type Mover } from '../../src/layout/apply.js';
@@ -105,6 +106,129 @@ describe('applying a layout', () => {
 		expect(result.undoNodes).toHaveLength(3);
 	});
 
+	describe('when NiFi makes a move but its answer is an error or gets lost', () => {
+		const LOST = new NiFiError('timeout', 'NiFi did not answer in time.');
+
+		/** Once the move of this component is made, its place cannot be read for that many requests. The client itself has given up on each by then. */
+		const unreadableAfterMove = (mover: Mover, id: string, { answer, reads }: { readonly answer: NiFiError; readonly reads: number }): Mover => {
+			const { client } = mover.context;
+			let left = 0;
+			let isAnswered = false;
+
+			return { ...mover, context: { ...mover.context, client: {
+				...client,
+				async get<T>(path: string, options?: RequestOptions): Promise<T> {
+					if (left > 0 && path.endsWith(`/${id}`)) {
+						left -= 1;
+						throw new NiFiError('server', 'Nobody knows.', 503);
+					}
+
+					return client.get<T>(path, options);
+				},
+				async put<T>(path: string, body: unknown, options?: RequestOptions): Promise<T> {
+					const result = await client.put<T>(path, body, options);
+
+					if (isAnswered || !path.endsWith(`/${id}`)) return result;
+
+					isAnswered = true;
+					left = reads;
+					throw answer;
+				},
+			} } };
+		};
+
+		it.each([500, 502, 503])('counts, lists and undoes it after a %i, for a component, a connection and a label', async status => {
+			const { nifi, level, apply, undo, now, context } = await setUp();
+			const ids = [level.nodes[1]!.id, level.edges[0]!.id, level.notes[0]!.id];
+
+			for (const id of ids) nifi.breakAnswers(id, status);
+
+			const result = await apply();
+
+			expect(result).toMatchObject({ movedNodes: 3, movedConnections: 2, movedNotes: 1 });
+			expect(result).not.toHaveProperty('stop');
+			expect([result.undoNodes, result.undoConnections, result.undoNotes].map(entries => entries.length)).toEqual([3, 2, 1]);
+			expect(context.changes.lines()).toHaveLength(6);
+			expect(context.changes.lines().every(line => line.startsWith('Moved '))).toBe(true);
+
+			for (const id of ids) nifi.breakAnswers(id, status);
+
+			expect(await undo(result)).toMatchObject({ restored: 6, alreadyBack: 0, skipped: [], left: { nodes: [], connections: [], notes: [] } });
+			expect(new Set(places(await now()).map(String))).toEqual(new Set(places(level).map(String)));
+		});
+
+		it.each([
+			['a 503', new NiFiError('server', 'Unavailable.', 503)],
+			['a lost answer', LOST],
+			['a page of a proxy', new NiFiError('not-nifi', 'That is no NiFi.')],
+		])('finds out with the next try when the place could not be read right after %s', async (_, answer) => {
+			const { mover, level, layout, context } = await setUp();
+			const { id, name } = level.nodes[1]!;
+			const result = await applyLayout(unreadableAfterMove(mover, id, { answer, reads: 1 }), level, layout);
+
+			expect(result).toMatchObject({ movedNodes: 3, movedConnections: 2, movedNotes: 1, toolCalls: 7 });
+			expect(result.undoNodes).toHaveLength(3);
+			expect(result).not.toHaveProperty('stop');
+			// One line for each move, and none that says it failed.
+			expect(context.changes.lines()).toHaveLength(6);
+			expect(context.changes.lines()[1]).toMatch(new RegExp(`^Moved .*${name}`));
+			expect(context.changes.lines().join('\n')).not.toContain('Failed');
+		});
+
+		it('keeps it in the undo, and says that it is uncertain, when its place can never be read', async () => {
+			const { mover, level, layout, context, nifi, now } = await setUp();
+			const first = level.nodes[0]!;
+			const result = await applyLayout(unreadableAfterMove(mover, first.id, { answer: new NiFiError('server', 'Unavailable.', 503), reads: Infinity }), level, layout);
+
+			expect(result).toMatchObject({ movedNodes: 0, toolCalls: 4, undoNodes: [{ nodeId: first.id }], stop: { stoppedAt: first.name, mayHaveMoved: true } });
+			expect(context.changes.lines()).toEqual([expect.stringMatching(/^Failed: Move .*could not be read/)]);
+			expect(nifi.changes).toHaveLength(1);
+			expect(await undoLayout(mover, { nodes: result.undoNodes, connections: [], notes: [] }, await now())).toMatchObject({ restored: 1, skipped: [] });
+			expect(new Set(places(await now()).map(String))).toEqual(new Set(places(level).map(String)));
+		});
+
+		it('keeps it in the undo when the request is cancelled before the next try', async () => {
+			const controller = new AbortController();
+			const { mover, level, layout } = await setUp({ signal: controller.signal });
+			const first = level.nodes[0]!;
+			const unreadable = unreadableAfterMove(mover, first.id, { answer: LOST, reads: Infinity });
+			const { client } = unreadable.context;
+			const cancelled: Mover = { ...unreadable, context: { ...unreadable.context, client: { ...client, put: <T>(path: string, body: unknown): Promise<T> => client.put<T>(path, body).finally(() => controller.abort()) } } };
+
+			expect(await applyLayout(cancelled, level, layout)).toMatchObject({ toolCalls: 1, undoNodes: [{ nodeId: first.id }], stop: { reason: 'cancelled', mayHaveMoved: true } });
+		});
+
+		it('leaves it where somebody else has put it before the next try', async () => {
+			const { mover, level, layout, nifi } = await setUp();
+			const second = level.nodes[1]!;
+			const unreadable = unreadableAfterMove(mover, second.id, { answer: LOST, reads: 1 });
+			const { client } = unreadable.context;
+			const moved: Mover = { ...unreadable, context: { ...unreadable.context, client: { ...client, async put<T>(path: string, body: unknown): Promise<T> {
+				return client.put<T>(path, body).finally(() => {
+					const processor = nifi.flow.processors.get(second.id);
+
+					if (processor && path.endsWith(`/${second.id}`)) nifi.flow.processors.set(second.id, { ...processor, x: 7777, y: 8888, revision: processor.revision + 1 });
+				});
+			} } } };
+			const result = await applyLayout(moved, level, layout);
+
+			expect(nifi.flow.processors.get(second.id)).toMatchObject({ x: 7777, y: 8888 });
+			expect(result).toMatchObject({ movedNodes: 1, stop: { stoppedAt: second.name, mayHaveMoved: true, reason: expect.stringContaining('7777, 8888') } });
+			expect(result.undoNodes).toHaveLength(2);
+		});
+
+		it('keeps in the undo what it cannot restore for sure', async () => {
+			const { mover, level, apply, undo, now, nifi } = await setUp();
+			const result = await apply();
+			const first = level.nodes[0]!;
+
+			nifi.fail({ method: 'PUT', path: new RegExp(`/${first.id}$`), status: 503 });
+			expect(await undo(result)).toMatchObject({ restored: 5, skipped: [expect.stringContaining(first.name)], left: { nodes: [{ nodeId: first.id }], connections: [], notes: [] } });
+			nifi.recover();
+			expect(await undoLayout(mover, { nodes: [result.undoNodes[0]!], connections: [], notes: [] }, await now())).toMatchObject({ restored: 1, skipped: [] });
+		});
+	});
+
 	it('stops at the first failure that stays, and undoes exactly what moved before it', async () => {
 		const { nifi, apply, undo, now, level } = await setUp();
 		const failing = level.nodes[1]!;
@@ -112,7 +236,7 @@ describe('applying a layout', () => {
 		nifi.fail({ method: 'PUT', path: new RegExp(`/${failing.id}$`), status: 403, body: 'No.' });
 		const result = await apply();
 
-		expect(result.stop?.stoppedAt).toBe(failing.name);
+		expect(result.stop).toMatchObject({ stoppedAt: failing.name, mayHaveMoved: false });
 		expect(result).toMatchObject({ movedNodes: 1, movedConnections: 0, movedNotes: 0, toolCalls: 2, undoNodes: [{ nodeId: level.nodes[0]!.id }] });
 		nifi.recover();
 		expect(await undo(result)).toMatchObject({ restored: 1, toolCalls: 1, skipped: [] });

@@ -7,7 +7,7 @@ import { digest } from '../changes/basis.js';
 import { ChangeError, findComponent, quoteName, shownPath, singleLine } from '../changes/resolve.js';
 import { componentReference, pointFields } from '../changes/steps.js';
 import { bendConnection, moveComponent, showBends, showPoint } from '../nifi/positions.js';
-import { watchWrites } from '../nifi/writes.js';
+import { isNoRefusal, watchWrites } from '../nifi/writes.js';
 import { canvasItems, findOnCanvas, type CanvasItem } from './canvas.js';
 import { pathOf } from './format.js';
 import { componentTarget } from './targets.js';
@@ -124,6 +124,8 @@ interface Outcome {
 	readonly state: 'moved' | 'there' | 'failed';
 	readonly line: string;
 	readonly wasRunning?: string;
+	/** It failed, but NiFi may have moved it all the same. */
+	readonly isUncertain?: boolean;
 	/** Why it failed, for a caller in code that wants to know whether trying again may help. */
 	readonly cause?: unknown;
 }
@@ -152,7 +154,7 @@ async function move({ group, components, shift }: Args, { client, changes, signa
 
 		if (!item) return { state: 'failed', line: `${quoteName(reference)} was not moved: ${problem}` };
 
-		const watched = watchWrites(client);
+		const watched = watchWrites(client, isNoRefusal);
 
 		try {
 			const { line, changed } = await carryOut(watched.client, item, wantedMove, expectedPlaces?.get(item.id));
@@ -167,10 +169,14 @@ async function move({ group, components, shift }: Args, { client, changes, signa
 			if (!isExpected(error)) throw error;
 
 			const why = singleLine(describeError(error));
+			// The layout tools retry by it, and the error itself may only say what was read afterwards.
+			const cause = error instanceof ChangeError ? error.cause : error;
 
-			if (watched.mayHaveChanged()) changes.record(`Failed: Move ${item.text} in ${place}. ${why}`);
+			if (!watched.mayHaveChanged()) return { state: 'failed', line: `${item.text} was not moved: ${why}`, cause };
 
-			return { state: 'failed', line: `${item.text} was not moved: ${why}`, cause: error };
+			changes.record(`Failed: Move ${item.text} in ${place}. ${why}`);
+
+			return { state: 'failed', line: `${item.text} may or may not have been moved: ${why}`, cause, isUncertain: true };
 		}
 	};
 	// One after the other, so that the change log has them in the order of the list. NiFi takes a few milliseconds for each.
@@ -227,9 +233,10 @@ function report(outcomes: readonly Outcome[], place: string): string {
 	const moved = outcomes.filter(outcome => outcome.state === 'moved');
 	const running = moved.flatMap(outcome => outcome.wasRunning ?? []);
 	const total = count(outcomes.length, 'component');
+	const sure = outcomes.some(outcome => outcome.isUncertain) ? 'Known to have moved: ' : 'Moved ';
 
 	return [
-		`${moved.length > 0 ? 'Done: ' : ''}Moved ${moved.length === outcomes.length ? total : `${moved.length} of ${total}`} in ${place}.`,
+		`${moved.length > 0 ? 'Done: ' : ''}${moved.length === outcomes.length ? `Moved ${total}` : `${sure}${moved.length} of ${total}`} in ${place}.`,
 		...outcomes.map(outcome => `- ${outcome.line}`),
 		running.length > 0 && `Running while they were moved, which does not disturb them: ${running.join(', ')}.`,
 		moved.length > 0 && 'NiFi shows the new places. To undo this, move them back to the old ones above.',

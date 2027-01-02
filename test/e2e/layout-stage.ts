@@ -7,6 +7,9 @@
  */
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { request as forward } from 'node:https';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { eventually } from '../../nifi-analyzer/test/e2e/own-group.js';
 import { connect, type Target } from '../../nifi-analyzer/test/e2e/seed.js';
@@ -40,7 +43,7 @@ export interface LayoutStage {
 	readonly groupName: string;
 	/** One request to the `nifi` tool. The scripted model makes these calls, one per turn, and each has to succeed. */
 	build(calls: readonly ScriptedCall[]): Promise<readonly string[]>;
-	preview(group: string, classifyNotes: boolean): Promise<Preview>;
+	preview(group: string, classifyNotes: boolean, login?: Readonly<Record<string, string>>): Promise<Preview>;
 	apply(previewId: string, option: string, login?: Readonly<Record<string, string>>): Promise<Answer>;
 	record(name: string, content: unknown): void;
 }
@@ -92,8 +95,8 @@ export async function openLayoutStage(resources: Resources, target: Target): Pro
 
 	return {
 		target, version, http, groupId, groupName, build,
-		async preview(group, classifyNotes) {
-			const answer = await callLayout(layouts, 'nifi_layout_preview', { ...login, group, classify_notes: classifyNotes });
+		async preview(group, classifyNotes, other = {}) {
+			const answer = await callLayout(layouts, 'nifi_layout_preview', { ...login, ...other, group, classify_notes: classifyNotes });
 			const id = /^preview_id: ([0-9a-f-]{36})$/m.exec(answer.text)?.[1];
 
 			if (answer.isError || !id) throw new Error(`No preview: ${answer.text}`);
@@ -111,6 +114,58 @@ export async function openLayoutStage(resources: Resources, target: Target): Pro
 			mkdirSync(EVIDENCE_DIR, { recursive: true });
 			writeFileSync(join(EVIDENCE_DIR, `nifi-${version}-${name}`), typeof content === 'string' ? content : `${JSON.stringify(content, null, '\t')}\n`);
 		},
+	};
+}
+
+export interface BreakingProxy {
+	/** For `nifi` in place of the address of NiFi itself. */
+	readonly url: string;
+	/** NiFi makes the next change of this component, and then 503 is the answer. */
+	breakAnswer(id: string): void;
+	/** Changes of this component never reach NiFi. */
+	refuse(id: string): void;
+	/** How often an answer was broken after NiFi had accepted the change. */
+	broken(): number;
+}
+
+/** A proxy in front of NiFi that loses NiFi after it passed a change on, as real ones do. Only on this computer. */
+export async function startBreakingProxy(resources: Resources, { url }: Target): Promise<BreakingProxy> {
+	const nifi = new URL(url);
+	const toBreak = new Set<string>();
+	const refused = new Set<string>();
+	let broken = 0;
+	const server = createServer((incoming, outgoing) => {
+		const id = incoming.method === 'PUT' ? incoming.url?.split('/').at(-1) ?? '' : '';
+
+		if (refused.has(id)) return void outgoing.writeHead(403, { 'Content-Type': 'text/plain' }).end('The proxy refuses this.');
+
+		// A local test container with a certificate of its own.
+		const onward = forward({ hostname: nifi.hostname, port: nifi.port, method: incoming.method, path: incoming.url, headers: { ...incoming.headers, host: nifi.host }, rejectUnauthorized: false }, answer => {
+			if (answer.statusCode === 200 && toBreak.delete(id)) {
+				broken += 1;
+				answer.resume();
+				outgoing.writeHead(503, { 'Content-Type': 'text/plain' }).end('The proxy lost NiFi.');
+			} else {
+				outgoing.writeHead(answer.statusCode ?? 502, answer.rawHeaders);
+				answer.pipe(outgoing);
+			}
+		});
+
+		onward.on('error', () => { outgoing.destroy(); });
+		incoming.pipe(onward);
+	});
+
+	await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve); });
+	resources.defer(() => new Promise<void>(resolve => {
+		server.closeAllConnections();
+		server.close(() => resolve());
+	}));
+
+	return {
+		url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+		breakAnswer: id => void toBreak.add(id),
+		refuse: id => void refused.add(id),
+		broken: () => broken,
 	};
 }
 

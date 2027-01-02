@@ -194,6 +194,39 @@ describe('moving one component', () => {
 		expect(lines()[0]).toMatch(/^Failed: Move processor “Slow enrich” in NiFi Flow \/ Deliver\. /);
 	});
 
+	it.each([500, 502, 503])('counts as moved when NiFi made the change but answered %i', async status => {
+		const { nifi, ids, context, move, at, lines } = await setUp();
+
+		nifi.breakAnswers(ids.slowId, status);
+		expect(await moveComponent(context.client, { kind: 'PROCESSOR', id: ids.slowId }, { x: 9, y: 9 })).toEqual({ from: { x: 0, y: 250 }, to: { x: 9, y: 9 }, changed: true });
+		nifi.breakAnswers(ids.toSlowId, status);
+		expect(await bendConnection(context.client, ids.toSlowId, [{ x: 1, y: 1 }])).toMatchObject({ changed: true });
+		nifi.breakAnswers(ids.auditId, status);
+		expect(await move([{ component: 'Audit log', x: 7, y: 8 }])).toMatch(/^Done: Moved 1 component /);
+		expect(at(ids.auditId)).toEqual([7, 8]);
+		expect(lines()).toEqual(['Moved processor “Audit log” in NiFi Flow / Deliver: from 0, 500 to 7, 8.']);
+	});
+
+	it('does not claim that nothing moved when NiFi answered with an error of its own, and logs it', async () => {
+		const { nifi, ids, move, lines } = await setUp();
+
+		nifi.fail({ method: 'PUT', path: new RegExp(`/${ids.slowId}$`), status: 503, body: 'Busy.' });
+		const { message } = await failureOf(move([{ component: 'Slow enrich', x: 9, y: 9 }]));
+
+		expect(message).toContain('processor “Slow enrich” may or may not have been moved: Busy.');
+		expect(message).not.toContain('was not moved');
+		expect(message).not.toMatch(/^Moved 0/);
+		expect(lines()).toEqual(['Failed: Move processor “Slow enrich” in NiFi Flow / Deliver. Busy.']);
+	});
+
+	it('still says that a refusal moved nothing', async () => {
+		const { nifi, ids, move, lines } = await setUp();
+
+		nifi.fail({ method: 'PUT', path: new RegExp(`/${ids.slowId}$`), status: 403, body: 'No.' });
+		expect((await failureOf(move([{ component: 'Slow enrich', x: 9, y: 9 }]))).message).toBe('Moved 0 of 1 component in NiFi Flow / Deliver.\n- processor “Slow enrich” was not moved: No.');
+		expect(lines()).toEqual([]);
+	});
+
 	it('fails when NiFi took the change but shows another place', async () => {
 		const { nifi, ids, context } = await setUp();
 

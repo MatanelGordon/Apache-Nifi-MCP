@@ -277,16 +277,21 @@ async function applyPreview(services: Services, mover: Mover, { id, result }: La
 				return stop ? fail(`Stopped at ${quoteName(stop.stoppedAt)}: ${singleLine(stop.reason)}\n${nothing}`) : text(`Everything is where option ${chosen.letter} puts it already. ${nothing}`);
 			}
 
-			if (countEntries({ nodes, connections, notes }) < countEntries(planned)) shorten(services, record, { nodes, connections, notes }, mask);
+			// While it is not known what moved, the whole record stays. An undo checks where each component is.
+			if (!stop?.mayHaveMoved && countEntries({ nodes, connections, notes }) < countEntries(planned)) shorten(services, record, { nodes, connections, notes }, mask);
 
 			const summary = [
-				formatApplySummary(applied.movedNodes + applied.movedConnections + applied.movedNotes, applied.toolCalls, id, chosen.letter, level.name, undo.isLasting()),
+				formatApplySummary(applied.movedNodes + applied.movedConnections + applied.movedNotes, applied.toolCalls, id, chosen.letter, level.name, undo.isLasting(), !stop?.mayHaveMoved),
 				...stayingLines(result.staying),
 			].join('\n');
 
 			if (!stop) return text(withChanges(summary, changes.lines()));
 
-			return fail(withChanges(`Stopped early at ${quoteName(stop.stoppedAt)}: ${singleLine(stop.reason)}\nWhat comes after it was not moved. An undo covers what was.\n\n${summary}`, changes.lines()));
+			const extent = stop.mayHaveMoved
+				? 'NiFi may have moved it all the same. What comes after it was not moved. An undo covers it and what was moved before.'
+				: 'What comes after it was not moved. An undo covers what was.';
+
+			return fail(withChanges(`Stopped early at ${quoteName(stop.stoppedAt)}: ${singleLine(stop.reason)}\n${extent}\n\n${summary}`, changes.lines()));
 		});
 	} finally {
 		if (!mayHaveMoved) previews.release(id);

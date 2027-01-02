@@ -3,9 +3,10 @@
  * at once. Each carries the component's latest revision and is read back afterwards. NiFi takes a new
  * position while a component runs.
  */
-import { describeError, mayHaveHappened, NiFiError, type NiFiClient, type Point } from 'nifi-analyzer';
+import { describeError, NiFiError, type NiFiClient, type Point } from 'nifi-analyzer';
 import { ChangeError } from '../changes/resolve.js';
 import { change, CLIENT_ID, type RevisionedEntity } from './revision.js';
+import { isNoRefusal } from './writes.js';
 
 export type MovableKind = 'PROCESSOR' | 'PROCESS_GROUP' | 'INPUT_PORT' | 'OUTPUT_PORT' | 'FUNNEL' | 'LABEL';
 export interface Movable { readonly kind: MovableKind; readonly id: string }
@@ -98,8 +99,8 @@ async function edit<T extends Point | readonly Point[]>(client: NiFiClient, path
 
 			return { from, to, changed: true, lost: null };
 		} catch (error) {
-			// Only the answer got lost, so what NiFi shows now tells whether it moved.
-			if (mayHaveHappened(error)) return { from, to, changed: true, lost: error };
+			// It may have moved all the same. What NiFi shows now tells.
+			if (isNoRefusal(error)) return { from, to, changed: true, lost: error };
 
 			throw error;
 		}
@@ -112,11 +113,12 @@ async function edit<T extends Point | readonly Point[]>(client: NiFiClient, path
 
 	if (!moved.changed) return moved;
 
+	// The cause tells a caller in code that trying again may help. It is safe: the goal is the same, and `expected` is checked again.
 	const now = await client.get<CanvasEntity>(path).then(read).catch((error: unknown) => {
-		throw new ChangeError(`${lost ? describeError(lost) : 'NiFi accepted the change.'} Where it is now could not be read: ${describeError(error)}`);
+		throw new ChangeError(`${lost ? describeError(lost) : 'NiFi accepted the change.'} Where it is now could not be read: ${describeError(error)}`, { cause: lost ?? error });
 	});
 
-	if (!isSame(now, moved.to)) throw new ChangeError(lost ? describeError(lost) : `NiFi accepted ${show(moved.to)}, but shows ${show(now)}.`);
+	if (!isSame(now, moved.to)) throw new ChangeError(lost ? describeError(lost) : `NiFi accepted ${show(moved.to)}, but shows ${show(now)}.`, { cause: lost });
 
 	return moved;
 }

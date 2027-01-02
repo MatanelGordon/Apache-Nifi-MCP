@@ -65,6 +65,8 @@ export interface FakeBuildingNiFi extends FakeNiFi {
 	readonly serviceValues: (id: string) => Readonly<Record<string, string | null>>;
 	/** Another user edits this component right before NiFi takes the next changes of it. */
 	readonly editInBetween: (id: string, times?: number) => void;
+	/** NiFi carries out the next changes of the place of this component, but this status comes back. */
+	readonly breakAnswers: (id: string, status: number, times?: number) => void;
 }
 
 export async function startFakeBuildingNiFi(resources: Resources, { major = 2, validatingMs = 0 }: { readonly major?: 1 | 2; readonly validatingMs?: number } = {}): Promise<FakeBuildingNiFi> {
@@ -86,6 +88,7 @@ function createBuilding(major: 1 | 2, version: string, validatingMs: number) {
 	const bends = new Map<string, readonly Point[]>();
 	const values = new Map<string, Readonly<Record<string, string | null>>>();
 	const interruptions = new Map<string, number>();
+	const broken = new Map<string, { readonly status: number; readonly left: number }>();
 
 	const controls = (flow: FakeFlow) => ({
 		addLabel(label: Partial<FakeLabel> & { readonly text: string }): FakeLabel {
@@ -100,6 +103,7 @@ function createBuilding(major: 1 | 2, version: string, validatingMs: number) {
 		setBends: (id: string, points: readonly Point[]) => void bends.set(id, points),
 		serviceValues: (id: string) => values.get(id) ?? {},
 		editInBetween: (id: string, times = 1) => void interruptions.set(id, times),
+		breakAnswers: (id: string, status: number, times = 1) => void broken.set(id, { status, left: times }),
 	});
 
 	const routes: RouteSet = (nifi: FakeNiFi): readonly ExtraRoute[] => {
@@ -170,12 +174,23 @@ function createBuilding(major: 1 | 2, version: string, validatingMs: number) {
 			throw new HttpReply(400, `[${String(at(request.body, 'revision', 'version'))}, ${textAt(request.body, 'revision', 'clientId')}, ${item.id}] is not the most up-to-date revision. This component appears to have been modified`);
 		}
 
+		/** After the change has been made. */
+		function checkAnswer(id: string): void {
+			const { status, left } = broken.get(id) ?? { status: 0, left: 0 };
+
+			if (left === 0) return;
+
+			broken.set(id, { status, left: left - 1 });
+			throw new HttpReply(status, 'The answer broke.');
+		}
+
 		/** Anything with a place, in whichever map it is. */
 		function place(request: FakeRequest, map: Map<string, Point & { readonly id: string; readonly revision: number }>, id: string): void {
 			const item = flow.find(map, id, 'component');
 
 			checkRevision(request, item, () => { map.set(id, { ...item, revision: item.revision + 1 }); });
 			map.set(id, { ...item, x: Number(at(request.body, 'component', 'position', 'x')), y: Number(at(request.body, 'component', 'position', 'y')), revision: item.revision + 1 });
+			checkAnswer(id);
 		}
 
 		const placed = ({ id, x, y, revision }: Point & { readonly id: string; readonly revision: number }): object => ({ id, revision: { version: revision }, position: { x, y }, permissions: { canRead: true, canWrite: true } });
@@ -313,6 +328,7 @@ function createBuilding(major: 1 | 2, version: string, validatingMs: number) {
 					if (wanted) bends.set(id, wanted);
 
 					flow.connections.set(id, { ...connection, revision: connection.revision + 1 });
+					checkAnswer(id);
 
 					return json(bendable(id));
 				},
