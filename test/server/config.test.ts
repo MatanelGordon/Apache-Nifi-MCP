@@ -440,6 +440,7 @@ describe('NiFi profiles at startup', () => {
 		[{ passwordFile: 'file', password: 'do-not-print' }, 'exactly one'],
 		[{ passwordEnv: 'SECRET', passwordFile: 'file' }, 'exactly one'],
 		[{ passwordEnv: 'SECRET', passwordFile: 'file', password: 'do-not-print' }, 'exactly one'],
+		[{ passwordEnv: 'SECRET', password: '' }, 'exactly one'],
 		[{ password: '' }, 'password is missing or empty'],
 		[{ password: 7_310_731_073_107 }, 'profiles.prod.password: must be a string'],
 		[{ password: ['do-not-print'] }, 'profiles.prod.password: must be a string'],
@@ -490,6 +491,24 @@ describe('NiFi profiles at startup', () => {
 		expect(message).not.toContain('do-not-print');
 		expect(message).not.toContain('fake-secret');
 		expect(message).not.toContain('undefined');
+	});
+
+	it('count the minimum of a password in code points, not UTF-16 units', () => {
+		const message = problem(settings({ profiles: { prod: { ...login, password: '\u{1F511}'.repeat(11) } } }));
+
+		expect(message).toContain('shorter than 12 characters');
+	});
+
+	// The JSON parser quotes a cut-off piece of the file in its error, so even the start of the password must not appear.
+	it.each([
+		['without quotes', '"password":do-not-print', 'expected a JSON file'],
+		['in single quotes', '"password":\'do-not-print\'', 'expected a JSON file'],
+		['given twice', '"password":"do-not-print-old","password":"do-not-print-new"', 'duplicate'],
+	])('refuse an inline password %s without quoting any of it', (_, field, reason) => {
+		const message = problem(settings(`{"profiles":{"prod":{"url":"https://nifi","username":"user",${field}}}}`));
+
+		expect(message).toContain(reason);
+		expect(message).not.toContain('do-not');
 	});
 
 	it('accept an inline password of 12 and of 5000 characters', () => {
