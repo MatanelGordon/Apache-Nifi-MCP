@@ -433,8 +433,37 @@ describe('NiFi profiles at startup', () => {
 	});
 
 	it.each([
-		[{ passwordEnv: 'UNSET' }, 'UNSET is missing or empty'],
-		[{ passwordFile: 'missing.secret' }, 'cannot read missing.secret'],
+		['passwordEnv', 'DummyLiteralPw123456', 'the variable named in passwordEnv is missing or empty'],
+		['passwordFile', 'Dummy-Literal!Pw 123', 'cannot read the file named in passwordFile'],
+	])('do not quote a password written by mistake into %s', (field, literal, reason) => {
+		const message = problem(settings({ profiles: { prod: { ...login, [field]: literal } } }));
+
+		expect(message).toContain('NIFI_PROFILES_FILE profiles.prod');
+		expect(message).toContain(reason);
+		expect(message).not.toContain(literal);
+	});
+
+	it.each(['dummy-password-\uD800', '\uDC00-dummy-password', 'dummy-\uDC00\uD800-password'])('refuse a password with half of a character without quoting it (%#)', password => {
+		const entry = { ...login, passwordEnv: 'SECRET' };
+
+		for (const env of [settings({ profiles: { prod: { ...login, password } } }), { ...settings({ profiles: { prod: entry } }), SECRET: password }]) {
+			const message = problem(env);
+
+			expect(message).toContain('NIFI_PROFILES_FILE profiles.prod');
+			expect(message).toContain('unpaired surrogate');
+			expect(message).not.toContain('dummy');
+		}
+	});
+
+	it('accept a password with characters made of a surrogate pair', () => {
+		const password = 'dummy-password-\u{1F511}';
+
+		expect(loadConfig(settings({ profiles: { prod: { ...login, password } } })).profiles.get('prod')?.login.password).toBe(password);
+	});
+
+	it.each([
+		[{ passwordEnv: 'UNSET' }, 'the variable named in passwordEnv is missing or empty'],
+		[{ passwordFile: 'missing.secret' }, 'profiles.prod.passwordFile: cannot read the file named in passwordFile (ENOENT)'],
 		[{ passwrd: 'do-not-print' }, 'unknown field'],
 		[{ passwordEnv: 'SECRET', password: 'do-not-print' }, 'exactly one'],
 		[{ passwordFile: 'file', password: 'do-not-print' }, 'exactly one'],

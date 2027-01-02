@@ -48,12 +48,18 @@ const file = z.strictObject({
 	}, z.record(z.string(), profile)),
 });
 
-function read(path: string, setting: string): string {
+// `what` is how an error calls the file. A path from a profile can be a password put into the wrong field.
+function read(path: string, setting: string, what = path): string {
+	let code = '';
+
 	try {
 		return readFileSync(path, 'utf8');
-	} catch {
-		throw new Error(`Invalid settings:\n  ${setting}: cannot read ${path}`);
+	} catch (error) {
+		if (error instanceof Error && 'code' in error) code = ` (${String(error.code)})`;
 	}
+
+	// Without the caught error as a cause: its message holds the path.
+	throw new Error(`Invalid settings:\n  ${setting}: cannot read ${what}${code}`);
 }
 
 // JSON.parse keeps only the last URL or profile of the same name. Once the syntax is known
@@ -109,17 +115,28 @@ export function loadProfiles(path: string, env: NodeJS.ProcessEnv): ReadonlyMap<
 
 	for (const [name, { url, username, password: inline, passwordEnv, passwordFile, label }] of Object.entries(parsed.data.profiles)) {
 		const setting = `NIFI_PROFILES_FILE profiles.${name}`;
-		// What errors call the password: the place it comes from, never its value.
+		// What errors call a password that was found: the place it comes from, never its value.
 		const source = passwordEnv ?? passwordFile ?? 'password';
 		// A Docker secret often ends in a newline. Spaces can be part of the password.
 		const password = inline ?? (passwordFile === undefined
 			? (passwordEnv && Object.hasOwn(env, passwordEnv) ? env[passwordEnv] : undefined)
-			: read(passwordFile, `${setting}.passwordFile`).replace(/\r?\n$/, ''));
+			: read(passwordFile, `${setting}.passwordFile`, 'the file named in passwordFile').replace(/\r?\n$/, ''));
 
-		if (!password) throw new Error(`Invalid settings:\n  ${setting}: ${source} is missing or empty`);
+		if (!password) {
+			// Nothing was found, so the name can be a password put into the wrong field. Name the field only.
+			const missing = passwordEnv === undefined ? undefined : 'the variable named in passwordEnv';
+			const empty = passwordFile === undefined ? 'password' : 'the file named in passwordFile';
+
+			throw new Error(`Invalid settings:\n  ${setting}: ${missing ?? empty} is missing or empty`);
+		}
 
 		if (!password.trim() || /[\r\n]/.test(password) || password.length > MAX_PASSWORD_LENGTH) {
 			throw new Error(`Invalid settings:\n  ${setting}: ${source} must contain a password on one line, up to ${MAX_PASSWORD_LENGTH} characters, with at least one non-space character`);
+		}
+
+		// Half of a surrogate pair has no UTF-8 form, so every later call would fail.
+		if (/\p{Cs}/u.test(password)) {
+			throw new Error(`Invalid settings:\n  ${setting}: ${source} must not contain an unpaired surrogate`);
 		}
 
 		// Masking a short password could also hide ordinary words in NiFi results.

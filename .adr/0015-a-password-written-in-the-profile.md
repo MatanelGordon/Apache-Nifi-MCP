@@ -25,6 +25,9 @@ least one that is not a space. Nothing is trimmed from `password`; only a file l
 
 - A profiles file with a `password` is itself a secret. It belongs outside git, readable only by its
   owner and the server. This is the cost ADR-0007 avoided, now the choice of the operator.
-- Errors name the source (`password`, the variable or the file), never the value. The AI client and
-  the model get names and labels only, and the password is masked as every profile password is.
+- Errors never give the value. When nothing is found, they name the field, not what it holds, because
+  a password can be typed into `passwordEnv` or `passwordFile`. Once a password is read, they name its
+  source (`password`, the variable or the file).
+- The AI client and the model get names and labels only, and the password is masked as every profile
+  password is.
 - Older profiles files work as before.
