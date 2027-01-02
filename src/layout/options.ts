@@ -4,7 +4,7 @@
  */
 import type { Point } from 'nifi-analyzer';
 import type { Llm } from '../agent/llm.js';
-import { quoteName } from '../changes/resolve.js';
+import { quoteName, singleLine } from '../changes/resolve.js';
 import { layoutAroundFixed, stayingNodes, type Staying } from './fixed.js';
 import type { LayoutAlgorithm } from './frames.js';
 import { orthogonalBends, routeLayered } from './geometry.js';
@@ -126,7 +126,7 @@ export function formatPreviewSummary(
 	const edgeCount = level.edges.length;
 
 	const lines: string[] = [
-		`"${level.name}": ${nodeCount} components, ${edgeCount} connections.`,
+		`${quoteName(level.name)}: ${nodeCount} components, ${edgeCount} connections.`,
 		formatMetricsLine('Now', currentMetrics, false),
 	];
 
@@ -172,7 +172,7 @@ function noteLines({ noteClassifications }: LayoutPreviewResult, hasPage: boolea
 
 	return [
 		...kinds.length > 0 ? [`Notes, as the model sees them: ${kinds.join(', ')}.${hasPage ? ' The preview page lists them.' : ''}`] : [],
-		...unanswered.length > 0 ? [`${unanswered.length} of ${noteClassifications.length} notes could not be classified and would stay where they are. ${unanswered[0]!.reason}`] : [],
+		...unanswered.length > 0 ? [`${unanswered.length} of ${noteClassifications.length} notes could not be classified and would stay where they are. ${singleLine(unanswered[0]!.reason)}`] : [],
 	];
 }
 
@@ -194,7 +194,7 @@ export function formatApplySummary(
 	isUndoLasting: boolean,
 ): string {
 	const lines: string[] = [
-		`Applied option ${optionLetter} to "${levelName}". Moved ${moved} components.`,
+		`Applied option ${optionLetter} to ${quoteName(levelName)}. Moved ${moved} components.`,
 		formatToolCalls(toolCalls),
 		`To undo${isUndoLasting ? ' within 24 hours' : ''}: call nifi_layout_apply with option "original" and preview_id ${previewId}`,
 		...isUndoLasting ? [] : ['This undo works only until NiFi MCP ends: it found no folder of this user that it can write to. To keep undos for 24 hours, set DATA_DIR to one.'],

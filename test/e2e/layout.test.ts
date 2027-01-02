@@ -296,7 +296,7 @@ describe.each([TARGETS.v1, TARGETS.v2])('layout on NiFi $name', target => {
 
 		await makeIn(inside, { name: 'Any' });
 
-		for (const group of [versioned, inside]) expect((await stage.preview(group, false)).answer.text).toMatch(/^Warning: ".+" is inside a version-controlled group\. Moving components here counts as local changes\./);
+		for (const group of [versioned, inside]) expect((await stage.preview(group, false)).answer.text).toMatch(/^Warning: “.+” is inside a version-controlled group\. Moving components here counts as local changes\./);
 
 		expect((await stage.preview(name, false)).answer.text).not.toContain('Warning');
 	});

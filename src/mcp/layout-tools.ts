@@ -16,7 +16,7 @@ import { untilAborted } from '../agent/abort.js';
 import { createChangeLog } from '../agent/change-log.js';
 import { errorDetail, isExpected, type ToolContext } from '../agent/tool.js';
 import { count } from '../agent/words.js';
-import { findComponent } from '../changes/resolve.js';
+import { findComponent, quoteName, singleLine } from '../changes/resolve.js';
 import { applyLayout, plannedUndo, undoLayout, type Mover } from '../layout/apply.js';
 import { computePreview, formatApplySummary, formatPreviewSummary, formatToolCalls, stayingLines } from '../layout/options.js';
 import { buildPreviewHtml } from '../layout/preview-html.js';
@@ -79,12 +79,12 @@ export function registerLayoutTools(services: Services, server: McpServer, aroun
 		const group = await findComponent(client, input.group, ['PROCESS_GROUP']);
 		const level = await readCanvas(client, group.id);
 
-		if (level.nodes.length === 0) return text(`"${level.name}" has no components to lay out.`);
+		if (level.nodes.length === 0) return text(`${quoteName(level.name)} has no components to lay out.`);
 
 		const llm = input.classify_notes ? services.llm : null;
 		const result = await computePreview(level, llm, signal);
 
-		if (result.options.length === 0) return text(`"${level.name}" has nothing to improve.`);
+		if (result.options.length === 0) return text(`${quoteName(level.name)} has nothing to improve.`);
 
 		const previewId = services.previews.save(client.url, client.username, result);
 		const preview = services.previews.get(previewId)!;
@@ -107,7 +107,7 @@ export function registerLayoutTools(services: Services, server: McpServer, aroun
 		const summary = formatPreviewSummary(result, previewId, previewUrl, ttlMin);
 
 		if (level.isVersioned) {
-			return text(`Warning: "${level.name}" is inside a version-controlled group. Moving components here counts as local changes.\n\n${summary}`);
+			return text(`Warning: ${quoteName(level.name)} is inside a version-controlled group. Moving components here counts as local changes.\n\n${summary}`);
 		}
 
 		return text(summary);
@@ -210,7 +210,7 @@ async function runUndo(services: Services, mover: Mover, undo: UndoRecord): Prom
 	if (countEntries(left) < countEntries(undo)) shorten(services, undo, left, mask);
 
 	const lines = [
-		countEntries(undo) === 0 ? `Nothing is left to undo in "${level.name}".` : `Undone: restored ${count(restored, 'component')} in "${level.name}".`,
+		countEntries(undo) === 0 ? `Nothing is left to undo in ${quoteName(level.name)}.` : `Undone: restored ${count(restored, 'component')} in ${quoteName(level.name)}.`,
 		...alreadyBack > 0 ? [`In the old place already: ${alreadyBack}.`] : [],
 		formatToolCalls(toolCalls),
 		...skipped.length > 0 ? [`Could not restore ${skipped.length}:`, ...skipped.map(line => `- ${line}`)] : [],
@@ -241,7 +241,7 @@ async function applyPreview(services: Services, mover: Mover, { id, result }: La
 
 			const planned = plannedUndo(current, chosen.layout);
 
-			if (countEntries(planned) === 0) return text(`Everything is where option ${chosen.letter} puts it already. Nothing was moved in "${level.name}". ${formatToolCalls(0)}`);
+			if (countEntries(planned) === 0) return text(`Everything is where option ${chosen.letter} puts it already. Nothing was moved in ${quoteName(level.name)}. ${formatToolCalls(0)}`);
 
 			const record: UndoRecord = { previewId: id, groupId: level.groupId, nifiUrl: client.url, user: client.username, ...planned, createdAt: Date.now() };
 
@@ -251,7 +251,7 @@ async function applyPreview(services: Services, mover: Mover, { id, result }: La
 			} catch (error) {
 				console.error('The undo record of a layout could not be saved:', errorDetail(error, mask));
 
-				return fail(`The undo record could not be saved, so the layout was not applied. Nothing was moved in "${level.name}". Check the free space and the permissions of the data folder of NiFi MCP, then try again.`);
+				return fail(`The undo record could not be saved, so the layout was not applied. Nothing was moved in ${quoteName(level.name)}. Check the free space and the permissions of the data folder of NiFi MCP, then try again.`);
 			}
 
 			// Until the run says otherwise, so that the preview stays used when something breaks.
@@ -263,9 +263,9 @@ async function applyPreview(services: Services, mover: Mover, { id, result }: La
 
 			if (!mayHaveMoved) {
 				undo.remove(id);
-				const nothing = `Nothing was moved in "${level.name}". ${formatToolCalls(applied.toolCalls)}`;
+				const nothing = `Nothing was moved in ${quoteName(level.name)}. ${formatToolCalls(applied.toolCalls)}`;
 
-				return stop ? fail(`Stopped at "${stop.stoppedAt}": ${stop.reason}\n${nothing}`) : text(`Everything is where option ${chosen.letter} puts it already. ${nothing}`);
+				return stop ? fail(`Stopped at ${quoteName(stop.stoppedAt)}: ${singleLine(stop.reason)}\n${nothing}`) : text(`Everything is where option ${chosen.letter} puts it already. ${nothing}`);
 			}
 
 			if (countEntries({ nodes, connections, notes }) < countEntries(planned)) shorten(services, record, { nodes, connections, notes }, mask);
@@ -277,7 +277,7 @@ async function applyPreview(services: Services, mover: Mover, { id, result }: La
 
 			if (!stop) return text(withChanges(summary, changes.lines()));
 
-			return fail(withChanges(`Stopped early at "${stop.stoppedAt}": ${stop.reason}\nWhat comes after it was not moved. An undo covers what was.\n\n${summary}`, changes.lines()));
+			return fail(withChanges(`Stopped early at ${quoteName(stop.stoppedAt)}: ${singleLine(stop.reason)}\nWhat comes after it was not moved. An undo covers what was.\n\n${summary}`, changes.lines()));
 		});
 	} finally {
 		if (!mayHaveMoved) previews.release(id);

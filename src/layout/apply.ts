@@ -33,7 +33,7 @@ export interface Mover {
 }
 
 export interface ApplyStop {
-	/** Name or id of the component that could not be moved. */
+	/** Name or id of the component that could not be moved, or the start of a note. As it is in the flow, so quote it before you show it. */
 	readonly stoppedAt: string;
 	readonly reason: string;
 }
