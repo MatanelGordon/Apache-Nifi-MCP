@@ -319,7 +319,7 @@ All are environment variables. `VLLM_URL` is required, and Docker Compose sets i
 | `MCP_DECISION_LAYER` | `off` | `on`: the model is asked Y or N before each important change, and only a Y lets it through (see [Who decides about changes](#who-decides-about-changes)). Costs one short question for each of these changes |
 | `MCP_DECISION_MAX_ROUNDS` | `3` | With the decision layer: how many steps of one request may have a refused change before the request fails, 1 to 10 |
 | `MCP_DECISION_MAX_TOKENS` | `1024` | With the decision layer: the room for an answer at the last try, 16 to 8192. The model first gets 16 tokens, then 64. Only one that thinks before it answers needs more |
-| `MCP_DECISION_REQUEST_BODY` | | With the decision layer: a JSON object with fields to add to each question, or to replace those of the server, such as `{"reasoning_effort":"low"}` (see [Which server needs what](#which-server-needs-what)) |
+| `MCP_DECISION_REQUEST_BODY` | | With the decision layer: a JSON object with fields to add to each question, or to replace those of the server or of `VLLM_EXTRA_BODY` ([objects are merged](#your-own-headers-and-fields-for-the-model-server)), such as `{"reasoning_effort":"low"}` (see [Which server needs what](#which-server-needs-what)) |
 | `NIFI_MCP_PORT` | `3001` | With Docker Compose: the port on this computer |
 | `PORT`, `HOST` | `3001`, `127.0.0.1` | Without Docker: where the server listens. The image listens on `0.0.0.0` inside its container |
 | `NIFI_VERIFY_TLS` | `false`, or `true` with `NIFI_CA_FILE` | Check the certificate of NiFi |
@@ -368,7 +368,35 @@ Some servers have fields of their own that force the form of an answer, such as 
 
 **Form and size.** Headers: at most 32, in at most 16384 characters, with text values of 1 to 4096 printable ASCII characters, without a line break and without a space at either end. Body: a JSON object of at most 65536 characters and 16 levels, without the keys `__proto__`, `constructor` and `prototype`. No name may be given twice, in the headers or in one object of the body, because only the last value would be sent. A whole number beyond 9007199254740991 either way is refused, because it may not be sent exactly: give it as text, if the model server takes that. A setting that breaks a rule stops the server at start, with a message that names the setting and never quotes a value.
 
-**Fields are replaced, not merged.** A field of `VLLM_EXTRA_BODY` takes the place of the field with the same name that the decision layer would send, as a whole. So if you set `chat_template_kwargs` and the model thinks, keep `"enable_thinking": false` in it, or its decisions take longer. `MCP_DECISION_REQUEST_BODY` takes the place of both, for the questions of the decision layer only. Neither is left out when the server refuses a request.
+**Objects are merged, everything else is replaced.** Where a request already has a JSON object under the same name as one of your fields, the two are merged, at any depth. With `VLLM_EXTRA_BODY={"a":{"c":2}}`, a body that has `{"a":{"b":1}}` is sent with `{"a":{"b":1,"c":2}}`. An array, a text, a number, `true`, `false` or `null` takes the place of what was there as a whole: arrays are never joined.
+
+For the same key, the later of these wins:
+
+| Request | Order |
+|---|---|
+| The questions of the [decision layer](#who-decides-about-changes) | Its defaults, `VLLM_EXTRA_BODY`, `MCP_DECISION_REQUEST_BODY` |
+| The requests of the agent | `VLLM_EXTRA_BODY`, then what the server sends itself |
+
+For example, with these two settings:
+
+```bash
+VLLM_EXTRA_BODY='{"chat_template_kwargs":{"tag":"team-a"},"provider":{"order":["a","b"],"allow_fallbacks":false}}'
+MCP_DECISION_REQUEST_BODY='{"provider":{"order":["c"]}}'
+```
+
+a question of the decision layer has, beside its other fields:
+
+```json
+{"chat_template_kwargs":{"enable_thinking":false,"tag":"team-a"},"provider":{"order":["c"],"allow_fallbacks":false}}
+```
+
+Limitations of the merge:
+
+- It cannot remove a key. An empty object `{}` changes nothing where there already is an object. To change a default of the decision layer, set that key, such as `{"chat_template_kwargs":{"enable_thinking":true}}`.
+- `null` removes nothing either: it is sent as `null`, in place of the whole value.
+- Nothing is merged into arrays, so you cannot add to the messages or to the schema of a tool.
+
+When the server refuses a question of the decision layer, your values are never left out. A default of the decision layer can be, also one inside an object that you added to.
 
 **A login for a proxy.** If Node's own proxy support is on (`NODE_USE_ENV_PROXY=1` with `HTTP_PROXY` or `HTTPS_PROXY`), do not set `proxy-authorization` in `VLLM_EXTRA_HEADERS`: every request then fails with `Proxy-Authorization should be sent in ProxyAgent constructor`. Put the login into the address of the proxy instead, such as `HTTP_PROXY=http://user:password@proxy:3128`. The header is for a proxy that `VLLM_URL` itself points at. `docker-compose.yml` passes none of these proxy variables to the container.
 

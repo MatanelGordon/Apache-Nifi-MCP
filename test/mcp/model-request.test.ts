@@ -54,6 +54,45 @@ describe('the additions of the operator, from the environment to the model serve
 		expectAdditions(vllm);
 	});
 
+	it('are merged into the objects of the requests, on the wire of agent turns and decisions, and leave the model list alone', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const vllm = await startFakeVllm(resources, { turns: [{ text: 'Y' }] });
+		const { url } = await startApp(resources, {
+			VLLM_URL: vllm.url,
+			MCP_DECISION_LAYER: 'on',
+			VLLM_EXTRA_BODY: '{"chat_template_kwargs":{"tag":"extra","shared":"extra"},"provider":{"order":["a","b"],"allow_fallbacks":false}}',
+			MCP_DECISION_REQUEST_BODY: '{"chat_template_kwargs":{"shared":"decision"},"provider":{"order":["c"]}}',
+		});
+		const decision = {
+			chat_template_kwargs: { enable_thinking: false, tag: 'extra', shared: 'decision' },
+			provider: { order: ['c'], allow_fallbacks: false },
+			temperature: 0, reasoning_effort: 'none', max_tokens: 16,
+		};
+
+		// The question at start, which takes the first turn.
+		await expect.poll(() => vllm.requests.length).toBe(1);
+		vllm.script(STOP, { text: 'Y' }, { text: 'It is stopped.' });
+		const ai = await connectTo(resources, url);
+
+		expect(await ai.ask({ ...await setUpNiFi(), request: 'Stop the processor Slow enrich', allow_changes: true })).toMatchObject({ isError: false });
+		expect(vllm.calls[0]).toMatchObject({ method: 'GET', path: '/models', text: '' });
+
+		const bodies = vllm.calls.slice(1).map(call => JSON.parse(call.text) as Record<string, unknown>);
+		const withoutQuestion = ({ model: _model, messages: _messages, ...rest }: Record<string, unknown>) => rest;
+		const [atStart, firstTurn, check, lastTurn] = bodies;
+
+		expect(bodies).toHaveLength(4);
+		expect([atStart, check].map(body => withoutQuestion(body ?? {}))).toEqual([decision, decision]);
+
+		for (const turn of [firstTurn, lastTurn]) {
+			const { tools, ...rest } = withoutQuestion(turn ?? {});
+
+			expect(tools).toEqual(expect.any(Array));
+			// No default of the decision layer and none of its fields.
+			expect(rest).toEqual({ chat_template_kwargs: { tag: 'extra', shared: 'extra' }, provider: { order: ['a', 'b'], allow_fallbacks: false }, temperature: 0, tool_choice: 'auto' });
+		}
+	});
+
 	it('are not told to the AI client when the model server repeats them in a refusal', async () => {
 		const vllm = await startFakeVllm(resources);
 		const { url } = await startApp(resources, { ...ENV, VLLM_URL: vllm.url });

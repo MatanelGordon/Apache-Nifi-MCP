@@ -3,6 +3,8 @@
  * Servers differ in which fields they take and in where the thoughts of a model end up. What a
  * server refuses is learned from its answer, and what it takes is remembered.
  */
+import { isDeepStrictEqual } from 'node:util';
+import { mergeBody } from './merge-body.js';
 
 export interface DecisionRequestSettings {
 	/** The room for the last try, when the model did not answer with less (MCP_DECISION_MAX_TOKENS). */
@@ -94,12 +96,14 @@ const LEAST_COMMON_FIRST: readonly Field[] = ['reasoning_effort', 'chat_template
 /** OpenAI answers with HTTP 400 when a model thinks until its tokens run out. The request itself was fine. */
 const RAN_OUT = /could not finish the message because max_tokens/i;
 
-/** The fields given up so far. `max_tokens` is not left out but sent as `max_completion_tokens`, as OpenAI wants it. */
+/** The fields whose value of ours was given up so far. `max_tokens` is not left out but sent as `max_completion_tokens`, as OpenAI wants it. */
 type GivenUp = ReadonlySet<Field>;
 
 /** Gives up the field that the refusal is about, or null when none is left. So there are four changes at most. */
 function giveUp(givenUp: GivenUp, fixed: Readonly<Record<string, unknown>>, { text, param }: { readonly text: string; readonly param: string | undefined }): GivenUp | null {
-	const left = LEAST_COMMON_FIRST.filter(field => !givenUp.has(field) && !(field in fixed));
+	const now = fieldsFor(givenUp, 0, fixed);
+	// Only what changes the request: not a field whose value of ours those of the operator cover.
+	const left = LEAST_COMMON_FIRST.filter(field => !givenUp.has(field) && !isDeepStrictEqual(fieldsFor(new Set([...givenUp, field]), 0, fixed), now));
 	const byParam = param === undefined ? undefined : left.find(field => NAMED[field].test(param));
 	// “Unsupported parameter: 'max_tokens'… Use 'max_completion_tokens'”: what is wrong comes first.
 	const named = left.map(field => ({ field, at: text.search(NAMED[field]) })).filter(({ at }) => at >= 0).sort((a, b) => a.at - b.at)[0]?.field;
@@ -111,7 +115,8 @@ function giveUp(givenUp: GivenUp, fixed: Readonly<Record<string, unknown>>, { te
 function fieldsFor(givenUp: ReadonlySet<string>, maxTokens: number, fixed: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
 	const own = Object.entries(FIELDS).filter(([field]) => !givenUp.has(field));
 
-	return { [givenUp.has('max_tokens') ? 'max_completion_tokens' : 'max_tokens']: maxTokens, ...Object.fromEntries(own), ...fixed };
+	// The operator's fields go on top, and are never given up: also not those inside an object of ours.
+	return mergeBody({ [givenUp.has('max_tokens') ? 'max_completion_tokens' : 'max_tokens']: maxTokens, ...Object.fromEntries(own) }, fixed);
 }
 
 /** Asks with `post`. One of these belongs to one model on one server, and remembers what that takes. */

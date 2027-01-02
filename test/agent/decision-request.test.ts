@@ -132,6 +132,36 @@ describe('the fields of the operator', () => {
 		expect(sent(vllm.requests).at(-1)).toBe('max_completion_tokens=16 reasoning_effort think');
 	});
 
+	/** Takes no `enable_thinking`, and says so. */
+	const noSwitch: Turn = request => (request as ChatBody & { chat_template_kwargs?: object }).chat_template_kwargs && 'enable_thinking' in (request as unknown as { chat_template_kwargs: object }).chat_template_kwargs
+		? { status: 400, raw: { error: { message: 'Unknown parameter: chat_template_kwargs.enable_thinking' } } }
+		: { text: 'Y' };
+	const kwargs = (requests: readonly ChatBody[]) => requests.map(request => (request as ChatBody & { chat_template_kwargs?: unknown }).chat_template_kwargs);
+
+	it.each([
+		['a leaf of theirs', { tag: 'x' }],
+		['an empty object', {}],
+	])('stay when a default beside them in the same object is refused, %s', async (_name, mine) => {
+		const { vllm, decide } = await setUp(noSwitch, { decisions: { maxTokens: 16, body: { chat_template_kwargs: mine } } });
+
+		expect((await decide()).yes).toBe(true);
+		expect(kwargs(vllm.requests)).toEqual([{ enable_thinking: false, ...mine }, mine]);
+		// Learned, so the next question goes without it at once.
+		await decide();
+		expect(kwargs(vllm.requests).slice(2)).toEqual([mine]);
+	});
+
+	it('are not asked again without a default that they replaced', async () => {
+		const { vllm, decide } = await setUp(strict({ answer: 'Y' }, { status: 400, names: true }), { decisions: { maxTokens: 16, body: { chat_template_kwargs: { enable_thinking: false } } } });
+
+		await expect(decide()).rejects.toThrow('refused the request (HTTP 400)');
+
+		for (const request of kwargs(vllm.requests)) expect(request).toEqual({ enable_thinking: false });
+
+		// With all of ours, without `reasoning_effort`, without `temperature`, with `max_completion_tokens`. Never the same again.
+		expect(vllm.requests).toHaveLength(4);
+	});
+
 	it('do not reach the other requests', async () => {
 		const vllm = await startFakeVllm(resources);
 
