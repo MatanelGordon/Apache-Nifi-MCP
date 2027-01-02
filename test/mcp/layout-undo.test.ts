@@ -164,6 +164,113 @@ describe('a move that NiFi made but answered with an error', () => {
 	});
 });
 
+describe('a move that reaches NiFi only after the undo', () => {
+	it('no longer changes anything when the undo found the component in its old place', async () => {
+		const { preview, apply, nifi, ids, everything, undoFile } = await setUp();
+		const before = everything();
+		const { id } = await preview();
+
+		nifi.holdBack(ids.slowId);
+		expect(await apply(id, 'B')).toMatchObject({ isError: true, text: expect.stringMatching(/^NiFi may have moved it all the same/m) });
+		expect(everything().slow).toEqual(before.slow);
+		nifi.holdBack(ids.slowId, 0);
+		const sent = nifi.changes.length;
+		const undone = await apply(id, 'original');
+
+		expect(undone).toMatchObject({ isError: false, text: expect.stringMatching(/^For 1 component, .*refuses/m) });
+		// Only the uncertain one is written again, besides what has to go back.
+		expect(nifi.changes.slice(sent).filter(change => change.endsWith(ids.slowId))).toHaveLength(1);
+		expect(nifi.changes.slice(sent).filter(change => change.endsWith(ids.toSlowId))).toEqual([]);
+		expect(nifi.deliverLate()).toEqual(['refused', 'refused', 'refused', 'refused']);
+		expect(everything()).toEqual(before);
+		expect(entriesIn(undoFile(id))).toBe(0);
+	});
+
+	it('no longer changes anything when a second try had moved the component', async () => {
+		const { preview, apply, nifi, ids, everything } = await setUp();
+		const before = everything();
+		const { id } = await preview();
+
+		for (const held of [ids.slowId, ids.toSlowId]) nifi.holdBack(held, 1);
+
+		expect(await apply(id, 'B')).toMatchObject({ isError: false });
+		expect(await apply(id, 'original')).toMatchObject({ isError: false });
+		expect(everything()).toEqual(before);
+		expect(new Set(nifi.deliverLate())).toEqual(new Set(['refused']));
+		expect(everything()).toEqual(before);
+	});
+
+	it.each([['NiFi refuses', 403], ['nobody confirms', 503]])('stays in the undo, which says so, when %s the write that would stop it', async (_, status) => {
+		const { preview, apply, nifi, ids, everything, undoFile } = await setUp();
+		const before = everything();
+		const { id } = await preview();
+
+		nifi.holdBack(ids.slowId);
+		await apply(id, 'B');
+		nifi.fail({ method: 'PUT', path: new RegExp(`/${ids.slowId}$`), status, body: 'No.' });
+		const undone = await apply(id, 'original');
+
+		expect(undone).toMatchObject({ isError: true, text: expect.stringMatching(/^- “Slow enrich”: .*in its old place.*may still/m) });
+		// Nothing was to move there, so it is no change, and no failed one either.
+		expect(undone.text).not.toMatch(/^- (?:Moved|Failed).*Slow enrich/m);
+		expect(entriesIn(undoFile(id))).toBe(1);
+		nifi.recover();
+		// It arrives, so the undo that was kept has something to take back. The other tries are outdated by then.
+		expect(nifi.deliverLate()).toEqual(['taken', 'refused', 'refused', 'refused']);
+		expect(everything().slow).not.toEqual(before.slow);
+		expect(await apply(id, 'original')).toMatchObject({ isError: false });
+		expect(everything()).toEqual(before);
+		expect(entriesIn(undoFile(id))).toBe(0);
+	});
+
+	it('is covered as well when nothing is known about the run, as after a crash', async () => {
+		const { preview, apply, nifi, ids, everything, services } = await setUp();
+		const before = everything();
+		const { id } = await preview();
+		const { save } = services.undo;
+
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		vi.spyOn(services.undo, 'save').mockImplementationOnce(save).mockImplementationOnce(() => { throw new Error('ENOSPC: no space left on device'); });
+		nifi.holdBack(ids.slowId);
+		await apply(id, 'B');
+		nifi.holdBack(ids.slowId, 0);
+		expect(await apply(id, 'original')).toMatchObject({ isError: false });
+		expect(new Set(nifi.deliverLate())).toEqual(new Set(['refused']));
+		expect(everything()).toEqual(before);
+	});
+
+	it('is taken back by the next undo when it arrives in the middle of one', async () => {
+		const { preview, apply, nifi, ids, everything } = await setUp();
+		const before = everything();
+		const { id } = await preview();
+
+		nifi.holdBack(ids.slowId);
+		await apply(id, 'B');
+		// This write is held back too. By the next try, the first move is there.
+		const undoing = apply(id, 'original');
+		const sent = nifi.changes.length;
+
+		await vi.waitFor(() => expect(nifi.changes.length).toBeGreaterThan(sent), { timeout: 5000, interval: 5 });
+		await vi.waitFor(() => expect(nifi.deliverLate()).toContain('taken'), { timeout: 5000, interval: 5 });
+		expect(await undoing).toMatchObject({ isError: true, text: expect.stringContaining('“Slow enrich”') });
+		expect(await apply(id, 'original')).toMatchObject({ isError: false });
+		expect(everything()).toEqual(before);
+	});
+
+	it('takes no write of what was never in doubt', async () => {
+		const { preview, apply, nifi, ids, moveByHand, placeOf } = await setUp();
+		const before = placeOf(ids.slowId);
+		const { id } = await preview();
+
+		await apply(id, 'B');
+		moveByHand(ids.slowId, before.x, before.y);
+		const sent = nifi.changes.length;
+
+		expect(await apply(id, 'original')).toMatchObject({ isError: false });
+		expect(nifi.changes.slice(sent).filter(change => change.endsWith(ids.slowId))).toEqual([]);
+	});
+});
+
 describe('at start', () => {
 	const DAY = 24 * 60 * 60 * 1000;
 	const MINUTE = 60_000;

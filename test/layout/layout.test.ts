@@ -470,6 +470,16 @@ describe('undo', () => {
 		expect(loaded!.nodes).toHaveLength(1);
 	});
 
+	it('keeps what is unsettled, and tells an empty list from none', () => {
+		for (const unsettled of [['n1'], []]) {
+			saveUndo(tmpDir, { ...record, unsettled });
+			expect(loadUndo(tmpDir, 'abc123')?.unsettled).toEqual(unsettled);
+		}
+
+		saveUndo(tmpDir, record);
+		expect(loadUndo(tmpDir, 'abc123')).not.toHaveProperty('unsettled');
+	});
+
 	it('returns null after TTL expiry', () => {
 		const expired: UndoRecord = { ...record, createdAt: Date.now() - 25 * 60 * 60 * 1000 };
 

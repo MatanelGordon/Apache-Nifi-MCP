@@ -22,7 +22,7 @@ import { findComponent, quoteName, singleLine } from '../changes/resolve.js';
 import { applyLayout, plannedUndo, undoLayout, type Mover } from '../layout/apply.js';
 import { computePreview, formatApplySummary, formatPreviewSummary, formatToolCalls, stayingLines } from '../layout/options.js';
 import { buildPreviewHtml } from '../layout/preview-html.js';
-import { countEntries, type UndoEntries, type UndoRecord } from '../layout/undo.js';
+import { countEntries, type UndoPlan, type UndoRecord } from '../layout/undo.js';
 import { readCanvas } from '../nifi/canvas.js';
 import { moveComponents } from '../tools/move-components.js';
 import type { LayoutPreview } from './layout-previews.js';
@@ -189,12 +189,15 @@ async function withNiFi(services: Services, input: LoginInput, extra: Extra, wor
 	}
 }
 
-/** Saves the record again with less in it. When that fails, the longer one stays: an undo checks where each component is before it moves it. */
-function shorten({ undo }: Services, record: UndoRecord, entries: UndoEntries, mask: ToolContext['mask']): void {
+/**
+ * Saves the record again with what is known by now. When that fails, the earlier one stays, which takes an undo more requests
+ * and is as safe: it checks where each component is, and takes as unsettled what the record does not say.
+ */
+function update({ undo }: Services, record: UndoRecord, entries: UndoPlan, mask: ToolContext['mask']): void {
 	try {
 		undo.save({ ...record, ...entries });
 	} catch (error) {
-		console.error('The undo record of a layout could not be shortened:', errorDetail(error, mask));
+		console.error('The undo record of a layout could not be updated:', errorDetail(error, mask));
 
 		// A full disk still lets go of a file, and there is nothing in this one to go back to.
 		if (countEntries(entries) === 0) undo.remove(record.previewId);
@@ -213,14 +216,15 @@ function undoPreview(services: Services, mover: Mover, { nifiUrl, groupId, previ
 async function runUndo(services: Services, mover: Mover, undo: UndoRecord): Promise<CallToolResult> {
 	const { client, changes, mask } = mover.context;
 	const level = await readCanvas(client, undo.groupId);
-	const { restored, alreadyBack, toolCalls, skipped, left } = await undoLayout(mover, undo, level);
+	const { restored, alreadyBack, secured, toolCalls, skipped, left } = await undoLayout(mover, undo, level);
 
 	// What is back belongs to whoever moves it next, so a second undo must not touch it.
-	if (countEntries(left) < countEntries(undo)) shorten(services, undo, left, mask);
+	if (countEntries(left) < countEntries(undo)) update(services, undo, left, mask);
 
 	const lines = [
 		countEntries(undo) === 0 ? `Nothing is left to undo in ${quoteName(level.name)}.` : `Undone: restored ${count(restored, 'component')} in ${quoteName(level.name)}.`,
 		...alreadyBack > 0 ? [`In the old place already: ${alreadyBack}.`] : [],
+		...secured > 0 ? [`For ${count(secured, 'component')}, an earlier move could still have arrived. NiFi took a newer write in the old place, so it refuses that move now.`] : [],
 		formatToolCalls(toolCalls),
 		...skipped.length > 0 ? [`Could not restore ${skipped.length}:`, ...skipped.map(line => `- ${line}`)] : [],
 	];
@@ -277,8 +281,8 @@ async function applyPreview(services: Services, mover: Mover, { id, result }: La
 				return stop ? fail(`Stopped at ${quoteName(stop.stoppedAt)}: ${singleLine(stop.reason)}\n${nothing}`) : text(`Everything is where option ${chosen.letter} puts it already. ${nothing}`);
 			}
 
-			// While it is not known what moved, the whole record stays. An undo checks where each component is.
-			if (!stop?.mayHaveMoved && countEntries({ nodes, connections, notes }) < countEntries(planned)) shorten(services, record, { nodes, connections, notes }, mask);
+			// While it is not known what moved, every entry stays. An undo checks where each component is.
+			update(services, record, { ...stop?.mayHaveMoved ? planned : { nodes, connections, notes }, unsettled: applied.unsettled }, mask);
 
 			const summary = [
 				formatApplySummary(applied.movedNodes + applied.movedConnections + applied.movedNotes, applied.toolCalls, id, chosen.letter, level.name, undo.isLasting(), !stop?.mayHaveMoved),
@@ -288,7 +292,7 @@ async function applyPreview(services: Services, mover: Mover, { id, result }: La
 			if (!stop) return text(withChanges(summary, changes.lines()));
 
 			const extent = stop.mayHaveMoved
-				? 'NiFi may have moved it all the same. What comes after it was not moved. An undo covers it and what was moved before.'
+				? 'NiFi may have moved it all the same, or may still do so. What comes after it was not moved. An undo covers it and what was moved before.'
 				: 'What comes after it was not moved. An undo covers what was.';
 
 			return fail(withChanges(`Stopped early at ${quoteName(stop.stoppedAt)}: ${singleLine(stop.reason)}\n${extent}\n\n${summary}`, changes.lines()));

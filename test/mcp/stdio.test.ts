@@ -106,7 +106,7 @@ describe('the program for AI clients that start one', () => {
 			};
 			const places = () => [ids.slowId, ids.auditId].map(id => nifi.flow.processors.get(id)!).map(({ x, y }) => ({ x, y }));
 
-			return { nifi, start, places, state };
+			return { nifi, ids, start, places, state };
 		}
 
 		it('still works after the program ended and started again', async () => {
@@ -147,6 +147,26 @@ describe('the program for AI clients that start one', () => {
 			const second = await start();
 
 			expect(await second.apply(id, 'original')).toMatchObject({ isError: false });
+			expect(places()).toEqual(before);
+		});
+
+		it('a move that was under way when the program was killed cannot arrive after the undo', async () => {
+			const { nifi, start, places, ids } = await setUpLayout();
+			const before = places();
+			const first = await start();
+			const id = await first.preview();
+
+			nifi.holdBack(ids.slowId);
+			const answer = first.apply(id, 'B').catch((error: unknown) => error);
+
+			await vi.waitFor(() => expect(nifi.changes.some(change => change.endsWith(ids.slowId))).toBe(true), { timeout: 20_000, interval: 5 });
+			first.kill();
+			await answer;
+			nifi.holdBack(ids.slowId, 0);
+			const second = await start();
+
+			expect(await second.apply(id, 'original')).toMatchObject({ isError: false });
+			expect(new Set(nifi.deliverLate())).toEqual(new Set(['refused']));
 			expect(places()).toEqual(before);
 		});
 

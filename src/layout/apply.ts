@@ -16,7 +16,7 @@ import { errorDetail, type AgentTool, type ToolContext } from '../agent/tool.js'
 import { ChangeError, quoteName, singleLine } from '../changes/resolve.js';
 import { changedSince } from '../nifi/positions.js';
 import { isMovable, nameOfNote, type Layout, type Level } from './model.js';
-import type { NoteUndoEntry, UndoBendEntry, UndoEntries, UndoEntry } from './undo.js';
+import type { NoteUndoEntry, UndoBendEntry, UndoEntries, UndoEntry, UndoPlan } from './undo.js';
 
 /** Waits before the next try. Its length is the number of retries. */
 const RETRY_DELAYS_MS: readonly number[] = [100, 200, 400];
@@ -50,6 +50,8 @@ export interface ApplyResult {
 	readonly undoNodes: readonly UndoEntry[];
 	readonly undoConnections: readonly UndoBendEntry[];
 	readonly undoNotes: readonly NoteUndoEntry[];
+	/** Ids of what NiFi may still move later, see `UndoPlan`. What is in its new place is not among them: NiFi refuses older requests for it. */
+	readonly unsettled: readonly string[];
 	/** Set when a failure or a cancellation ended it early. */
 	readonly stop?: ApplyStop;
 }
@@ -176,6 +178,7 @@ export async function applyLayout(mover: Mover, level: Level, layout: Layout): P
 	const count: Record<Kind, number> = { nodes: 0, connections: 0, notes: 0 };
 	let touched: readonly Step[] = [];
 	let toolCalls = 0;
+	let unsettled: readonly string[] = [];
 	let stop: ApplyStop | undefined;
 
 	for (const step of stepsOf(level, layout)) {
@@ -192,6 +195,7 @@ export async function applyLayout(mover: Mover, level: Level, layout: Layout): P
 
 		if (problem !== null) {
 			stop = { stoppedAt: step.name, reason: problem, mayHaveMoved };
+			unsettled = mayHaveMoved ? [step.id] : [];
 			break;
 		}
 
@@ -200,13 +204,15 @@ export async function applyLayout(mover: Mover, level: Level, layout: Layout): P
 
 	const undo = entriesOf(touched);
 
-	return { movedNodes: count.nodes, movedConnections: count.connections, movedNotes: count.notes, toolCalls, undoNodes: undo.nodes, undoConnections: undo.connections, undoNotes: undo.notes, ...stop && { stop } };
+	return { movedNodes: count.nodes, movedConnections: count.connections, movedNotes: count.notes, toolCalls, undoNodes: undo.nodes, undoConnections: undo.connections, undoNotes: undo.notes, unsettled, ...stop && { stop } };
 }
 
 export interface UndoResult {
 	readonly restored: number;
 	/** What was in its old place already: it never moved, or somebody else took it back. */
 	readonly alreadyBack: number;
+	/** How many of those were written again, because NiFi could still have moved them by an earlier request. */
+	readonly secured: number;
 	readonly toolCalls: number;
 	readonly skipped: readonly string[];
 	/** What an undo could still restore, without everything that is back now. */
@@ -216,14 +222,19 @@ export interface UndoResult {
 /**
  * Puts everything back that still is where the layout put it. What somebody has moved since stays there,
  * and what fails does not hold back the rest.
+ *
+ * What is in its old place but unsettled is written there again. Only when NiFi has taken that is it back for good. Otherwise it stays
+ * in the undo, because the earlier request can still arrive.
  */
-export async function undoLayout(mover: Mover, undo: UndoEntries, level: Level): Promise<UndoResult> {
+export async function undoLayout(mover: Mover, undo: UndoPlan, level: Level): Promise<UndoResult> {
 	const nodes = new Map(level.nodes.filter(isMovable).map(node => [node.id, { name: node.name || node.id, now: { x: node.x, y: node.y } }]));
 	const edges = new Map(level.edges.filter(edge => edge.canWrite).map(edge => [edge.id, { name: `connection ${edge.id}`, now: edge.bends }]));
 	const notes = new Map(level.notes.filter(note => note.canWrite).map(note => [note.id, { name: nameOfNote(note), now: { x: note.x, y: note.y } }]));
 	const skipped: string[] = [];
 	const back = new Set<string>();
-	let restored = 0, toolCalls = 0;
+	/** Writing it again moves nothing, so it takes no line in the list of changes. */
+	const unlisted: Mover = { ...mover, context: { ...mover.context, changes: createChangeLog() } };
+	let restored = 0, secured = 0, toolCalls = 0;
 
 	/** `current` is undefined for what is gone, or may no longer be moved. */
 	const restore = async <T extends Point | readonly Point[]>(id: string, current: { readonly name: string; readonly now: T } | undefined, old: T, applied: T, same: (a: T, b: T) => boolean, goal: Goal): Promise<void> => {
@@ -234,7 +245,20 @@ export async function undoLayout(mover: Mover, undo: UndoEntries, level: Level):
 		}
 
 		if (same(current.now, old)) {
+			const isSettled = undo.unsettled !== undefined && !undo.unsettled.includes(id);
+			const again = isSettled ? null : await moveOne(unlisted, level.groupId, { id, name: current.name }, old, goal);
+
+			toolCalls += again?.calls ?? 0;
+
+			if (again && again.problem !== null) {
+				skipped.push(`${quoteName(current.name)}: it was in its old place, but NiFi may still carry out the earlier move, and the write that would prevent that did not succeed. Call option "original" again later. ${singleLine(again.problem)}`);
+
+				return;
+			}
+
 			back.add(id);
+
+			if (again) secured++;
 
 			return;
 		}
@@ -264,7 +288,7 @@ export async function undoLayout(mover: Mover, undo: UndoEntries, level: Level):
 	for (const { noteId: id, x, y, applied } of undo.notes) await restore<Point>(id, notes.get(id), { x, y }, applied, isSamePlace, { x, y });
 
 	return {
-		restored, alreadyBack: back.size - restored, toolCalls, skipped,
+		restored, alreadyBack: back.size - restored, secured, toolCalls, skipped,
 		left: {
 			nodes: undo.nodes.filter(({ nodeId }) => !back.has(nodeId)),
 			connections: undo.connections.filter(({ connectionId }) => !back.has(connectionId)),

@@ -7,10 +7,11 @@
  */
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
-import { request as forward } from 'node:https';
+import { createServer, type IncomingMessage } from 'node:http';
+import { request as forward, type RequestOptions } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
+import { buffer } from 'node:stream/consumers';
 import { eventually } from '../../nifi-analyzer/test/e2e/own-group.js';
 import { connect, type Target } from '../../nifi-analyzer/test/e2e/seed.js';
 import type { Resources } from '../../nifi-analyzer/test/support/cleanup.js';
@@ -126,6 +127,10 @@ export interface BreakingProxy {
 	refuse(id: string): void;
 	/** How often an answer was broken after NiFi had accepted the change. */
 	broken(): number;
+	/** The next changes of this component are answered with 504 and kept here, until `deliverLate`. */
+	holdBack(id: string, times?: number): void;
+	/** Sends NiFi what was held back, as it was and in that order. Returns the status NiFi answered each with. */
+	deliverLate(): Promise<readonly number[]>;
 }
 
 /** A proxy in front of NiFi that loses NiFi after it passed a change on, as real ones do. Only on this computer. */
@@ -133,14 +138,30 @@ export async function startBreakingProxy(resources: Resources, { url }: Target):
 	const nifi = new URL(url);
 	const toBreak = new Set<string>();
 	const refused = new Set<string>();
+	const holding = new Map<string, number>();
+	let late: readonly { readonly request: IncomingMessage; readonly body: Buffer }[] = [];
 	let broken = 0;
+	// A local test container with a certificate of its own.
+	const onwardOptions = ({ method, url: path, headers }: IncomingMessage): RequestOptions => ({ hostname: nifi.hostname, port: nifi.port, method, path, headers: { ...headers, host: nifi.host }, rejectUnauthorized: false });
 	const server = createServer((incoming, outgoing) => {
 		const id = incoming.method === 'PUT' ? incoming.url?.split('/').at(-1) ?? '' : '';
 
 		if (refused.has(id)) return void outgoing.writeHead(403, { 'Content-Type': 'text/plain' }).end('The proxy refuses this.');
 
-		// A local test container with a certificate of its own.
-		const onward = forward({ hostname: nifi.hostname, port: nifi.port, method: incoming.method, path: incoming.url, headers: { ...incoming.headers, host: nifi.host }, rejectUnauthorized: false }, answer => {
+		const left = holding.get(id) ?? 0;
+
+		if (left > 0) {
+			holding.set(id, left - 1);
+
+			const keep = async (): Promise<void> => {
+				late = [...late, { request: incoming, body: await buffer(incoming) }];
+				outgoing.writeHead(504, { 'Content-Type': 'text/plain' }).end('NiFi did not answer the proxy in time.');
+			};
+
+			return void keep().catch(() => outgoing.destroy());
+		}
+
+		const onward = forward(onwardOptions(incoming), answer => {
 			if (answer.statusCode === 200 && toBreak.delete(id)) {
 				broken += 1;
 				answer.resume();
@@ -166,6 +187,24 @@ export async function startBreakingProxy(resources: Resources, { url }: Target):
 		breakAnswer: id => void toBreak.add(id),
 		refuse: id => void refused.add(id),
 		broken: () => broken,
+		holdBack: (id, times = Infinity) => void holding.set(id, times),
+		async deliverLate() {
+			const arriving = late;
+			let statuses: readonly number[] = [];
+
+			late = [];
+			holding.clear();
+
+			for (const { request, body } of arriving) {
+				const status = await new Promise<number>((resolve, reject) => {
+					forward(onwardOptions(request), answer => { answer.resume().on('end', () => resolve(answer.statusCode ?? 0)); }).on('error', reject).end(body);
+				});
+
+				statuses = [...statuses, status];
+			}
+
+			return statuses;
+		},
 	};
 }
 

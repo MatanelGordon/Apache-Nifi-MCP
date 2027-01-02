@@ -49,7 +49,7 @@ async function setUp({ signal, decide }: { readonly signal?: AbortSignal; readon
 	return {
 		nifi, ids, label, context, level, layout, mover, invocations, now,
 		apply: () => applyLayout(mover, level, layout),
-		undo: async (result: ApplyResult) => undoLayout(mover, { nodes: result.undoNodes, connections: result.undoConnections, notes: result.undoNotes }, await now()),
+		undo: async (result: ApplyResult) => undoLayout(mover, { nodes: result.undoNodes, connections: result.undoConnections, notes: result.undoNotes, unsettled: result.unsettled }, await now()),
 	};
 }
 
@@ -78,7 +78,7 @@ describe('applying a layout', () => {
 		const result = await apply();
 
 		expect(places(await now())).not.toEqual(places(level));
-		expect(await undo(result)).toEqual({ restored: 6, alreadyBack: 0, toolCalls: 6, skipped: [], left: { nodes: [], connections: [], notes: [] } });
+		expect(await undo(result)).toEqual({ restored: 6, alreadyBack: 0, secured: 0, toolCalls: 6, skipped: [], left: { nodes: [], connections: [], notes: [] } });
 		expect(invocations).toHaveLength(12);
 		expect(new Set(places(await now()).map(String))).toEqual(new Set(places(level).map(String)));
 	});
@@ -198,6 +198,47 @@ describe('applying a layout', () => {
 			expect(await applyLayout(cancelled, level, layout)).toMatchObject({ toolCalls: 1, undoNodes: [{ nodeId: first.id }], stop: { reason: 'cancelled', mayHaveMoved: true } });
 		});
 
+		it('names as unsettled only what it stopped at without knowing', async () => {
+			const { nifi, apply, undo, level, now } = await setUp();
+			const label = level.notes[0]!;
+
+			nifi.holdBack(label.id);
+			const result = await apply();
+
+			expect(result).toMatchObject({ movedNodes: 3, movedConnections: 2, movedNotes: 0, unsettled: [label.id], stop: { mayHaveMoved: true } });
+			nifi.holdBack(label.id, 0);
+			expect(await undo(result)).toMatchObject({ restored: 5, alreadyBack: 1, secured: 1, toolCalls: 6, skipped: [] });
+			expect(new Set(nifi.deliverLate())).toEqual(new Set(['refused']));
+			expect(new Set(places(await now()).map(String))).toEqual(new Set(places(level).map(String)));
+		});
+
+		it('names nothing as unsettled after a run that worked, or that NiFi refused to go on with', async () => {
+			const worked = await setUp();
+
+			worked.nifi.holdBack(worked.level.nodes[0]!.id, 1);
+			expect(await worked.apply()).toMatchObject({ movedNodes: 3, unsettled: [] });
+
+			const refused = await setUp();
+
+			refused.nifi.fail({ method: 'PUT', path: new RegExp(`/${refused.level.nodes[1]!.id}$`), status: 403, body: 'No.' });
+			expect(await refused.apply()).toMatchObject({ unsettled: [], stop: { mayHaveMoved: false } });
+		});
+
+		it('leaves an unsettled one in the undo when the undo is cancelled, and when somebody has moved it since', async () => {
+			const controller = new AbortController();
+			const { nifi, mover, apply, level } = await setUp({ signal: controller.signal });
+			const first = level.nodes[0]!;
+
+			nifi.holdBack(first.id);
+			const { undoNodes, unsettled } = await apply();
+			const plan = { nodes: undoNodes, connections: [], notes: [], unsettled };
+			const elsewhere: Level = { ...level, nodes: level.nodes.map(node => node.id === first.id ? { ...node, x: 7777, y: 8888 } : node) };
+
+			expect(await undoLayout(mover, plan, elsewhere)).toMatchObject({ secured: 0, toolCalls: 0, skipped: [expect.stringContaining('7777, 8888')], left: { nodes: undoNodes } });
+			controller.abort();
+			expect(await undoLayout(mover, plan, level)).toMatchObject({ secured: 0, toolCalls: 0, left: { nodes: undoNodes } });
+		});
+
 		it('leaves it where somebody else has put it before the next try', async () => {
 			const { mover, level, layout, nifi } = await setUp();
 			const second = level.nodes[1]!;
@@ -261,7 +302,7 @@ describe('applying a layout', () => {
 		const canvas = await now();
 		const undone = await undoLayout(mover, { nodes: result.undoNodes, connections: [], notes: result.undoNotes }, canvas);
 
-		expect(undone).toEqual({ restored: 3, alreadyBack: 0, toolCalls: 3, skipped: [gone], left: { nodes: [result.undoNodes[0]], connections: [], notes: [] } });
+		expect(undone).toEqual({ restored: 3, alreadyBack: 0, secured: 0, toolCalls: 3, skipped: [gone], left: { nodes: [result.undoNodes[0]], connections: [], notes: [] } });
 		expect(level.nodes.map(({ id }) => id)).toContain(gone);
 	});
 

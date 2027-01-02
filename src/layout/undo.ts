@@ -43,7 +43,16 @@ export interface UndoEntries {
 	readonly notes: readonly NoteUndoEntry[];
 }
 
-export interface UndoRecord extends UndoEntries {
+/** What an undo starts from. */
+export interface UndoPlan extends UndoEntries {
+	/**
+	 * Ids of what NiFi may still move by a request that got no clear answer, although it is in its old place now.
+	 * Without the list, nothing is known about the run, as after a crash: then it can be any of them.
+	 */
+	readonly unsettled?: readonly string[] | undefined;
+}
+
+export interface UndoRecord extends UndoPlan {
 	readonly previewId: string;
 	readonly groupId: string;
 	readonly nifiUrl: string;
@@ -166,6 +175,7 @@ const undoRecord: z.ZodType<UndoRecord> = z.object({
 	nodes: z.array(z.object({ nodeId: id, ...point, applied: place })),
 	connections: z.array(z.object({ connectionId: id, bends: z.array(place), labelIndex: z.number(), applied: z.array(place) })),
 	notes: z.array(z.object({ noteId: id, ...point, applied: place })),
+	unsettled: z.array(id).optional(),
 	createdAt: z.number(),
 });
 

@@ -374,6 +374,59 @@ describe.each([TARGETS.v1, TARGETS.v2])('layout on NiFi $name', target => {
 		expect(await canvasOf(http, id)).toEqual(before);
 	});
 
+	it('refuses a move that arrives only after the undo, whether a second try had made it or none', async () => {
+		const { http } = stage;
+		const { id, path } = await makeChain('Late');
+		const before = await canvasOf(http, id);
+		const proxy = await startBreakingProxy(resources, target);
+		const login = { nifi: `${proxy.url}/nifi` };
+		const [two, arrow] = [byName(before.nodes, 'Two').id, before.arrows[0]!.id];
+
+		for (const held of [two, arrow]) {
+			// The first try of each is held up, and the second one makes the move.
+			const first = await stage.preview(path, false, login);
+
+			proxy.holdBack(held, 1);
+			expect(await stage.apply(first.id, 'B', login)).toMatchObject({ isError: false });
+			expect(movedBetween(before, await canvasOf(http, id))).toContain(held);
+			expect(await stage.apply(first.id, 'original', login)).toMatchObject({ isError: false });
+			expect(await proxy.deliverLate()).toEqual([400]);
+			expect(await canvasOf(http, id)).toEqual(before);
+
+			// None of the tries gets through, and the undo finds the old place.
+			const second = await stage.preview(path, false, login);
+
+			proxy.holdBack(held);
+			expect(await stage.apply(second.id, 'B', login)).toMatchObject({ isError: true, text: expect.stringContaining('NiFi may have moved it all the same') });
+			proxy.holdBack(held, 0);
+			expect(await stage.apply(second.id, 'original', login)).toMatchObject({ isError: false, text: expect.stringMatching(/^For 1 component, .*refuses/m) });
+			expect(await proxy.deliverLate()).toEqual([400, 400, 400, 400]);
+			expect(await canvasOf(http, id)).toEqual(before);
+		}
+	});
+
+	it('keeps an uncertain move in the undo while nothing can rule it out, and takes it back when it arrives', async () => {
+		const { http } = stage;
+		const { id, path } = await makeChain('Very late');
+		const before = await canvasOf(http, id);
+		const proxy = await startBreakingProxy(resources, target);
+		const login = { nifi: `${proxy.url}/nifi` };
+		const two = byName(before.nodes, 'Two').id;
+		const preview = await stage.preview(path, false, login);
+
+		// The writes of the undo are held up as well.
+		proxy.holdBack(two);
+		expect(await stage.apply(preview.id, 'B', login)).toMatchObject({ isError: true });
+		expect(await stage.apply(preview.id, 'original', login)).toMatchObject({ isError: true, text: expect.stringMatching(/^- “Two”: it was in its old place, but NiFi may still/m) });
+		const [arrived, ...others] = await proxy.deliverLate();
+
+		expect(arrived).toBe(200);
+		expect(new Set(others)).toEqual(new Set([400]));
+		expect(movedBetween(before, await canvasOf(http, id))).toEqual([two]);
+		expect(await stage.apply(preview.id, 'original', login)).toMatchObject({ isError: false });
+		expect(await canvasOf(http, id)).toEqual(before);
+	});
+
 	it('applies only one of two previews of a group at the same time', async () => {
 		const { http } = stage;
 		const { id, path } = await makeChain('Competing');
