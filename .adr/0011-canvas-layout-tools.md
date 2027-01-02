@@ -62,6 +62,20 @@ safe because the goal is the same and the old place is checked. When that does n
 that NiFi may have moved the component, and leaves the undo record as it was before the first move. The rule is
 `isNoRefusal` in `src/nifi/writes.ts`. Other changes keep the narrower one of the analyzer, because they cannot all be read back.
 
+**A lost request can still arrive**, held up in a proxy or a cluster, even after an undo. NiFi 1.28 and 2.2 take a
+revision as the latest when its version fits **or** its client id is that of the latest change, whatever its version is.
+So each position request has a client id of its own, and any later change of the component makes NiFi refuse it. When no
+later change was made, the old request still fits. The undo record therefore names what is `unsettled`, and an undo that
+finds such a component in its old place writes it there again. It counts as back only when NiFi shows a newer revision.
+Otherwise it stays in the record, and the answer says that NiFi may still move it. A record without that list, as after a
+crash, counts as unsettled as a whole.
+
+- Only marking the entry and keeping it was the alternative. It would be honest, but every undo of an uncertain move would end without a
+  certain answer, although NiFi can give one.
+- This cannot help when NiFi restarts before the request arrives, because NiFi keeps revisions in memory only and counts from 0
+  again, or when the request arrives after the 24 hours of the record. Nor is a component covered that is uncertain and never undone.
+- Other tools still send the one client id of the process. They offer no undo.
+
 **One run at a time** changes a group. Apply and undo hold a lock per NiFi address and group
 id, from before the fingerprint is read until the run ends, so the second of two previews
 fails the fingerprint check. The lock is one of the process. Against other processes and people
@@ -75,7 +89,7 @@ expired or the server has restarted.
 
 - The record of everything the run is going to move is on disk **before the first move**. It is
   written to a file of its own, synced and renamed, so a crash leaves the whole record or none.
-  Without it nothing moves. After the run it is cut down to what moved, unless that is uncertain. If that
+  Without it nothing moves. After the run it is cut down to what moved, unless that is uncertain, and then says what is unsettled. If that
   write fails, the longer record stays, which an undo can use as well.
 - Each entry has the old place and the one the layout gives. An undo writes only what still
   is at the latter. What is in its old place already needs nothing, and anything else was

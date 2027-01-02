@@ -8,7 +8,7 @@ Branch `feat/canvas-layout-v1`, issue #7 (open), draft PR, not to be merged by a
 | 2. Branches, nested group, bounded loop, one level at a time | done, 16 FlowFiles back and 8 out on each, child groups placed along the flow |
 | 3. Background notes move with their processors, with live Qwen | done on both |
 | 4. One call of `move_components` for each component | done, counted in unit tests |
-| 5. Baseline, lint, types, credentials, lockfile | done. The unit suite passes on Windows: 1374 of 1374. The 13 failures of origin/main are fixed here |
+| 5. Baseline, lint, types, credentials, lockfile | done. The unit suite passes on Windows: 1393 of 1393. The 13 failures of origin/main are fixed here |
 
 Gates are in `GATES.md`, numbers and limits in `artifacts/manual-layout-evidence.md`.
 
@@ -50,8 +50,18 @@ No finding of that review is open.
 | 5122410139 (low) | What this user may modify but not view was offered as movable, and every apply stopped there | It is a fixed point, and named |
 | 5122410142 (low) | Labels and connections that have to stay were not named | The answer and the page name them |
 
-Still open: an uncertain move uses up its preview. And if NiFi only carries out a lost move after an undo has already found the
-component in its old place, that undo no longer covers it.
+Still open: an uncertain move uses up its preview.
+
+## Fixed after the third review of PR #8 (6590152839)
+
+| Finding | Problem | Now |
+|---|---|---|
+| `src/layout/apply.ts` (low) | An undo forgot a move that NiFi could still carry out | The undo writes the component in its old place again, which makes NiFi refuse the late move. Without a confirmation the entry stays, and the answer says so |
+| `src/nifi/positions.ts` (low) | NiFi took an outdated request, because all requests had the same client id | Each position request has its own |
+| found on the way | The same could happen after the program was killed in the middle of an apply | A record that does not say how the run ended counts as uncertain as a whole |
+
+Still open: NiFi forgets its revisions when it restarts, so a request that was held up through a restart can fit again. And nothing takes back
+a late move when nobody asks for the undo, or only after 24 hours.
 
 ## Fixed after the first review
 

@@ -95,6 +95,30 @@ Each fix began with tests that failed for the reason the review gives: 20 of 87 
 Not shown: permissions on a real NiFi, because the users of the test containers may do everything, and a real proxy or a NiFi that fails in
 this way by itself.
 
+### The two findings of the third review (6590152839), on `e44555c`
+
+First the rule itself was measured with direct REST on both versions, for processors, funnels, labels, both kinds of ports, process groups and
+connections. The result was the same for all seven on both:
+
+| Request | NiFi |
+|---|---|
+| Outdated version, client id of the latest change | **taken**, and the component moved |
+| The place it already has, latest version, a new client id | taken, and the version went up by one |
+| After that, the version from before with another client id | refused with 400, "not the most up-to-date revision" |
+
+The fake NiFi follows that rule now. With it, 13 new tests failed before the fix, each because the late request was taken, the undo
+promised too much, or nothing was written again.
+
+| Finding | Shown by, on both versions | Before |
+|---|---|---|
+| A late request after the undo found the old place | A proxy on this computer answers every try with 504 and keeps it. Undo, then the proxy sends the four tries on: 400 for each, and the canvas is exactly as before. For a processor and a connection | The first try was taken, with nothing left to undo |
+| A late request after a second try and an undo | The same with only the first try held up: 400 | Taken, because the client id was the same |
+| The undo cannot be sure | The proxy also keeps the writes of the undo. The undo is an error and says that NiFi may still move "Two". Then the first try arrives, is taken, and the next undo takes it back | The undo reported success |
+
+`test/mcp/stdio.test.ts` also kills the real program while a move is under way. That move is refused after the undo.
+
+Not shown: a request held up by a real proxy or in a NiFi cluster, and one that outlives a restart of NiFi, which forgets its revisions.
+
 What only the unit tests show, with a fake NiFi, because real NiFi cannot be made to do it on demand:
 
 - `test/mcp/stdio.test.ts` kills the real stdio program at the third of 5 moves, starts it again and undoes the run.
@@ -132,14 +156,14 @@ check, decision layer and change log. It is an internal call of the server: not 
 
 | Check | origin/main (50ecb03) | this branch |
 |---|---|---|
-| `pnpm test` | exit 1: 1110 passed, **13 failed** of 1123 | exit 0: **1374 passed, 0 failed, 0 skipped** |
+| `pnpm test` | exit 1: 1110 passed, **13 failed** of 1123 | exit 0: **1393 passed, 0 failed, 0 skipped** |
 | `pnpm lint` | | exit 0, lint rules as on origin/main |
 | `pnpm typecheck` | | exit 0 |
 | `pnpm install --frozen-lockfile` | | exit 0, already up to date |
-| `test/e2e/layout.test.ts` | | exit 0: 20 passed, 10 on each NiFi version |
+| `test/e2e/layout.test.ts` | | exit 0: 24 passed, 12 on each NiFi version |
 | `pnpm eval:notes` | | exit 0: 21 of 21 |
 
-All of this branch ran again after the fixes for the second review, and so did all 28 gates. The raw data in `layout-evidence` is from
+All of this branch ran again after the fixes for the third review, and so did all 30 gates. The raw data in `layout-evidence` is from
 `82e0116`. The comparison with the code before the fixes in section 4 is from the earlier run on `0eca20a`.
 
 ### The 13 failures on Windows

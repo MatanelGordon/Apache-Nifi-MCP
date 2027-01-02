@@ -43,12 +43,12 @@ ends with 0 when a filter matches nothing.
       EVIDENCE: 2027-01-02, exit 0, 6 passed
 
 - [x] The undo record is on disk before the first move, nothing moves without it, and no undo overwrites a later change
-      CHECK: out=$(pnpm exec vitest run test/mcp/layout-undo.test.ts 2>&1) && echo "$out" | grep -E "Tests +15 passed"
-      EVIDENCE: 2027-01-02, exit 0, 15 passed
+      CHECK: out=$(pnpm exec vitest run test/mcp/layout-undo.test.ts 2>&1) && echo "$out" | grep -E "Tests +22 passed"
+      EVIDENCE: 2027-01-02, exit 0, 22 passed
 
 - [x] An undo works after the stdio program ended or was killed in the middle of an apply, and the answer says when it will not
-      CHECK: out=$(pnpm exec vitest run test/mcp/stdio.test.ts -t "the undo of a layout" 2>&1) && echo "$out" | grep -E "Tests +3 passed"
-      EVIDENCE: 2027-01-02, exit 0, 3 passed
+      CHECK: out=$(pnpm exec vitest run test/mcp/stdio.test.ts -t "the undo of a layout" 2>&1) && echo "$out" | grep -E "Tests +4 passed"
+      EVIDENCE: 2027-01-02, exit 0, 4 passed
 
 - [x] One run at a time changes a group, and an HTTP session with a layout call in progress is never closed
       CHECK: out=$(pnpm exec vitest run test/mcp/layout-locks.test.ts test/mcp/layout-lifecycle.test.ts test/mcp/endpoint.test.ts -t "the lock of a canvas|two previews of a group|do not undo while|layout tool in progress" 2>&1) && echo "$out" | grep -E "Tests +8 passed"
@@ -85,12 +85,22 @@ ends with 0 when a filter matches nothing.
       EVIDENCE: 2027-01-02, exit 0, 2 passed. 5 parts moved on each version, 2 of them with a broken answer
 
 - [x] A move whose answer broke or got lost is never called unmoved, and stays in the undo until it is known where the component is
-      CHECK: out=$(pnpm exec vitest run test/layout/apply.test.ts test/mcp/layout-undo.test.ts test/tools/move-components.test.ts -t "answer is an error or gets lost|answered with an error|but answered" 2>&1) && echo "$out" | grep -E "Tests +18 passed"
-      EVIDENCE: 2027-01-02, exit 0, 18 passed
+      CHECK: out=$(pnpm exec vitest run test/layout/apply.test.ts test/mcp/layout-undo.test.ts test/tools/move-components.test.ts -t "answer is an error or gets lost|answered with an error|but answered" 2>&1) && echo "$out" | grep -E "Tests +21 passed"
+      EVIDENCE: 2027-01-02, exit 0, 21 passed
 
 - [x] What this user may not both view and modify is a fixed point, and components, connections and labels that stay are named
       CHECK: out=$(pnpm exec vitest run test/nifi/canvas.test.ts test/mcp/layout-tools.test.ts test/layout/fixed.test.ts -t "what may be moved|change but not read|preview of a canvas with components that cannot move" 2>&1) && echo "$out" | grep -E "Tests +11 passed"
       EVIDENCE: 2027-01-02, exit 0, 11 passed
+
+## Third review of PR #8
+
+- [x] On real NiFi, a move that arrives only after the undo is refused. While that is not sure, the undo keeps it, says so, and takes it back once it arrives
+      CHECK: out=$(pnpm test:e2e test/e2e/layout.test.ts -t "arrives only after the undo|nothing can rule it out" 2>&1) && echo "$out" | grep -E "Tests +4 passed"
+      EVIDENCE: 2027-01-02, exit 0, 4 passed. 400 for each late request on both versions, and 200 for the one that the undo could not rule out
+
+- [x] No position request is taken after a later change of the component, and an undo forgets an uncertain move only when NiFi confirms a newer revision, also after a kill
+      CHECK: out=$(pnpm exec vitest run test/tools/move-components.test.ts test/mcp/layout-undo.test.ts test/mcp/stdio.test.ts test/layout -t "reaches NiFi late|reaches NiFi only after|cannot arrive after|unsettled" 2>&1) && echo "$out" | grep -E "Tests +19 passed"
+      EVIDENCE: 2027-01-02, exit 0, 19 passed
 
 ## Model
 
@@ -101,8 +111,8 @@ ends with 0 when a filter matches nothing.
 ## Tool calls
 
 - [x] `move_components` itself runs once for each component with only that one in it, counted at the tool and not at the REST API
-      CHECK: out=$(pnpm exec vitest run test/layout/apply.test.ts test/mcp/layout-tools.test.ts 2>&1) && echo "$out" | grep -E "Tests +49 passed"
-      EVIDENCE: 2027-01-02, exit 0, 49 passed
+      CHECK: out=$(pnpm exec vitest run test/layout/apply.test.ts test/mcp/layout-tools.test.ts 2>&1) && echo "$out" | grep -E "Tests +52 passed"
+      EVIDENCE: 2027-01-02, exit 0, 52 passed
 
 ## Code
 
@@ -115,12 +125,12 @@ ends with 0 when a filter matches nothing.
       EVIDENCE: 2027-01-02, exit 0
 
 - [x] The whole unit suite passes on Windows, which the pre-push hook needs: none failed and none skipped
-      CHECK: rm -f node_modules/.unit.json; pnpm test --reporter=json --outputFile=node_modules/.unit.json >/dev/null 2>&1 && node -e 'const r=JSON.parse(require("fs").readFileSync("node_modules/.unit.json","utf8"));console.log(r.numPassedTests+" passed, "+r.numFailedTests+" failed, "+r.numPendingTests+" skipped");process.exit(r.numFailedTests||r.numPendingTests||r.numPassedTests<1374?1:0)'
-      EVIDENCE: 2027-01-02, exit 0. 1374 passed, 0 failed, 0 skipped
+      CHECK: rm -f node_modules/.unit.json; pnpm test --reporter=json --outputFile=node_modules/.unit.json >/dev/null 2>&1 && node -e 'const r=JSON.parse(require("fs").readFileSync("node_modules/.unit.json","utf8"));console.log(r.numPassedTests+" passed, "+r.numFailedTests+" failed, "+r.numPendingTests+" skipped");process.exit(r.numFailedTests||r.numPendingTests||r.numPassedTests<1393?1:0)'
+      EVIDENCE: 2027-01-02, exit 0. 1393 passed, 0 failed, 0 skipped
 
 - [x] The 13 tests that fail on Windows on origin/main (`artifacts/baseline-failures.txt`) pass here, and hooks, lint rules and the analyzer are as on origin/main
-      CHECK: git diff --quiet origin/main -- lefthook.yml .oxlintrc.json nifi-analyzer && test -z "$(git -C nifi-analyzer status --porcelain)" && out=$(pnpm exec vitest run test/mcp/stdio.test.ts test/server/program.test.ts test/tools/analysis.test.ts test/support/programs.test.ts test/support/tool-context.test.ts 2>&1) && echo "$out" | grep -E "Tests +29 passed"
-      EVIDENCE: 2027-01-02, exit 0, 29 passed
+      CHECK: git diff --quiet origin/main -- lefthook.yml .oxlintrc.json nifi-analyzer && test -z "$(git -C nifi-analyzer status --porcelain)" && out=$(pnpm exec vitest run test/mcp/stdio.test.ts test/server/program.test.ts test/tools/analysis.test.ts test/support/programs.test.ts test/support/tool-context.test.ts 2>&1) && echo "$out" | grep -E "Tests +30 passed"
+      EVIDENCE: 2027-01-02, exit 0, 30 passed
 
 - [x] The lockfile fits `package.json` with the pinned pnpm
       CHECK: test "$(pnpm --version)" = 10.34.10 && pnpm install --frozen-lockfile --lockfile-only
