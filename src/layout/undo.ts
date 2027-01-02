@@ -8,7 +8,7 @@
  * Files are kept for 24 hours and named by preview ID.
  */
 import { randomUUID } from 'node:crypto';
-import { closeSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, fsyncSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Point } from 'nifi-analyzer';
 import { z } from 'zod';
@@ -54,7 +54,14 @@ export interface UndoRecord extends UndoEntries {
 export const countEntries = ({ nodes, connections, notes }: UndoEntries): number => nodes.length + connections.length + notes.length;
 
 /** Where the records are. */
+export interface UndoFolder {
+	readonly dir: string;
+	/** False when it goes with the program, and every undo with it. */
+	readonly isLasting: boolean;
+}
+
 export interface UndoStore {
+	isLasting(): boolean;
 	/** Throws when the record is not safely on disk. One that was there before is then still whole. */
 	save(record: UndoRecord): void;
 	/** Null when there is none, or when it is too old or damaged. */
@@ -62,10 +69,11 @@ export interface UndoStore {
 	remove(previewId: string): void;
 }
 
-export const createUndoStore = (dir: string): UndoStore => ({
-	save: record => saveUndo(dir, record),
-	load: previewId => loadUndo(dir, previewId),
-	remove: previewId => deleteUndo(dir, previewId),
+export const createUndoStore = (folder: () => UndoFolder): UndoStore => ({
+	isLasting: () => folder().isLasting,
+	save: record => saveUndo(folder().dir, record),
+	load: previewId => loadUndo(folder().dir, previewId),
+	remove: previewId => deleteUndo(folder().dir, previewId),
 });
 
 function undoPath(dataDir: string, previewId: string): string {
@@ -97,6 +105,23 @@ export function saveUndo(dataDir: string, record: UndoRecord): void {
 	} catch (error) {
 		rmSync(unfinished, { force: true });
 		throw error;
+	}
+
+	removeExpired(dataDir);
+}
+
+const OWN_FILE = /^layout-undo-[\w-]+\.json(?:\.[\w-]+\.tmp)?$/;
+
+/** Nobody asks for most records again, and the folder may be one that is never cleared. */
+function removeExpired(dir: string): void {
+	try {
+		for (const name of readdirSync(dir).filter(file => OWN_FILE.test(file))) {
+			const file = path.join(dir, name);
+
+			if (Date.now() - statSync(file).mtimeMs > UNDO_TTL_MS) rmSync(file, { force: true });
+		}
+	} catch {
+		// Another process may have been faster. The next save tries again.
 	}
 }
 

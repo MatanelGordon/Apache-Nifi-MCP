@@ -78,6 +78,93 @@ describe('the program for AI clients that start one', () => {
 		expect(await call('nifi_layout_apply', { preview_id, option: 'original' })).toMatchObject({ isError: false });
 	});
 
+	describe('the undo of a layout', () => {
+		/** Starts the program without DATA_DIR, as most AI clients do. `state` stands for the folder of this user that lasts. */
+		async function setUpLayout() {
+			const nifi = await startFakeBuildingNiFi(resources);
+			const ids = addSampleFlow(nifi);
+			const [temp, state] = [resources.tempDir(), resources.tempDir()];
+			const start = async (env: Readonly<Record<string, string>> = {}) => {
+				const transport = new StdioClientTransport({
+					command: process.execPath,
+					args: ['--import', TSX_LOADER, path.join(PROJECT_ROOT, PROGRAM)],
+					env: { ...FROM_SOURCE, VLLM_URL: 'http://127.0.0.1:9/v1', TMPDIR: temp, TEMP: temp, LOCALAPPDATA: state, XDG_STATE_HOME: state, ...env },
+					stderr: 'pipe',
+				});
+				const { client } = await connectWith(resources, transport);
+				const call = async (name: string, input: object) => {
+					const { content, isError = false } = await client.callTool({ name, arguments: { nifi: nifi.url, ...input } });
+
+					return { text: (content as readonly { readonly text: string }[])[0]!.text, isError };
+				};
+
+				return {
+					kill: () => process.kill(transport.pid!, 'SIGKILL'), close: () => client.close(),
+					preview: async () => /^preview_id: (\S+)$/m.exec((await call('nifi_layout_preview', { group: 'Deliver', classify_notes: false })).text)?.[1] ?? '',
+					apply: (preview_id: string, option: string) => call('nifi_layout_apply', { preview_id, option }),
+				};
+			};
+			const places = () => [ids.slowId, ids.auditId].map(id => nifi.flow.processors.get(id)!).map(({ x, y }) => ({ x, y }));
+
+			return { nifi, start, places, state };
+		}
+
+		it('still works after the program ended and started again', async () => {
+			const { start, places, state } = await setUpLayout();
+			const before = places();
+			const first = await start();
+			const id = await first.preview();
+			const applied = await first.apply(id, 'B');
+
+			expect(applied).toMatchObject({ isError: false, text: expect.stringContaining('To undo within 24 hours: ') });
+			expect(places()).not.toEqual(before);
+			await first.close();
+			const second = await start();
+
+			expect(await second.apply(id, 'original')).toMatchObject({ isError: false });
+			expect(places()).toEqual(before);
+
+			expect(isPrivate(path.join(state, 'nifi-mcp'))).toBe(true);
+		});
+
+		it('takes back a run that a kill of the program cut short', async () => {
+			const { nifi, start, places } = await setUpLayout();
+			const before = places();
+			const first = await start();
+			const id = await first.preview();
+
+			nifi.fail({ method: 'PUT', path: /./, delayMs: 200 });
+			const answer = first.apply(id, 'B').catch((error: unknown) => error);
+
+			await vi.waitFor(() => expect(nifi.changes).toHaveLength(3), { timeout: 20_000 });
+			first.kill();
+			await answer;
+			nifi.recover();
+			// The last request may still be on its way in NiFi.
+			await new Promise(resolve => { setTimeout(resolve, 500); });
+			expect(nifi.changes.length).toBeLessThan(5);
+			expect(places()).not.toEqual(before);
+			const second = await start();
+
+			expect(await second.apply(id, 'original')).toMatchObject({ isError: false });
+			expect(places()).toEqual(before);
+		});
+
+		it('ends with the program when nothing of this user can be written, and the answer says so', async () => {
+			const { start, state } = await setUpLayout();
+			const file = path.join(state, 'a-file');
+
+			writeFileSync(file, '');
+			const program = await start({ LOCALAPPDATA: file, XDG_STATE_HOME: file });
+			const id = await program.preview();
+			const applied = await program.apply(id, 'B');
+
+			expect(applied).toMatchObject({ isError: false, text: expect.stringMatching(/only until NiFi MCP ends.*DATA_DIR/) });
+			expect(applied.text).not.toContain('undo within 24 hours');
+			expect(await program.apply(id, 'original')).toMatchObject({ isError: false });
+		});
+	});
+
 	it('starts with profiles without an HTTP token or a warning', async () => {
 		const NIFI_PROFILES_FILE = path.join(resources.tempDir(), 'profiles.json');
 		const prod = { url: 'https://nifi:8443', username: 'operator', passwordEnv: 'TEST_PASSWORD' };

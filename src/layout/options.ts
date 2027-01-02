@@ -166,18 +166,20 @@ function formatMetricsLine(label: string, m: LayoutMetrics, recommended: boolean
 	return `${label}: ${parts.join(', ')}${recommended ? '. Recommended ★' : '.'}`;
 }
 
-/** Format the undo record for the AI client. */
+/** What an apply did and how to take it back, for the AI client. */
 export function formatApplySummary(
 	moved: number,
 	toolCalls: number,
 	previewId: string,
 	optionLetter: string,
 	levelName: string,
+	isUndoLasting: boolean,
 ): string {
 	const lines: string[] = [
 		`Applied option ${optionLetter} to "${levelName}". Moved ${moved} components.`,
 		formatToolCalls(toolCalls),
-		`To undo: call nifi_layout_apply with option "original" and preview_id ${previewId}`,
+		`To undo${isUndoLasting ? ' within 24 hours' : ''}: call nifi_layout_apply with option "original" and preview_id ${previewId}`,
+		...isUndoLasting ? [] : ['This undo works only until NiFi MCP ends: it found no folder of this user that it can write to. To keep undos for 24 hours, set DATA_DIR to one.'],
 	];
 
 	return lines.join('\n');

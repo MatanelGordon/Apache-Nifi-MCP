@@ -2,7 +2,7 @@
  * Unit tests for layout modules: geometry, metrics, notes classifier, undo, preview page.
  * These cover the regressions and correctness gaps identified in the review.
  */
-import { writeFileSync, rmSync, mkdtempSync, existsSync, readdirSync } from 'node:fs';
+import { writeFileSync, rmSync, mkdtempSync, existsSync, readdirSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -551,6 +551,20 @@ describe('undo', () => {
 		expect(() => saveUndo(tmpDir, broken)).toThrow('ENOSPC');
 		expect(readdirSync(tmpDir)).toEqual(['layout-undo-abc123.json']);
 		expect(loadUndo(tmpDir, 'abc123')).toEqual(record);
+	});
+
+	it('clears away records that are too old, also half-written ones, when it saves, and nothing else', () => {
+		const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
+		const files = ['layout-undo-0ld.json', 'layout-undo-0ld.json.1234.tmp', 'layout-undo-new.json', 'other.json', 'my-layout-undo-x.json'];
+
+		for (const name of files) {
+			writeFileSync(join(tmpDir, name), '{}', 'utf8');
+
+			if (name !== 'layout-undo-new.json') utimesSync(join(tmpDir, name), old, old);
+		}
+
+		saveUndo(tmpDir, record);
+		expect(readdirSync(tmpDir).sort()).toEqual(['layout-undo-abc123.json', 'layout-undo-new.json', 'my-layout-undo-x.json', 'other.json']);
 	});
 
 	it('deletes the file', () => {

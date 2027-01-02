@@ -269,7 +269,7 @@ async function applyPreview(services: Services, mover: Mover, { id, result }: La
 
 			if (countEntries({ nodes, connections, notes }) < countEntries(planned)) shorten(services, record, { nodes, connections, notes }, mask);
 
-			const summary = formatApplySummary(applied.movedNodes + applied.movedConnections + applied.movedNotes, applied.toolCalls, id, chosen.letter, level.name);
+			const summary = formatApplySummary(applied.movedNodes + applied.movedConnections + applied.movedNotes, applied.toolCalls, id, chosen.letter, level.name, undo.isLasting());
 
 			if (!stop) return text(withChanges(summary, changes.lines()));
 

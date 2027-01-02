@@ -1,7 +1,7 @@
 import { createJobManager, createLlmDoc, type JobManager } from 'nifi-analyzer';
 import { createLlm, type Llm } from '../agent/llm.js';
 import type { McpConfig } from '../config.js';
-import { createUndoStore, type UndoStore } from '../layout/undo.js';
+import { createUndoStore, type UndoFolder, type UndoStore } from '../layout/undo.js';
 import { createConnectionCache, type ConnectionCache } from './connections.js';
 import { createLayoutLocks, type LayoutLocks } from './layout-locks.js';
 import { createPreviews, type Previews } from './layout-previews.js';
@@ -28,7 +28,12 @@ export interface Services {
 	close(): void;
 }
 
-export function createServices(config: McpConfig, { servesPreviewPages }: Pick<Services, 'servesPreviewPages'>): Services {
+export interface ServicesOptions extends Pick<Services, 'servesPreviewPages'> {
+	/** Where the undo of a layout is kept. The data folder when left out, which then has to last. */
+	readonly undoFolder?: () => UndoFolder;
+}
+
+export function createServices(config: McpConfig, { servesPreviewPages, undoFolder = () => ({ dir: config.dataDir, isLasting: true }) }: ServicesOptions): Services {
 	const connections = createConnectionCache(config.nifi);
 	const plans = createPlans(config.mcp.planTtlMs, config.mcp.plansPerUser);
 	const previewHtmlCache = new Map<string, string>();
@@ -42,7 +47,7 @@ export function createServices(config: McpConfig, { servesPreviewPages }: Pick<S
 		previews,
 		previewHtmlCache,
 		servesPreviewPages,
-		undo: createUndoStore(config.dataDir),
+		undo: createUndoStore(undoFolder),
 		layoutLocks: createLayoutLocks(),
 		jobs,
 		// oxlint-disable-next-line typescript/unbound-method -- The analyzer read method closes over file paths and never reads this.

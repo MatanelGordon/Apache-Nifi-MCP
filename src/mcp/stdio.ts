@@ -12,17 +12,19 @@ import { describeError } from 'nifi-analyzer';
 import { loadConfig, type McpConfig } from '../config.js';
 import { createMcpServer } from './server.js';
 import { createServices } from './services.js';
+import { lastingUndoFolder } from './undo-folder.js';
 
 /**
  * An AI client may start this anywhere, even where nothing can be written, and may start it more
  * than once. Without DATA_DIR each process gets a folder of its own that only this user can open
  * (mkdtemp makes it so), so that one does not remove the analyses of another at its start, nor
- * reads a guide that someone else put there. It goes when the process ends.
+ * reads a guide that someone else put there. It goes when the process ends. Only the undo of a layout
+ * has to outlive it, so that is kept elsewhere (see `undo-folder.ts`).
  */
-async function dataDir(): Promise<string> {
-	const given = process.env.DATA_DIR?.trim();
+const givenDataDir = process.env.DATA_DIR?.trim();
 
-	if (given) return given;
+async function dataDir(): Promise<string> {
+	if (givenDataDir) return givenDataDir;
 
 	const own = await mkdtemp(path.join(tmpdir(), 'nifi-mcp-'));
 
@@ -40,7 +42,8 @@ async function settings(): Promise<McpConfig> {
 	}
 }
 
-const services = createServices(await settings(), { servesPreviewPages: false });
+const config = await settings();
+const services = createServices(config, { servesPreviewPages: false, ...!givenDataDir && { undoFolder: lastingUndoFolder(config.dataDir) } });
 const transport = new StdioServerTransport();
 
 transport.onclose = () => {

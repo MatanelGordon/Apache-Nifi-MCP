@@ -41,7 +41,7 @@ function setUp(env: NodeJS.ProcessEnv = {}) {
 		jobs: {} as JobManager, schemaDoc: async () => '', llm: { address: 'http://model/v1', chat, json: vi.fn<Llm['json']>(), decide }, close: () => {},
 		plans: { save: () => { throw new Error('unexpected'); }, check: () => null, take: () => { throw new Error('unexpected'); }, close: () => {} },
 		previews: { save: () => '', get: () => null, claim: () => false, release: () => {}, close: () => {} },
-		previewHtmlCache: new Map(), servesPreviewPages: false, undo: { save: () => {}, load: () => null, remove: () => {} },
+		previewHtmlCache: new Map(), servesPreviewPages: false, undo: { isLasting: () => true, save: () => {}, load: () => null, remove: () => {} },
 		layoutLocks: { run: (_url, _group, _signal, work) => work() },
 	};
 	const sendNotification = vi.fn<Parameters<typeof answerCall>[2]['sendNotification']>().mockImplementation(async () => {});
