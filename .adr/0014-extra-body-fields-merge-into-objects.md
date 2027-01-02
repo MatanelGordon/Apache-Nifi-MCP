@@ -39,6 +39,9 @@ So `VLLM_EXTRA_BODY={"a":{"c":2}}` and a body with `{"a":{"b":1}}` give `{"a":{"
 
 - All merging is `mergeBody` in `src/agent/merge-body.ts`. It writes to neither input and copies keys
   as keys, so `__proto__` from JSON text reaches no prototype.
+- The layers are merged one after another, from the lowest. Merging is not associative: with the two
+  settings merged first, a `null` for `a` in `VLLM_EXTRA_BODY` would be lost under an object for `a`
+  in `MCP_DECISION_REQUEST_BODY`, and a default inside `a` would stay.
 - The server's own fields stay protected. The names ADR-0013 refuses are refused at start, and at the
   top level only: `{"a":{"model":"x"}}` is a field of the operator's object. The messages and the tools
   with their schemas are arrays, so nothing is merged into them.

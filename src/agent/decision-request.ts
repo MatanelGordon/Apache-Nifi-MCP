@@ -99,8 +99,11 @@ const RAN_OUT = /could not finish the message because max_tokens/i;
 /** The fields whose value of ours was given up so far. `max_tokens` is not left out but sent as `max_completion_tokens`, as OpenAI wants it. */
 type GivenUp = ReadonlySet<Field>;
 
+/** What the operator set, lowest first: VLLM_EXTRA_BODY, then MCP_DECISION_REQUEST_BODY. */
+type Fixed = readonly [extraBody: Readonly<Record<string, unknown>>, decisionBody: Readonly<Record<string, unknown>>];
+
 /** Gives up the field that the refusal is about, or null when none is left. So there are four changes at most. */
-function giveUp(givenUp: GivenUp, fixed: Readonly<Record<string, unknown>>, { text, param }: { readonly text: string; readonly param: string | undefined }): GivenUp | null {
+function giveUp(givenUp: GivenUp, fixed: Fixed, { text, param }: { readonly text: string; readonly param: string | undefined }): GivenUp | null {
 	const now = fieldsFor(givenUp, 0, fixed);
 	// Only what changes the request: not a field whose value of ours those of the operator cover.
 	const left = LEAST_COMMON_FIRST.filter(field => !givenUp.has(field) && !isDeepStrictEqual(fieldsFor(new Set([...givenUp, field]), 0, fixed), now));
@@ -112,22 +115,26 @@ function giveUp(givenUp: GivenUp, fixed: Readonly<Record<string, unknown>>, { te
 	return field ? new Set([...givenUp, field]) : null;
 }
 
-function fieldsFor(givenUp: ReadonlySet<string>, maxTokens: number, fixed: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
+function fieldsFor(givenUp: ReadonlySet<string>, maxTokens: number, [extraBody, decisionBody]: Fixed): Readonly<Record<string, unknown>> {
 	const own = Object.entries(FIELDS).filter(([field]) => !givenUp.has(field));
+	const ours = { [givenUp.has('max_tokens') ? 'max_completion_tokens' : 'max_tokens']: maxTokens, ...Object.fromEntries(own) };
 
 	// The operator's fields go on top, and are never given up: also not those inside an object of ours.
-	return mergeBody({ [givenUp.has('max_tokens') ? 'max_completion_tokens' : 'max_tokens']: maxTokens, ...Object.fromEntries(own) }, fixed);
+	// One layer after the other: joined first, a `null` in the lower one would be lost under an object in
+	// the upper one, and our value would stay (ADR-0014).
+	return mergeBody(mergeBody(ours, extraBody), decisionBody);
 }
 
 /** Asks with `post`. One of these belongs to one model on one server, and remembers what that takes. */
-export function createDecisionRequest(settings: DecisionRequestSettings, post: (fields: Readonly<Record<string, unknown>>, prompt: string, signal: AbortSignal) => Promise<Posted>) {
+export function createDecisionRequest(settings: DecisionRequestSettings, post: (fields: Readonly<Record<string, unknown>>, prompt: string, signal: AbortSignal) => Promise<Posted>, extraBody: Readonly<Record<string, unknown>> = {}) {
+	const fixed: Fixed = [extraBody, settings.body];
 	const rooms = [...FIRST_TRIES.filter(room => room < settings.maxTokens), settings.maxTokens];
 	let known: GivenUp = new Set();
 	let logged = '';
 
 	async function askOnce(prompt: string, room: number, signal: AbortSignal) {
 		for (let givenUp = known; ;) {
-			const fields = fieldsFor(givenUp, room, settings.body);
+			const fields = fieldsFor(givenUp, room, fixed);
 			const posted = await post(fields, prompt, signal);
 			const ranOut = posted.kind === 'refused' && RAN_OUT.test(posted.text);
 
@@ -143,7 +150,7 @@ export function createDecisionRequest(settings: DecisionRequestSettings, post: (
 				return { names, ...(posted.kind === 'answer' ? posted : { content: '', isCut: true, tokens: undefined }) };
 			}
 
-			const next = giveUp(givenUp, settings.body, posted);
+			const next = giveUp(givenUp, fixed, posted);
 
 			if (!next) throw posted.error;
 

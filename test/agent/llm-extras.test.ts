@@ -140,6 +140,38 @@ describe('additions of the operator', () => {
 		expect(sent(vllm.calls[0]).chat_template_kwargs).toEqual(value);
 	});
 
+	const OBJECT_OF_DECISIONS = { chat_template_kwargs: { thinking: false }, provider: { limits: { seconds: 2 } } };
+
+	it.each<[string, unknown]>([['null', null], ['an empty array', []], ['a text', 'off'], ['false', false], ['zero', 0]])(
+		'do not bring back a default that VLLM_EXTRA_BODY replaced with %s, under an object of MCP_DECISION_REQUEST_BODY', async (_name, value) => {
+			vi.spyOn(console, 'error').mockImplementation(() => {});
+			const { vllm, llm } = await setUp({
+				model: 'm',
+				extraBody: { chat_template_kwargs: value, provider: { limits: { tokens: 5 } } },
+				decisions: { maxTokens: 16, body: OBJECT_OF_DECISIONS },
+			});
+
+			vllm.script({ text: 'Y' });
+			await llm.decide('Is it?', NEVER);
+			expect(sent(vllm.calls[0]).chat_template_kwargs).toEqual({ thinking: false });
+			expect(sent(vllm.calls[0]).provider).toEqual({ limits: { tokens: 5, seconds: 2 } });
+		},
+	);
+
+	it('give up the other defaults, and not one that is already replaced, when the server refuses such a question', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const { vllm, llm } = await setUp({ model: 'm', extraBody: { chat_template_kwargs: null }, decisions: { maxTokens: 16, body: OBJECT_OF_DECISIONS } });
+
+		vllm.fail({ status: 400, body: { error: { message: 'Unknown field chat_template_kwargs' } }, times: 2 });
+		vllm.script({ text: 'N' });
+		expect((await llm.decide('Is it?', NEVER)).yes).toBe(false);
+
+		const bodies = vllm.calls.map(call => sent(call));
+
+		expect(bodies.map(body => body.chat_template_kwargs)).toEqual([{ thinking: false }, { thinking: false }, { thinking: false }]);
+		expect(bodies.map(body => [Object.hasOwn(body, 'reasoning_effort'), Object.hasOwn(body, 'temperature')])).toEqual([[true, true], [false, true], [false, false]]);
+	});
+
 	it('carry nothing from one request to the next', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => {});
 		const extraBody = { chat_template_kwargs: { tag: 'x' }, list: [{ n: 1 }] };

@@ -26,3 +26,6 @@ Server-owned fields stay protected. Validation and redaction stay as they are.
 - [x] The analyzer submodule is untouched.
       CHECK: git diff --quiet origin/main -- nifi-analyzer .gitmodules && git -C nifi-analyzer diff --quiet HEAD
       EVIDENCE: 2027-01-02, passed, submodule at 8cb1bef.
+- [x] Review of PR #10: a non-object of `VLLM_EXTRA_BODY` stays in place of a default, also under an object of `MCP_DECISION_REQUEST_BODY`, and when a question is refused.
+      CHECK: pnpm exec vitest run test/agent/llm-extras.test.ts
+      EVIDENCE: 2027-01-02, 30 tests passed; the 6 new ones failed before the fix. The built server against a fake model server sent `{"thinking":false}` for `null`, `[]`, `"off"`, `false` and `0`. Whole suite: 1270 tests in 56 files passed.

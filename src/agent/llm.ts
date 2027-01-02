@@ -273,10 +273,8 @@ export function createLlm(options: LlmOptions): Llm {
 		}
 	}
 
-	const asked = options.decisions ?? DEFAULT_DECISION_REQUEST;
-	// As fields of the operator, the decision layer neither replaces them with its own nor gives them up.
-	const decisions = { ...asked, body: mergeBody(extraBody, asked.body) };
-	const askYesNo = createDecisionRequest(decisions, askOnce);
+	// With the extra body as fields of the operator, the decision layer neither replaces them with its own nor gives them up.
+	const askYesNo = createDecisionRequest(options.decisions ?? DEFAULT_DECISION_REQUEST, askOnce, extraBody);
 
 	return {
 		address,
