@@ -67,6 +67,10 @@ export interface FakeBuildingNiFi extends FakeNiFi {
 	readonly editInBetween: (id: string, times?: number) => void;
 	/** NiFi carries out the next changes of the place of this component, but this status comes back. */
 	readonly breakAnswers: (id: string, status: number, times?: number) => void;
+	/** The next changes of the place of this component get a 504, and wait somewhere on the way to NiFi until `deliverLate`. */
+	readonly holdBack: (id: string, times?: number) => void;
+	/** What was held back reaches NiFi now, in the order it was sent. Nobody waits for the answers any more. */
+	readonly deliverLate: () => readonly ('taken' | 'refused')[];
 }
 
 export async function startFakeBuildingNiFi(resources: Resources, { major = 2, validatingMs = 0 }: { readonly major?: 1 | 2; readonly validatingMs?: number } = {}): Promise<FakeBuildingNiFi> {
@@ -89,6 +93,10 @@ function createBuilding(major: 1 | 2, version: string, validatingMs: number) {
 	const values = new Map<string, Readonly<Record<string, string | null>>>();
 	const interruptions = new Map<string, number>();
 	const broken = new Map<string, { readonly status: number; readonly left: number }>();
+	/** Who made the latest change of a place, and the revision it led to. */
+	const writers = new Map<string, { readonly clientId: string; readonly revision: number }>();
+	const holding = new Map<string, number>();
+	let late: readonly (() => void)[] = [];
 
 	const controls = (flow: FakeFlow) => ({
 		addLabel(label: Partial<FakeLabel> & { readonly text: string }): FakeLabel {
@@ -104,6 +112,25 @@ function createBuilding(major: 1 | 2, version: string, validatingMs: number) {
 		serviceValues: (id: string) => values.get(id) ?? {},
 		editInBetween: (id: string, times = 1) => void interruptions.set(id, times),
 		breakAnswers: (id: string, status: number, times = 1) => void broken.set(id, { status, left: times }),
+		holdBack: (id: string, times = Infinity) => void holding.set(id, times),
+		deliverLate(): readonly ('taken' | 'refused')[] {
+			const arriving = late;
+
+			late = [];
+			holding.clear();
+
+			return arriving.map(arrive => {
+				try {
+					arrive();
+
+					return 'taken';
+				} catch (error) {
+					if (!(error instanceof HttpReply)) throw error;
+
+					return 'refused';
+				}
+			});
+		},
 	});
 
 	const routes: RouteSet = (nifi: FakeNiFi): readonly ExtraRoute[] => {
@@ -162,16 +189,38 @@ function createBuilding(major: 1 | 2, version: string, validatingMs: number) {
 			};
 		}
 
-		/** NiFi takes a change only with the latest revision. Somebody else may just have raised it. */
+		/**
+		 * NiFi takes a change only with the latest revision. Somebody else may just have raised it. The latest is the one
+		 * with that version, or with the client id of the latest change, whatever its version is (`Revision.equals`).
+		 */
 		function checkRevision(request: FakeRequest, item: { readonly id: string; readonly revision: number }, raise: () => void): void {
 			const left = interruptions.get(item.id) ?? 0;
 
 			if (left > 0) {
 				interruptions.set(item.id, left - 1);
 				raise();
-			} else if (at(request.body, 'revision', 'version') === item.revision) { return; }
+			} else if (at(request.body, 'revision', 'version') === item.revision || isLatestWriter(request, item)) { return; }
 
 			throw new HttpReply(400, `[${String(at(request.body, 'revision', 'version'))}, ${textAt(request.body, 'revision', 'clientId')}, ${item.id}] is not the most up-to-date revision. This component appears to have been modified`);
+		}
+
+		function isLatestWriter(request: FakeRequest, { id, revision }: { readonly id: string; readonly revision: number }): boolean {
+			const writer = writers.get(id);
+
+			return writer?.revision === revision && writer.clientId !== '' && writer.clientId === textAt(request.body, 'revision', 'clientId');
+		}
+
+		const remember = (request: FakeRequest, id: string, revision: number): void => void writers.set(id, { clientId: textAt(request.body, 'revision', 'clientId') ?? '', revision });
+
+		/** Carries out a move, or keeps it for later. */
+		function arrive(id: string, carryOut: () => void): void {
+			const left = holding.get(id) ?? 0;
+
+			if (left === 0) return carryOut();
+
+			holding.set(id, left - 1);
+			late = [...late, carryOut];
+			throw new HttpReply(504, 'NiFi did not answer the proxy in time.');
 		}
 
 		/** After the change has been made. */
@@ -186,11 +235,14 @@ function createBuilding(major: 1 | 2, version: string, validatingMs: number) {
 
 		/** Anything with a place, in whichever map it is. */
 		function place(request: FakeRequest, map: Map<string, Point & { readonly id: string; readonly revision: number }>, id: string): void {
-			const item = flow.find(map, id, 'component');
+			arrive(id, () => {
+				const item = flow.find(map, id, 'component');
 
-			checkRevision(request, item, () => { map.set(id, { ...item, revision: item.revision + 1 }); });
-			map.set(id, { ...item, x: Number(at(request.body, 'component', 'position', 'x')), y: Number(at(request.body, 'component', 'position', 'y')), revision: item.revision + 1 });
-			checkAnswer(id);
+				checkRevision(request, item, () => { map.set(id, { ...item, revision: item.revision + 1 }); });
+				map.set(id, { ...item, x: Number(at(request.body, 'component', 'position', 'x')), y: Number(at(request.body, 'component', 'position', 'y')), revision: item.revision + 1 });
+				remember(request, id, item.revision + 1);
+				checkAnswer(id);
+			});
 		}
 
 		const placed = ({ id, x, y, revision }: Point & { readonly id: string; readonly revision: number }): object => ({ id, revision: { version: revision }, position: { x, y }, permissions: { canRead: true, canWrite: true } });
@@ -319,16 +371,19 @@ function createBuilding(major: 1 | 2, version: string, validatingMs: number) {
 			{
 				method: 'PUT', path: /^\/connections\/([^/]+)$/,
 				reply(request, id = '') {
-					const connection = flow.find(flow.connections, id, 'connection');
+					arrive(id, () => {
+						const connection = flow.find(flow.connections, id, 'connection');
 
-					checkRevision(request, connection, () => void flow.connections.set(id, { ...connection, revision: connection.revision + 1 }));
-					// Left out, NiFi keeps the bends as they are.
-					const wanted = at(request.body, 'component', 'bends') as readonly Point[] | undefined;
+						checkRevision(request, connection, () => void flow.connections.set(id, { ...connection, revision: connection.revision + 1 }));
+						// Left out, NiFi keeps the bends as they are.
+						const wanted = at(request.body, 'component', 'bends') as readonly Point[] | undefined;
 
-					if (wanted) bends.set(id, wanted);
+						if (wanted) bends.set(id, wanted);
 
-					flow.connections.set(id, { ...connection, revision: connection.revision + 1 });
-					checkAnswer(id);
+						flow.connections.set(id, { ...connection, revision: connection.revision + 1 });
+						remember(request, id, connection.revision + 1);
+						checkAnswer(id);
+					});
 
 					return json(bendable(id));
 				},

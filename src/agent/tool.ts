@@ -21,7 +21,7 @@ export interface ToolContext {
 	readonly changes: ChangeLog;
 	/** Aborted when the call is cancelled or takes too long. */
 	readonly signal: AbortSignal;
-	/** Set by the server itself, never by a model: where each of these components has to be (or its bends) right before `move_components` changes it. */
+	/** Set by the server itself, never by a model: where each of these components has to be (or its bends) right before `move_components` changes it. What already is where it has to go is then written again, which outdates every request sent before. */
 	readonly expectedPlaces?: ReadonlyMap<string, Point | readonly Point[]>;
 	/** In case NiFi repeats a secret in a reply or an error. */
 	readonly mask?: (message: string) => string;

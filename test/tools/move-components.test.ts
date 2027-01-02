@@ -235,6 +235,66 @@ describe('moving one component', () => {
 	});
 });
 
+describe('a move that reaches NiFi late', () => {
+	const ROW = [['a component', 'slowId'], ['a connection', 'toSlowId']] as const;
+	/** The same edit for both, with a place or bends at that height. */
+	const mover = ({ context, ids }: Awaited<ReturnType<typeof setUp>>, which: 'slowId' | 'toSlowId') => (y: number, expected?: number) => which === 'slowId'
+		? moveComponent(context.client, { kind: 'PROCESSOR', id: ids.slowId }, { x: 0, y }, expected === undefined ? undefined : { x: 0, y: expected })
+		: bendConnection(context.client, ids.toSlowId, [{ x: 0, y }], expected === undefined ? undefined : [{ x: 0, y: expected }]);
+	const heightOf = ({ nifi, ids }: Awaited<ReturnType<typeof setUp>>, which: 'slowId' | 'toSlowId') => which === 'slowId' ? nifi.flow.processors.get(ids.slowId)!.y : nifi.bendsOf(ids.toSlowId)[0]?.y;
+
+	it.each(ROW)('is refused once any later move of %s was made', async (_, which) => {
+		const all = await setUp();
+		const move = mover(all, which);
+
+		await move(10);
+		all.nifi.holdBack(all.ids[which], 1);
+		await expect(move(20)).rejects.toThrow();
+		await move(20);
+		await move(10);
+		expect(all.nifi.deliverLate()).toEqual(['refused']);
+		expect(heightOf(all, which)).toBe(10);
+	});
+
+	it.each(ROW)('is refused once %s was written again where it is, which only happens when the caller expects it there', async (_, which) => {
+		const all = await setUp();
+		const move = mover(all, which);
+
+		await move(10);
+		all.nifi.holdBack(all.ids[which], 2);
+		await expect(move(20)).rejects.toThrow();
+		await expect(move(20)).rejects.toThrow();
+		const sent = all.nifi.changes.length;
+
+		expect(await move(10)).toMatchObject({ changed: false });
+		expect(all.nifi.changes).toHaveLength(sent);
+		expect(await move(10, 10)).toMatchObject({ changed: false });
+		expect(all.nifi.changes).toHaveLength(sent + 1);
+		expect(all.nifi.deliverLate()).toEqual(['refused', 'refused']);
+		expect(heightOf(all, which)).toBe(10);
+	});
+
+	it('stays uncertain when what NiFi shows afterwards is no component', async () => {
+		const { nifi, ids, context } = await setUp();
+		const { client } = context;
+		const get = async <T>(path: string): Promise<T> => nifi.changes.length > 0 ? null as T : client.get<T>(path);
+
+		await expect(moveComponent({ ...client, get }, { kind: 'PROCESSOR', id: ids.slowId }, { x: 9, y: 9 })).rejects.toThrow(/^NiFi accepted the change\. Where it is now could not be read/);
+	});
+
+	it.each(ROW)('is not called refused when writing %s again got no answer and left no trace', async (_, which) => {
+		const all = await setUp();
+		const move = mover(all, which);
+
+		await move(10);
+		all.nifi.holdBack(all.ids[which], 1);
+		await expect(move(10, 10)).rejects.toThrow(/did not answer/);
+		// This time NiFi does it, and only the answer breaks. Its revision tells.
+		all.nifi.breakAnswers(all.ids[which], 503);
+		expect(await move(10, 10)).toMatchObject({ changed: false });
+	});
+});
+
 describe('what a request lets the model move', () => {
 	const call = (args: object): ToolCall => ({ id: 'c', type: 'function', function: { name: 'move_components', arguments: JSON.stringify(args) } });
 	const ask = async (request: string, args: object) => {
