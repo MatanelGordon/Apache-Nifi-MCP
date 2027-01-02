@@ -13,7 +13,7 @@ import { TARGETS } from '../../nifi-analyzer/test/e2e/seed.js';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
 import type { ScriptedCall } from '../support/fake-vllm.js';
 import {
-	addLabel, byName, canvasOf, checkValid, contains, countsOf, gapBetween, limitQueues, movedBetween, openLayoutStage, overlapping, provenanceOf,
+	addLabel, addRemoteGroup, byName, canvasOf, checkValid, contains, countsOf, dragProcessor, gapBetween, limitQueues, movedBetween, openLayoutStage, overlapping, provenanceOf,
 	type Canvas, type LayoutStage,
 } from './layout-stage.js';
 import { removeOwnGroup } from './stage.js';
@@ -266,6 +266,80 @@ describe.each([TARGETS.v1, TARGETS.v2])('layout on NiFi $name', target => {
 		expect(overlapping([label(after, 'text'), ...after.nodes])).toEqual([]);
 		expect(shift(label(before, 'text'), label(after, 'text'))).not.toEqual({ dx: 0, dy: 0 });
 		expect(label(after, 'unclear')).toEqual(label(before, 'unclear'));
+	});
+
+	/** One -> Two -> Three on top of each other, and the arrow from One to Two has bends already. */
+	const makeChain = async (name: string) => {
+		const { http, build } = stage;
+		const group = await makeGroup(name);
+		const bends = [{ x: 700, y: 820 }, { x: 760, y: 900 }];
+
+		await build([
+			create(group.path, 'GenerateFlowFile', 'One', { position: { x: 200, y: 800 } }), create(group.path, 'UpdateAttribute', 'Two', { position: { x: 230, y: 830 } }),
+			create(group.path, 'LogAttribute', 'Three', { auto_terminate: ['success'], position: { x: 260, y: 860 } }),
+			link(group.path, 'One', 'Two', on('success')), link(group.path, 'Two', 'Three', on('success')),
+		]);
+		const { arrows, nodes } = await canvasOf(http, group.id);
+		const first = arrows.find(({ from }) => from === byName(nodes, 'One').id)!;
+
+		await build([{ name: 'move_components', arguments: { group: group.path, components: [{ component: first.id, bends }] } }]);
+		expect((await canvasOf(http, group.id)).arrows.find(({ id }) => id === first.id)?.bends).toEqual(bends);
+
+		return group;
+	};
+
+	it('lays out around a remote process group, which stays, and says so', async () => {
+		const { http } = stage;
+		const { id, path } = await makeChain('Remote');
+		const remoteId = await addRemoteGroup(http, id, { x: 200, y: 160 });
+		const remoteOf = (canvas: Canvas) => canvas.nodes.find(node => node.id === remoteId)!;
+
+		for (const option of ['B', 'C', 'D']) {
+			const preview = await stage.preview(path, false);
+			const line = /^Cannot be moved and stay where they are: “.+”\.$/m.exec(preview.answer.text)?.[0] ?? 'no such line';
+			const promised = new RegExp(`^${option} .*: (\\d+) overlaps`, 'm').exec(preview.answer.text)?.[1];
+
+			expect(preview.html).toContain(line);
+			expect(promised).toBe('0');
+			const { before, after, applied } = await applyAndUndo(stage, id, preview.id, option);
+
+			expect(applied).toContain(line);
+			expect(remoteOf(after)).toEqual(remoteOf(before));
+		}
+	});
+
+	it('leaves alone in an undo what somebody has moved since, and takes back the rest', async () => {
+		const { http } = stage;
+		const { id, path } = await makeChain('By hand');
+		const before = await canvasOf(http, id);
+		const two = byName(before.nodes, 'Two').id;
+		const preview = await stage.preview(path, false);
+
+		expect(await stage.apply(preview.id, 'B')).toMatchObject({ isError: false });
+		await dragProcessor(http, two, { x: 7777, y: 8888 });
+		const undone = await stage.apply(preview.id, 'original');
+		const after = await canvasOf(http, id);
+
+		expect(undone).toMatchObject({ isError: true, text: expect.stringMatching(/^- “Two”: .*changed.*7777, 8888/m) });
+		expect(movedBetween(before, after)).toEqual([two]);
+		expect(byName(after.nodes, 'Two')).toMatchObject({ x: 7777, y: 8888 });
+		await dragProcessor(http, two, { x: 9000, y: 40 });
+		await stage.apply(preview.id, 'original');
+		expect(byName((await canvasOf(http, id)).nodes, 'Two')).toMatchObject({ x: 9000, y: 40 });
+	});
+
+	it('applies only one of two previews of a group at the same time', async () => {
+		const { http } = stage;
+		const { id, path } = await makeChain('Competing');
+		const before = await canvasOf(http, id);
+		const [first, second] = [await stage.preview(path, false), await stage.preview(path, false)];
+		const [down, right] = await Promise.all([stage.apply(first.id, 'B'), stage.apply(second.id, 'C')]);
+		const [won, lost] = down.isError ? [second, down] : [first, right];
+
+		expect([down.isError, right.isError].sort()).toEqual([false, true]);
+		expect(lost.text).toContain('The canvas changed since the preview');
+		expect(await stage.apply(won.id, 'original')).toMatchObject({ isError: false });
+		expect(await canvasOf(http, id)).toEqual(before);
 	});
 
 	it('refuses an outdated preview, another login, and ids and options it did not give out', async () => {

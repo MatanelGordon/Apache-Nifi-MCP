@@ -254,7 +254,7 @@ export async function readCanvas(client: NiFiClient, groupId: string): Promise<L
 		};
 	});
 
-	// Fingerprint: hash of all component positions, sizes, IDs, and connection endpoints
+	// Fingerprint: hash of all component positions, sizes, IDs, connection endpoints, and what this user may move
 	const fingerprint = computeFingerprint(nodes, edges, notes);
 
 	return { groupId: id, name, path, fingerprint, isVersioned: isVersionControlled(processGroupFlow?.breadcrumb), nodes, edges, notes };
@@ -270,11 +270,11 @@ function isVersionControlled(crumb: Breadcrumb | undefined): boolean {
 function computeFingerprint(nodes: readonly Node[], edges: readonly Edge[], notes: readonly Note[]): string {
 	const hash = createHash('sha256');
 
-	for (const n of nodes) hash.update(`N:${n.id}:${n.x}:${n.y}:${n.width}:${n.height}`);
+	for (const n of nodes) hash.update(`N:${n.id}:${n.x}:${n.y}:${n.width}:${n.height}:${n.canWrite}`);
 
-	for (const e of edges) hash.update(`E:${e.id}:${e.from}:${e.to}:${JSON.stringify(e.bends)}`);
+	for (const e of edges) hash.update(`E:${e.id}:${e.from}:${e.to}:${JSON.stringify(e.bends)}:${e.canWrite}`);
 
-	for (const n of notes) hash.update(`L:${n.id}:${n.x}:${n.y}:${n.width}:${n.height}`);
+	for (const n of notes) hash.update(`L:${n.id}:${n.x}:${n.y}:${n.width}:${n.height}:${n.canWrite}`);
 
 	return hash.digest('hex');
 }

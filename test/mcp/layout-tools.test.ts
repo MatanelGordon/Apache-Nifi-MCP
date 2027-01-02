@@ -193,6 +193,16 @@ describe('the layout tools', () => {
 		expect(nifi.changes.some(change => change.includes(ids.auditId))).toBe(false);
 	});
 
+	it('ask for a new preview when this user may no longer move something in it', async () => {
+		const { preview, apply, nifi, ids } = await setUp();
+		const { processors } = nifi.flow;
+		const { id } = await preview();
+
+		processors.set(ids.auditId, { ...processors.get(ids.auditId)!, readable: false });
+		expect(await apply(id, 'B')).toMatchObject({ isError: true, text: expect.stringContaining('The canvas changed since the preview') });
+		expect(nifi.changes).toEqual([]);
+	});
+
 	it('change nothing on a read-only server', async () => {
 		const { preview, apply, nifi } = await setUp({ env: { MCP_READ_ONLY: 'true' } });
 

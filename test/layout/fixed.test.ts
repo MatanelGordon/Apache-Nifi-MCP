@@ -96,6 +96,38 @@ describe('a layout around components that cannot move', () => {
 		}
 	});
 
+	it('shows what an apply leaves behind on any canvas, with nothing on what stays', async () => {
+		// The same numbers on every run.
+		let seed = 7;
+		const random = (below: number): number => {
+			seed = (seed * 48_271) % 2_147_483_647;
+
+			return seed % below;
+		};
+		const clashes: string[] = [];
+
+		for (let round = 0; round < 150; round++) {
+			const nodes = Array.from({ length: 2 + random(9) }, (_, i) => {
+				const [x, y] = [random(3000) - 1500, random(3000) - 1500];
+
+				return random(4) === 0 ? remote(`n${i}`, x, y) : node(`n${i}`, x, y, { canWrite: random(5) > 0 });
+			});
+			const edges = Array.from({ length: random(12) }, (_, i) => edge(`n${random(nodes.length)}`, `n${random(nodes.length)}`, { key: `e${i}`, id: `id-e${i}`, canWrite: random(6) > 0, bends: random(2) ? [{ x: random(99), y: random(99) }] : [] }));
+			const area = note('area', random(1000) - 1000, random(1000) - 1000, 300 + random(1500), 300 + random(1500), { canWrite: random(5) > 0 });
+			const level = levelOf(nodes, edges, [area]);
+			const { options, staying } = await checkOptions(level, modelSaying({ kind: 'background' }));
+			const stays = new Set([...staying.cannotMove, ...staying.onFixedBackground]);
+
+			for (const { letter, layout } of options) {
+				const moved = nodes.filter(one => !stays.has(one)).map(one => ({ ...one, ...layout.nodes.get(one.key) }));
+
+				clashes.push(...moved.flatMap(a => [...stays].filter(b => overlaps(a, b)).map(b => `round ${round}, ${letter}: ${a.key} on ${b.key}`)));
+			}
+		}
+
+		expect(clashes).toEqual([]);
+	});
+
 	it('leaves connections and labels without write permission as they are, in the picture too', async () => {
 		const bends = [{ x: 5, y: 6 }, { x: 7, y: 9 }];
 		const level = levelOf([node('a', 0, 0), node('b', 10, 10)], [edge('a', 'b', { bends, canWrite: false })], [note('l', 3, 4, 200, 80, { canWrite: false })]);

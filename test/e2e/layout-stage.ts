@@ -47,7 +47,7 @@ export interface LayoutStage {
 
 export interface Preview { readonly answer: Answer; readonly id: string; readonly html: string }
 
-const SIZES = { processors: [352, 128], processGroups: [384, 176], inputPorts: [240, 48], outputPorts: [240, 48], funnels: [48, 48] } as const;
+const SIZES = { processors: [352, 128], processGroups: [384, 176], inputPorts: [240, 48], outputPorts: [240, 48], funnels: [48, 48], remoteProcessGroups: [384, 176] } as const;
 
 /** Opens the group and both servers. What it makes is removed after the tests, also when one fails. */
 export async function openLayoutStage(resources: Resources, target: Target): Promise<LayoutStage> {
@@ -212,6 +212,18 @@ export async function limitQueues(http: Http, groupId: string): Promise<void> {
 	const { connections } = (await http.get(`/process-groups/${groupId}/connections`)).data as { connections: readonly { id: string; revision: unknown }[] };
 
 	for (const { id, revision } of connections) await http.put(`/connections/${id}`, { revision, component: { id, backPressureObjectThreshold: QUEUE_LIMIT } });
+}
+
+/** There is no tool that makes one. Its target does not exist, and nothing is ever sent there. */
+export async function addRemoteGroup(http: Http, groupId: string, position: { readonly x: number; readonly y: number }): Promise<string> {
+	return (await http.post(`/process-groups/${groupId}/remote-process-groups`, { revision: { version: 0 }, component: { targetUris: 'http://127.0.0.1:9/nifi', position } })).data.id as string;
+}
+
+/** As somebody does who drags a processor in NiFi. */
+export async function dragProcessor(http: Http, id: string, position: { readonly x: number; readonly y: number }): Promise<void> {
+	const { revision } = (await http.get(`/processors/${id}`)).data;
+
+	await http.put(`/processors/${id}`, { revision, component: { id, position } });
 }
 
 /** There is no tool that makes labels. */
