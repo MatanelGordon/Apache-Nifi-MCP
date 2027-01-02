@@ -5,29 +5,39 @@
  */
 import type { Point } from 'nifi-analyzer';
 import type { Box } from './geometry.js';
-import type { Edge, Layout, Node, Note } from './model.js';
+import { isMovable, type Edge, type Layout, type Node, type Note } from './model.js';
 import type { NoteClassification } from './notes.js';
 
-interface Block extends Box { readonly key: string; readonly nodes: readonly Node[]; readonly notes: readonly Note[] }
+interface Members {
+	readonly nodes: readonly Node[];
+	readonly notes: readonly Note[];
+	/** When one part cannot be moved, the others would leave it behind. So then all of it stays. */
+	readonly canMove: boolean;
+}
+
+export interface Block extends Members, Box { readonly key: string }
 
 const MARGIN = 8;
 
 /** Frames that share a component, such as one inside another, belong to the same block. */
-function blocksOf(nodes: readonly Node[], notes: readonly Note[], classifications: readonly NoteClassification[]): readonly Block[] {
-	let blocks: readonly { readonly nodes: readonly Node[]; readonly notes: readonly Note[] }[] = [];
+export function backgroundBlocks(nodes: readonly Node[], notes: readonly Note[], classifications: readonly NoteClassification[]): readonly Block[] {
+	let blocks: readonly Members[] = [];
 
 	for (const { key, kind, relatedNodeIds } of classifications) {
 		const note = notes.find(candidate => candidate.key === key);
 		const members = nodes.filter(node => relatedNodeIds.includes(node.id));
 
-		// When one of them cannot be moved, the others would leave it behind.
-		if (kind !== 'background' || !note?.canWrite || members.length === 0 || members.some(node => !node.canWrite || node.kind === 'REMOTE_GROUP')) continue;
+		if (kind !== 'background' || !note || members.length === 0) continue;
 
 		const shared = blocks.filter(block => block.nodes.some(node => members.includes(node)));
 
 		blocks = [
 			...blocks.filter(block => !shared.includes(block)),
-			{ nodes: [...new Set([...shared.flatMap(block => block.nodes), ...members])], notes: [...shared.flatMap(block => block.notes), note] },
+			{
+				nodes: [...new Set([...shared.flatMap(block => block.nodes), ...members])],
+				notes: [...shared.flatMap(block => block.notes), note],
+				canMove: note.canWrite && members.every(isMovable) && shared.every(block => block.canMove),
+			},
 		];
 	}
 
@@ -47,9 +57,9 @@ export interface LayoutAlgorithm {
 	readonly route: (from: Box, to: Box) => readonly Point[];
 }
 
-/** Runs the algorithm with every block as one box, then puts its parts back into place. Texts on a frame stay where they are on it. */
+/** Runs the algorithm with every block that can move as one box, then puts its parts back into place. Texts on a frame stay where they are on it. */
 export function layoutAroundFrames({ place, route }: LayoutAlgorithm, nodes: readonly Node[], edges: readonly Edge[], notes: readonly Note[], classifications: readonly NoteClassification[]): Layout {
-	const blocks = blocksOf(nodes, notes, classifications);
+	const blocks = backgroundBlocks(nodes, notes, classifications).filter(block => block.canMove);
 
 	if (blocks.length === 0) return place(nodes, edges);
 
@@ -95,7 +105,7 @@ export function layoutAroundFrames({ place, route }: LayoutAlgorithm, nodes: rea
 	return { nodes: positions, edges: bends, notes: new Map(inFrames) };
 }
 
-function isTextOn(note: Note, block: Block, classifications: readonly NoteClassification[]): boolean {
+export function isTextOn(note: Note, block: Block, classifications: readonly NoteClassification[]): boolean {
 	const found = classifications.find(({ key }) => key === note.key);
 	const isText = found?.kind === 'text' || found?.kind === 'title';
 

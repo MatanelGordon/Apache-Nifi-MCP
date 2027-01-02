@@ -105,6 +105,24 @@ describe('the layout tools', () => {
 		expect(await apply(id, 'original')).toMatchObject({ isError: false });
 	});
 
+	it('name what this user may not move, before and after the choice, and leave it there', async () => {
+		const { preview, apply, nifi, ids } = await setUp();
+		const { processors } = nifi.flow;
+
+		processors.set(ids.auditId, { ...processors.get(ids.auditId)!, readable: false });
+		const line = `Cannot be moved and stay where they are: “${ids.auditId}”.`;
+		const { id, text, html } = await preview();
+
+		expect(text.split('\n')).toContain(line);
+		expect(html).toContain(line);
+		const applied = await apply(id, 'B');
+
+		expect(applied).toMatchObject({ isError: false });
+		expect(applied.text.split('\n')).toContain(line);
+		expect(processors.get(ids.auditId)).toMatchObject({ x: 0, y: 500 });
+		expect(nifi.changes.some(change => change.includes(ids.auditId))).toBe(false);
+	});
+
 	it('change nothing on a read-only server', async () => {
 		const { preview, apply, nifi } = await setUp({ env: { MCP_READ_ONLY: 'true' } });
 

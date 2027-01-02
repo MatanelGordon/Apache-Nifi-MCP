@@ -16,6 +16,9 @@ export interface Node {
 	readonly canWrite: boolean;
 }
 
+/** A remote process group is nothing `move_components` can move, and neither is what this user may not change. */
+export const isMovable = ({ kind, canWrite }: Node): boolean => canWrite && kind !== 'REMOTE_GROUP';
+
 export interface Edge {
 	readonly key: string;
 	readonly id: string;

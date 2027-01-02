@@ -229,7 +229,8 @@ function beside(node: Box, note: Box, side: NotePlacement): Box {
 /**
  * Gives every note a place in a layout. Frames that moved with their block have one already (see
  * `frames.ts`). A text goes to the suggested side of its first component, or to the next side that is
- * free: of components and other notes, and of arrows if there is such a side. Everything else stays.
+ * free: of components and other notes, and of arrows if there is such a side. Everything else stays,
+ * and so does a note this user may not change.
  */
 export function applyNotePositions(notes: readonly Note[], classifications: readonly NoteClassification[], layout: Layout, nodes: readonly Node[], edges: readonly Edge[] = []): Layout {
 	const positions = new Map<string, Point>();
@@ -244,14 +245,14 @@ export function applyNotePositions(notes: readonly Note[], classifications: read
 		const found = classifications.find(({ key }) => key === note.key);
 		const node = found && nodes.find(({ id }) => id === found.relatedNodeIds[0]);
 
-		return node && (found.kind === 'text' || found.kind === 'title') && !layout.notes.has(note.key) ? { node, side: found.placement ?? 'right' } : null;
+		return node && note.canWrite && (found.kind === 'text' || found.kind === 'title') && !layout.notes.has(note.key) ? { node, side: found.placement ?? 'right' } : null;
 	};
 	const settled: Box[] = [];
 
 	for (const note of notes) {
 		if (textOf(note)) continue;
 
-		const at = layout.notes.get(note.key) ?? { x: note.x, y: note.y };
+		const at = (note.canWrite && layout.notes.get(note.key)) || { x: note.x, y: note.y };
 
 		positions.set(note.key, at);
 		settled.push({ ...at, width: note.width, height: note.height });

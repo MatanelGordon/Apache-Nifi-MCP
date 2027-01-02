@@ -1,0 +1,156 @@
+/** Layouts of a canvas on which not everything can be moved: the preview has to show what an apply really leaves behind. */
+import { describe, expect, it } from 'vitest';
+import type { Llm } from '../../src/agent/llm.js';
+import { plannedUndo } from '../../src/layout/apply.js';
+import { overlaps } from '../../src/layout/geometry.js';
+import { measureLayout } from '../../src/layout/metrics.js';
+import type { Edge, Layout, Level, Node, Note } from '../../src/layout/model.js';
+import { computePreview, formatPreviewSummary } from '../../src/layout/options.js';
+import { buildPreviewHtml } from '../../src/layout/preview-html.js';
+
+const SIGNAL = new AbortController().signal;
+const node = (key: string, x: number, y: number, more: Partial<Node> = {}): Node => ({ key, id: `id-${key}`, kind: 'PROCESSOR', name: `Name of ${key}`, x, y, width: 352, height: 128, version: 1, canWrite: true, ...more });
+const remote = (key: string, x: number, y: number): Node => node(key, x, y, { kind: 'REMOTE_GROUP', width: 384, height: 176 });
+const note = (key: string, x: number, y: number, width: number, height: number, more: Partial<Note> = {}): Note => ({ key, id: `id-${key}`, text: key, x, y, width, height, version: 1, canWrite: true, ...more });
+const edge = (from: string, to: string, more: Partial<Edge> = {}): Edge => ({ key: `${from}-${to}`, id: `id-${from}-${to}`, from: `id-${from}`, to: `id-${to}`, bends: [], labelIndex: 0, version: 1, canWrite: true, ...more });
+const levelOf = (nodes: readonly Node[], edges: readonly Edge[] = [], notes: readonly Note[] = []): Level => ({ groupId: 'g', name: 'Group', path: 'Group', fingerprint: 'f', isVersioned: false, nodes, edges, notes });
+
+/** Gives every note the next of these answers. */
+const modelSaying = (...answers: readonly object[]): Llm => {
+	let left = answers;
+
+	return { json: async () => {
+		const [next = {}, ...rest] = left;
+
+		left = rest;
+
+		return { text: JSON.stringify(next), isCut: false };
+	} } as unknown as Llm;
+};
+
+/** Where everything is after an apply, from the moves it would make. */
+function afterApply(level: Level, layout: Layout): Layout {
+	const { nodes, connections, notes } = plannedUndo(level, layout);
+
+	return {
+		nodes: new Map(level.nodes.map(({ key, id, x, y }) => [key, nodes.find(({ nodeId }) => nodeId === id)?.applied ?? { x, y }])),
+		edges: new Map(level.edges.map(({ key, id, bends }) => [key, connections.find(({ connectionId }) => connectionId === id)?.applied ?? bends])),
+		notes: new Map(level.notes.map(({ key, id, x, y }) => [key, notes.find(({ noteId }) => noteId === id)?.applied ?? { x, y }])),
+	};
+}
+
+async function checkOptions(level: Level, llm: Llm | null = null) {
+	const result = await computePreview(level, llm, SIGNAL);
+
+	expect(result.options.length).toBeGreaterThan(0);
+
+	for (const { layout, metrics } of result.options) {
+		const real = afterApply(level, layout);
+
+		for (const { key } of level.nodes) expect([key, layout.nodes.get(key)]).toEqual([key, real.nodes.get(key)]);
+
+		for (const { key } of level.edges) expect([key, layout.edges.get(key)]).toEqual([key, real.edges.get(key)]);
+
+		for (const { key } of level.notes) expect([key, layout.notes.get(key)]).toEqual([key, real.notes.get(key)]);
+
+		expect(metrics).toEqual(measureLayout(level.nodes, level.edges, real));
+	}
+
+	return result;
+}
+
+describe('a layout around components that cannot move', () => {
+	it.each([
+		['a remote process group', remote('r', 200, 160)],
+		['a component without write permission', node('r', 200, 160, { canWrite: false })],
+	])('puts nothing onto %s', async (_, fixed) => {
+		const { options, currentMetrics } = await checkOptions(levelOf([node('a', 200, 800), fixed], [edge('a', 'r')]));
+
+		expect(currentMetrics.overlaps).toBe(0);
+
+		for (const { layout, metrics } of options) {
+			expect(layout.nodes.get('r')).toEqual({ x: 200, y: 160 });
+			expect(metrics.overlaps).toBe(0);
+		}
+	});
+
+	it('keeps the order of the flow around a single one', async () => {
+		const level = levelOf([node('a', 900, 900), remote('r', 200, 163), node('b', 900, 0)], [edge('a', 'r'), edge('r', 'b')]);
+		const { options } = await checkOptions(level);
+		const down = options.find(({ letter }) => letter === 'B')!.layout.nodes;
+
+		expect(down.get('a')!.y + 128).toBeLessThan(163);
+		expect(down.get('b')!.y).toBeGreaterThan(163 + 176);
+	});
+
+	it('finds room beside several, wherever they are', async () => {
+		const fixed = [remote('r1', 0, 0), remote('r2', 150, 400), remote('r3', 700, 250), node('r4', 260, 700, { canWrite: false })];
+		const free = ['a', 'b', 'c', 'd', 'e'].map((key, i) => node(key, i * 90, 1500 + i * 40));
+		const level = levelOf([...fixed, ...free], [edge('a', 'r1'), edge('r1', 'b'), edge('b', 'r2'), edge('r3', 'c'), edge('c', 'd'), edge('d', 'r4'), edge('a', 'e')]);
+		const { options } = await checkOptions(level);
+
+		for (const { layout } of options) {
+			for (const a of free) {
+				for (const b of fixed) expect([a.key, b.key, overlaps({ ...a, ...layout.nodes.get(a.key) }, b)]).toEqual([a.key, b.key, false]);
+			}
+		}
+	});
+
+	it('leaves connections and labels without write permission as they are, in the picture too', async () => {
+		const bends = [{ x: 5, y: 6 }, { x: 7, y: 9 }];
+		const level = levelOf([node('a', 0, 0), node('b', 10, 10)], [edge('a', 'b', { bends, canWrite: false })], [note('l', 3, 4, 200, 80, { canWrite: false })]);
+		const { options } = await checkOptions(level, modelSaying({ kind: 'text', relatedNodeIds: ['a'], placement: 'right' }));
+
+		for (const { layout } of options) {
+			expect(layout.edges.get('a-b')).toEqual(bends);
+			expect(layout.notes.get('l')).toEqual({ x: 3, y: 4 });
+		}
+	});
+
+	it.each([
+		['a component on it', note('area', 0, 0, 900, 700), remote('r', 450, 400)],
+		['the label itself', note('area', 0, 0, 900, 700, { canWrite: false }), node('r', 450, 400)],
+	])('keeps a background and everything on it together when %s cannot move', async (_, area, other) => {
+		const on = [node('a', 40, 60), node('b', 40, 300), other];
+		const level = levelOf([...on, node('c', 300, 500 + 2000), node('d', 310, 2510)], [edge('a', 'b'), edge('b', 'r'), edge('r', 'c'), edge('c', 'd')], [area]);
+		const { options } = await checkOptions(level, modelSaying({ kind: 'background', relatedNodeIds: on.map(({ key }) => key) }));
+
+		for (const { layout } of options) {
+			expect(layout.notes.get('area')).toEqual({ x: 0, y: 0 });
+
+			for (const { key, x, y } of on) expect([key, layout.nodes.get(key)]).toEqual([key, { x, y }]);
+
+			for (const key of ['c', 'd']) expect([key, overlaps({ ...layout.nodes.get(key)!, width: 352, height: 128 }, area)]).toEqual([key, false]);
+		}
+	});
+});
+
+describe('a label without write permission on a background that moves', () => {
+	it('stays, in the picture too', async () => {
+		const area = note('area', 0, 0, 900, 700);
+		const text = note('text', 500, 20, 200, 80, { canWrite: false });
+		const level = levelOf([node('a', 40, 60), node('b', 40, 300), node('c', 2000, 0)], [edge('c', 'a'), edge('a', 'b')], [area, text]);
+
+		const { options } = await checkOptions(level, modelSaying({ kind: 'background', relatedNodeIds: ['a', 'b'] }, { kind: 'text', relatedNodeIds: ['a'] }));
+
+		for (const { layout } of options) expect(layout.notes.get('text')).toEqual({ x: 500, y: 20 });
+	});
+});
+
+describe('the preview of a canvas with components that cannot move', () => {
+	const level = levelOf([node('a', 200, 800), remote('r', 200, 160), node('f', 900, 0, { kind: 'FUNNEL', name: '', canWrite: false, width: 48, height: 48 })], [edge('a', 'r')]);
+
+	it('names them in the answer and on the page', async () => {
+		const result = await computePreview(level, null, SIGNAL);
+		const line = 'Cannot be moved and stay where they are: “Name of r”, “id-f”.';
+
+		expect(formatPreviewSummary(result, 'id', null, 15).split('\n')).toContain(line);
+		expect(buildPreviewHtml(level, result.currentMetrics, result.options, [], '', 'id', 0, result.staying)).toContain(line);
+	});
+
+	it('says nothing of the kind when everything can move', async () => {
+		const result = await computePreview(levelOf([node('a', 0, 0), node('b', 10, 10)]), null, SIGNAL);
+
+		expect(formatPreviewSummary(result, 'id', null, 15)).not.toContain('Cannot be moved');
+	});
+});

@@ -18,7 +18,7 @@ import { errorDetail, isExpected, type ToolContext } from '../agent/tool.js';
 import { count } from '../agent/words.js';
 import { findComponent } from '../changes/resolve.js';
 import { applyLayout, plannedUndo, undoLayout, type Mover } from '../layout/apply.js';
-import { computePreview, formatApplySummary, formatPreviewSummary, formatToolCalls } from '../layout/options.js';
+import { computePreview, formatApplySummary, formatPreviewSummary, formatToolCalls, stayingLines } from '../layout/options.js';
 import { buildPreviewHtml } from '../layout/preview-html.js';
 import { countEntries, type UndoEntries, type UndoRecord } from '../layout/undo.js';
 import { readCanvas } from '../nifi/canvas.js';
@@ -99,6 +99,7 @@ export function registerLayoutTools(services: Services, server: McpServer, aroun
 				result.recommendedLetter,
 				previewId,
 				preview.expires,
+				result.staying,
 			));
 		}
 
@@ -269,7 +270,10 @@ async function applyPreview(services: Services, mover: Mover, { id, result }: La
 
 			if (countEntries({ nodes, connections, notes }) < countEntries(planned)) shorten(services, record, { nodes, connections, notes }, mask);
 
-			const summary = formatApplySummary(applied.movedNodes + applied.movedConnections + applied.movedNotes, applied.toolCalls, id, chosen.letter, level.name, undo.isLasting());
+			const summary = [
+				formatApplySummary(applied.movedNodes + applied.movedConnections + applied.movedNotes, applied.toolCalls, id, chosen.letter, level.name, undo.isLasting()),
+				...stayingLines(result.staying),
+			].join('\n');
 
 			if (!stop) return text(withChanges(summary, changes.lines()));
 

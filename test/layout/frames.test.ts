@@ -51,7 +51,7 @@ describe('background notes', () => {
 	it.each([
 		['the note may not be changed', [{ ...WIDE, canWrite: false }], NODES],
 		['a component may not be changed', [WIDE], [...NODES.slice(0, 3), { ...NODES[3]!, canWrite: false }]],
-	])('stay, and hold nothing back, when %s', (_, notes, nodes) => {
+	])('are no block that moves when %s (see fixed.test.ts for what stays then)', (_, notes, nodes) => {
 		const classified = [frame('wide', 'c', 'd')];
 		const layout = applyNotePositions(notes, classified, layoutAroundFrames(DOWN, nodes, EDGES, notes, classified), nodes);
 

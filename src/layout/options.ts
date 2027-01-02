@@ -4,12 +4,14 @@
  */
 import type { Point } from 'nifi-analyzer';
 import type { Llm } from '../agent/llm.js';
-import { layoutAroundFrames, type LayoutAlgorithm } from './frames.js';
+import { quoteName } from '../changes/resolve.js';
+import { layoutAroundFixed, stayingNodes, type Staying } from './fixed.js';
+import type { LayoutAlgorithm } from './frames.js';
 import { orthogonalBends, routeLayered } from './geometry.js';
 import { gridLayout } from './grid.js';
 import { layeredLayout } from './layered.js';
 import { measureLayout } from './metrics.js';
-import type { Layout, LayoutMetrics, LayoutOption, Level } from './model.js';
+import type { Layout, LayoutMetrics, LayoutOption, Level, Node } from './model.js';
 import { applyNotePositions, classifyNotes, type NoteClassification } from './notes.js';
 
 export interface LayoutPreviewResult {
@@ -18,6 +20,8 @@ export interface LayoutPreviewResult {
 	readonly options: readonly LayoutOption[];
 	readonly noteClassifications: readonly NoteClassification[];
 	readonly recommendedLetter: string;
+	/** What no option moves. */
+	readonly staying: Staying;
 }
 
 export async function computePreview(
@@ -38,7 +42,7 @@ export async function computePreview(
 		['D', { place: gridLayout, route: (from, to) => orthogonalBends(from, to, false) }],
 	];
 	const layouts: ReadonlyMap<string, Layout> = new Map(algorithms.map(([letter, algorithm]) => {
-		const layout = layoutAroundFrames(algorithm, nodes, edges, notes, noteClassifications);
+		const layout = layoutAroundFixed(algorithm, nodes, edges, notes, noteClassifications);
 
 		return [letter, applyNotePositions(notes, noteClassifications, layout, nodes, edges)];
 	}));
@@ -60,7 +64,7 @@ export async function computePreview(
 
 	const recommendedLetter = recommend(options, currentMetrics);
 
-	return { level, currentMetrics, options, noteClassifications, recommendedLetter };
+	return { level, currentMetrics, options, noteClassifications, recommendedLetter, staying: stayingNodes(nodes, notes, noteClassifications) };
 }
 
 function letterName(letter: string): string {
@@ -133,6 +137,7 @@ export function formatPreviewSummary(
 	}
 
 	lines.push(
+		...stayingLines(result.staying),
 		...noteLines(result, previewUrl !== null),
 		previewUrl === null
 			? `No preview page: only the HTTP server of NiFi MCP has one. The preview_id is valid ${ttlMinutes} min.`
@@ -141,6 +146,19 @@ export function formatPreviewSummary(
 	);
 
 	return lines.join('\n');
+}
+
+const MAX_NAMED = 10;
+
+/** What a person may miss among the moves, by name. */
+export function stayingLines({ cannotMove, onFixedBackground }: Staying): readonly string[] {
+	const named = (nodes: readonly Node[]): string =>
+		`${nodes.slice(0, MAX_NAMED).map(node => quoteName(node.name || node.id)).join(', ')}${nodes.length > MAX_NAMED ? ` and ${nodes.length - MAX_NAMED} more` : ''}.`;
+
+	return [
+		...cannotMove.length > 0 ? [`Cannot be moved and stay where they are: ${named(cannotMove)}`] : [],
+		...onFixedBackground.length > 0 ? [`Stay too, because the background they are on cannot be moved: ${named(onFixedBackground)}`] : [],
+	];
 }
 
 /** Counts only: what the notes say is on the page, for the person who chooses. */

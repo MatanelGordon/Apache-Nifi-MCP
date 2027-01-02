@@ -2,8 +2,10 @@
  * Generates a view-only HTML preview page showing all layout options side by side.
  * No scripts from external sources, no write endpoints, SVG only.
  */
+import type { Staying } from './fixed.js';
 import type { LayoutOption, Level, LayoutMetrics } from './model.js';
 import type { NoteClassification, NotePlacement } from './notes.js';
+import { stayingLines } from './options.js';
 
 const COLORS: Readonly<Record<string, string>> = {
 	PROCESSOR: '#5b9bd5',
@@ -129,13 +131,14 @@ function arrowDefs(letter: string): string {
 const CELL = 'style="text-align:left;vertical-align:top;padding:4px 8px"';
 
 /** What the model made of each note, so that the person who chooses can see a wrong guess before anything moves. */
-function noteTable({ notes, nodes }: Level, classifications: readonly NoteClassification[]): string {
+function noteTable({ notes, nodes }: Level, classifications: readonly NoteClassification[], { cannotMove, onFixedBackground }: Staying): string {
 	if (classifications.length === 0) return '';
 
 	const rows = classifications.map(({ key, kind, relatedNodeIds, placement, reason, isUnanswered }) => {
 		const note = notes.find(candidate => candidate.key === key);
+		const isHeld = !note?.canWrite || (kind === 'background' && [...cannotMove, ...onFixedBackground].some(node => relatedNodeIds.includes(node.id)));
 		const related = relatedNodeIds.map(id => `${escape(nodes.find(node => node.id === id)?.name ?? '')} <code>${escape(id)}</code>`).join('<br>');
-		const cells = [escape((note?.text ?? '').slice(0, 200)), isUnanswered ? 'not classified' : escape(kind), related || 'none', escape(suggestion(kind, relatedNodeIds.length, placement)), escape(reason)];
+		const cells = [escape((note?.text ?? '').slice(0, 200)), isUnanswered ? 'not classified' : escape(kind), related || 'none', escape(isHeld ? STAYS : suggestion(kind, relatedNodeIds.length, placement)), escape(reason)];
 
 		return `<tr data-note="${escape(note?.id ?? key)}" data-kind="${escape(kind)}">${cells.map(cell => `<td ${CELL}>${cell}</td>`).join('')}</tr>`;
 	});
@@ -152,11 +155,15 @@ function noteTable({ notes, nodes }: Level, classifications: readonly NoteClassi
 
 const SIDE_WORDS: Readonly<Record<NotePlacement, string>> = { above: 'above', right: 'right of', below: 'below', left: 'left of' };
 
+const STAYS = 'stays where it is';
+
 function suggestion(kind: string, related: number, placement: NotePlacement | undefined): string {
-	if (kind === 'uncertain' || related === 0) return 'stays where it is';
+	if (kind === 'uncertain' || related === 0) return STAYS;
 
 	return kind === 'background' ? 'moves with its components, same size' : `${SIDE_WORDS[placement ?? 'right']} the first component, or the next free side`;
 }
+
+const NOTHING_STAYS: Staying = { cannotMove: [], onFixedBackground: [] };
 
 export function buildPreviewHtml(
 	level: Level,
@@ -166,6 +173,7 @@ export function buildPreviewHtml(
 	recommendedLetter: string,
 	previewId: string,
 	expiresAt: number,
+	staying: Staying = NOTHING_STAYS,
 ): string {
 	const expiresIn = Math.max(0, Math.round((expiresAt - Date.now()) / 60_000));
 
@@ -201,11 +209,11 @@ export function buildPreviewHtml(
 </p>
 <h2>Current canvas</h2>
 <p style="font-size:13px">${escape(metricsRow(currentMetrics))}</p>
-<h2>Layout options</h2>
+${stayingLines(staying).map(line => `<p style="font-size:13px">${escape(line)}</p>\n`).join('')}<h2>Layout options</h2>
 <div class="options">
 ${optionCards}
 </div>
-${noteTable(level, noteClassifications)}
+${noteTable(level, noteClassifications, staying)}
 <p style="margin-top:24px;font-size:12px;color:#999">
   To apply a layout: call <code>nifi_layout_apply</code> with <code>preview_id</code> and your chosen option letter.
   This page is view-only and will expire.
