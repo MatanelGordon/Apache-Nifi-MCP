@@ -2,8 +2,8 @@ import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { useResources } from '../../nifi-analyzer/test/support/cleanup.js';
-import { startProgram } from '../../nifi-analyzer/test/support/programs.js';
 import { PROJECT_ROOT } from '../../src/config.js';
+import { startProgram } from '../support/programs.js';
 
 /** Starting a program takes half a second, and much longer while the machine is busy. */
 vi.setConfig({ testTimeout: 60_000 });
@@ -11,7 +11,7 @@ vi.setConfig({ testTimeout: 60_000 });
 const resources = useResources();
 /** Lets the program find the source of the analyzer, as "pnpm dev" does. */
 const FROM_SOURCE = { TSX_TSCONFIG_PATH: path.join(PROJECT_ROOT, 'tsconfig.json') };
-const start = (env: Readonly<Record<string, string>>) => startProgram(resources, 'src/server/index.ts', { root: PROJECT_ROOT, env: { ...FROM_SOURCE, DATA_DIR: resources.tempDir(), ...env } });
+const start = (env: Readonly<Record<string, string>>) => startProgram(resources, 'src/server/index.ts', { ...FROM_SOURCE, DATA_DIR: resources.tempDir(), ...env });
 
 describe('the server program', () => {
 	it('says where AI clients and the model are, and stops when asked to', async () => {
@@ -20,7 +20,7 @@ describe('the server program', () => {
 		await expect.poll(server.output, { timeout: 30_000 }).toContain('The model is reached at');
 		expect(server.output()).toMatch(/NiFi MCP \d+\.\d+\.\d+ is ready\.\nAI clients connect to http:\/\/\S+\/mcp \(read-only\) with the token of MCP_AUTH_TOKEN\nThe model is reached at vllm\.internal:8000/);
 		expect(server.output()).not.toContain('a-test-token-of-length');
-		server.process.kill('SIGTERM');
+		server.stop();
 		expect(await server.exit).toBe(0);
 	});
 

@@ -153,6 +153,11 @@ describe('analysing for the model', () => {
 		expect(context.progressMessages.length).toBeGreaterThan(0);
 		expect(context.progressMessages[0]).toMatch(/^Analysis: /);
 		expect(await call('analysis_result')).toContain('Still running');
+		// Its thread holds the database until it has ended, and Windows does not remove a folder with an open file.
+		const id = context.jobs.list(context.owner)[0]?.id ?? '';
+
+		context.jobs.cancel(context.owner, id);
+		await context.jobs.whenDone(context.owner, id);
 	});
 
 	it('stops waiting when the call is cancelled, and leaves the analysis to run', async () => {
