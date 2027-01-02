@@ -119,6 +119,20 @@ promised too much, or nothing was written again.
 
 Not shown: a request held up by a real proxy or in a NiFi cluster, and one that outlives a restart of NiFi, which forgets its revisions.
 
+### The comment on `cda8530` (5122567694): more than 50 bends
+
+A connection was given 51 bends by REST, which both versions of NiFi took. `move_components` takes at most 50.
+
+| | Before the fix | With it |
+|---|---|---|
+| Live, on both versions: options B, C and D, each applied and undone | The first undo was an error | The 51 bends stay through each apply and undo, the preview and the apply name the connection, and the canvas is exactly as before |
+| Live, on both versions: an apply that is refused at "Three", before the connections, then undone | not reached | The components moved before it go back, and the undo is no error |
+| `test/mcp/layout-undo.test.ts`: the same with the record from before the first move, as after a crash | The record held the connection | It does not, the undo succeeds and its file is gone |
+| `test/layout`: 50 bends are laid out and can be undone, 51 stay, also on a background that moves | The 51 were replaced or moved along | They stay |
+
+7 of 68 tests in the three unit test files failed before the fix, and both live tests. The real program was not killed for this: the crash is a
+run whose record could not be written again after it.
+
 What only the unit tests show, with a fake NiFi, because real NiFi cannot be made to do it on demand:
 
 - `test/mcp/stdio.test.ts` kills the real stdio program at the third of 5 moves, starts it again and undoes the run.
@@ -156,14 +170,14 @@ check, decision layer and change log. It is an internal call of the server: not 
 
 | Check | origin/main (50ecb03) | this branch |
 |---|---|---|
-| `pnpm test` | exit 1: 1110 passed, **13 failed** of 1123 | exit 0: **1393 passed, 0 failed, 0 skipped** |
+| `pnpm test` | exit 1: 1110 passed, **13 failed** of 1123 | exit 0: **1400 passed, 0 failed, 0 skipped** |
 | `pnpm lint` | | exit 0, lint rules as on origin/main |
 | `pnpm typecheck` | | exit 0 |
 | `pnpm install --frozen-lockfile` | | exit 0, already up to date |
-| `test/e2e/layout.test.ts` | | exit 0: 24 passed, 12 on each NiFi version |
+| `test/e2e/layout.test.ts` | | exit 0: 26 passed, 13 on each NiFi version |
 | `pnpm eval:notes` | | exit 0: 21 of 21 |
 
-All of this branch ran again after the fixes for the third review, and so did all 30 gates. The raw data in `layout-evidence` is from
+All of this branch ran again after the fix for more than 50 bends, and so did all 32 gates. The raw data in `layout-evidence` is from
 `82e0116`. The comparison with the code before the fixes in section 4 is from the earlier run on `0eca20a`.
 
 ### The 13 failures on Windows
@@ -192,7 +206,8 @@ Not run: the other files of `pnpm test:e2e`, which also need the cluster on port
 
 ## 7. Left behind
 
-Nothing. After the last run, the top level of both NiFi versions has no groups.
+Nothing known. After the last run on `cda8530`, the top level of both NiFi versions had no groups. The live runs after it ended with exit 0,
+which a failed cleanup prevents, but the top level was not looked at again.
 
 Earlier sessions had left three groups, although their evidence said all was deleted. They are gone now. Each was read
 first: the processors and services are those that `scripts/test-mcp-e2e.ts` and `scripts/test-nifi-layout.ts` made (both

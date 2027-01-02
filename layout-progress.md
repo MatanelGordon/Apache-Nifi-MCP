@@ -8,7 +8,7 @@ Branch `feat/canvas-layout-v1`, issue #7 (open), draft PR, not to be merged by a
 | 2. Branches, nested group, bounded loop, one level at a time | done, 16 FlowFiles back and 8 out on each, child groups placed along the flow |
 | 3. Background notes move with their processors, with live Qwen | done on both |
 | 4. One call of `move_components` for each component | done, counted in unit tests |
-| 5. Baseline, lint, types, credentials, lockfile | done. The unit suite passes on Windows: 1393 of 1393. The 13 failures of origin/main are fixed here |
+| 5. Baseline, lint, types, credentials, lockfile | done. The unit suite passes on Windows: 1400 of 1400. The 13 failures of origin/main are fixed here |
 
 Gates are in `GATES.md`, numbers and limits in `artifacts/manual-layout-evidence.md`.
 
@@ -62,6 +62,15 @@ Still open: an uncertain move uses up its preview.
 
 Still open: NiFi forgets its revisions when it restarts, so a request that was held up through a restart can fit again. And nothing takes back
 a late move when nobody asks for the undo, or only after 24 hours.
+
+## Fixed after the comment on `cda8530` (5122567694)
+
+| Problem | Now |
+|---|---|
+| A layout could replace more than 50 bends of a connection, which no undo can write again because `move_components` takes at most 50. After a crash before that connection, every undo failed at it | Such a connection keeps its bends in every option, has no undo entry, and is named in the preview, on the page and after an apply |
+
+Still open: an undo record that an older version of this branch wrote can hold such a connection. Its undo takes back the rest and says
+each time that this one failed, until the record ends after 24 hours.
 
 ## Fixed after the first review
 

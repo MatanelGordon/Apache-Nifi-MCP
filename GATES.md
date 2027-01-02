@@ -43,8 +43,8 @@ ends with 0 when a filter matches nothing.
       EVIDENCE: 2027-01-02, exit 0, 6 passed
 
 - [x] The undo record is on disk before the first move, nothing moves without it, and no undo overwrites a later change
-      CHECK: out=$(pnpm exec vitest run test/mcp/layout-undo.test.ts 2>&1) && echo "$out" | grep -E "Tests +22 passed"
-      EVIDENCE: 2027-01-02, exit 0, 22 passed
+      CHECK: out=$(pnpm exec vitest run test/mcp/layout-undo.test.ts 2>&1) && echo "$out" | grep -E "Tests +25 passed"
+      EVIDENCE: 2027-01-02, exit 0, 25 passed
 
 - [x] An undo works after the stdio program ended or was killed in the middle of an apply, and the answer says when it will not
       CHECK: out=$(pnpm exec vitest run test/mcp/stdio.test.ts -t "the undo of a layout" 2>&1) && echo "$out" | grep -E "Tests +4 passed"
@@ -55,8 +55,8 @@ ends with 0 when a filter matches nothing.
       EVIDENCE: 2027-01-02, exit 0, 8 passed
 
 - [x] Every option shows what an apply would leave behind, with nothing on what cannot move
-      CHECK: out=$(pnpm exec vitest run test/layout/fixed.test.ts 2>&1) && echo "$out" | grep -E "Tests +14 passed"
-      EVIDENCE: 2027-01-02, exit 0, 14 passed
+      CHECK: out=$(pnpm exec vitest run test/layout/fixed.test.ts 2>&1) && echo "$out" | grep -E "Tests +17 passed"
+      EVIDENCE: 2027-01-02, exit 0, 17 passed
 
 - [x] A background keeps everything that lies on it, and no name from the flow starts a line of its own
       CHECK: out=$(pnpm exec vitest run test/layout/classify.test.ts test/mcp/layout-tools.test.ts -t "takes what is on a background|inside their line" 2>&1) && echo "$out" | grep -E "Tests +7 passed"
@@ -89,8 +89,8 @@ ends with 0 when a filter matches nothing.
       EVIDENCE: 2027-01-02, exit 0, 21 passed
 
 - [x] What this user may not both view and modify is a fixed point, and components, connections and labels that stay are named
-      CHECK: out=$(pnpm exec vitest run test/nifi/canvas.test.ts test/mcp/layout-tools.test.ts test/layout/fixed.test.ts -t "what may be moved|change but not read|preview of a canvas with components that cannot move" 2>&1) && echo "$out" | grep -E "Tests +11 passed"
-      EVIDENCE: 2027-01-02, exit 0, 11 passed
+      CHECK: out=$(pnpm exec vitest run test/nifi/canvas.test.ts test/mcp/layout-tools.test.ts test/layout/fixed.test.ts -t "what may be moved|change but not read|preview of a canvas with components that cannot move" 2>&1) && echo "$out" | grep -E "Tests +12 passed"
+      EVIDENCE: 2027-01-02, exit 0, 12 passed
 
 ## Third review of PR #8
 
@@ -102,6 +102,16 @@ ends with 0 when a filter matches nothing.
       CHECK: out=$(pnpm exec vitest run test/tools/move-components.test.ts test/mcp/layout-undo.test.ts test/mcp/stdio.test.ts test/layout -t "reaches NiFi late|reaches NiFi only after|cannot arrive after|unsettled" 2>&1) && echo "$out" | grep -E "Tests +19 passed"
       EVIDENCE: 2027-01-02, exit 0, 19 passed
 
+## Comment on `cda8530`
+
+- [x] On real NiFi, a connection with 51 bends keeps them and is named, and an apply that ended and one that stopped early can both be undone
+      CHECK: out=$(pnpm test:e2e test/e2e/layout.test.ts -t "keeps an arrow with 51 bends" 2>&1) && echo "$out" | grep -E "Tests +2 passed"
+      EVIDENCE: 2027-01-02, exit 0, 2 passed
+
+- [x] A connection with more than 50 bends gets no step and no undo entry, one with 50 does, and the undo works after an apply that ended, stopped early or left only the first record
+      CHECK: out=$(pnpm exec vitest run test/layout/apply.test.ts test/layout/fixed.test.ts test/mcp/layout-undo.test.ts -t "more bends than|50 bends|51 bends|too many bends" 2>&1) && echo "$out" | grep -E "Tests +7 passed"
+      EVIDENCE: 2027-01-02, exit 0, 7 passed
+
 ## Model
 
 - [x] Live Qwen reads at least 19 of the 21 labels of the evaluation rightly
@@ -111,8 +121,8 @@ ends with 0 when a filter matches nothing.
 ## Tool calls
 
 - [x] `move_components` itself runs once for each component with only that one in it, counted at the tool and not at the REST API
-      CHECK: out=$(pnpm exec vitest run test/layout/apply.test.ts test/mcp/layout-tools.test.ts 2>&1) && echo "$out" | grep -E "Tests +52 passed"
-      EVIDENCE: 2027-01-02, exit 0, 52 passed
+      CHECK: out=$(pnpm exec vitest run test/layout/apply.test.ts test/mcp/layout-tools.test.ts 2>&1) && echo "$out" | grep -E "Tests +53 passed"
+      EVIDENCE: 2027-01-02, exit 0, 53 passed
 
 ## Code
 
@@ -125,8 +135,8 @@ ends with 0 when a filter matches nothing.
       EVIDENCE: 2027-01-02, exit 0
 
 - [x] The whole unit suite passes on Windows, which the pre-push hook needs: none failed and none skipped
-      CHECK: rm -f node_modules/.unit.json; pnpm test --reporter=json --outputFile=node_modules/.unit.json >/dev/null 2>&1 && node -e 'const r=JSON.parse(require("fs").readFileSync("node_modules/.unit.json","utf8"));console.log(r.numPassedTests+" passed, "+r.numFailedTests+" failed, "+r.numPendingTests+" skipped");process.exit(r.numFailedTests||r.numPendingTests||r.numPassedTests<1393?1:0)'
-      EVIDENCE: 2027-01-02, exit 0. 1393 passed, 0 failed, 0 skipped
+      CHECK: rm -f node_modules/.unit.json; pnpm test --reporter=json --outputFile=node_modules/.unit.json >/dev/null 2>&1 && node -e 'const r=JSON.parse(require("fs").readFileSync("node_modules/.unit.json","utf8"));console.log(r.numPassedTests+" passed, "+r.numFailedTests+" failed, "+r.numPendingTests+" skipped");process.exit(r.numFailedTests||r.numPendingTests||r.numPassedTests<1400?1:0)'
+      EVIDENCE: 2027-01-02, exit 0. 1400 passed, 0 failed, 0 skipped
 
 - [x] The 13 tests that fail on Windows on origin/main (`artifacts/baseline-failures.txt`) pass here, and hooks, lint rules and the analyzer are as on origin/main
       CHECK: git diff --quiet origin/main -- lefthook.yml .oxlintrc.json nifi-analyzer && test -z "$(git -C nifi-analyzer status --porcelain)" && out=$(pnpm exec vitest run test/mcp/stdio.test.ts test/server/program.test.ts test/tools/analysis.test.ts test/support/programs.test.ts test/support/tool-context.test.ts 2>&1) && echo "$out" | grep -E "Tests +30 passed"

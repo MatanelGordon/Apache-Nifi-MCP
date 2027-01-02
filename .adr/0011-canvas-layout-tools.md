@@ -46,6 +46,10 @@ a fixed part stays as a whole. So the metrics and the page show what an apply le
 and the answers name what stays: components, labels, and connections, which keep their bends.
 What may be changed is part of the canvas fingerprint.
 
+**A connection with more than 50 bends** keeps them in every option and is named. NiFi has no limit, but `move_components`
+takes at most 50, so neither an undo nor the write that outdates a late move could give them back. It gets no step and no undo
+entry. The limit of the tool stays, because it protects the calls of a model, and a higher one would only move the gap.
+
 **Apply** takes a `preview_id` and the option letter the user chose. It dispatches the
 existing `move_components` tool once per component, label or bent connection
 (`src/agent/dispatch.ts`), each time with the argument check, scope check, decision
