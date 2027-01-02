@@ -92,6 +92,118 @@ describe('additions of the operator', () => {
 		expect(sent(vllm.calls[0])).toEqual({ ...BODY, reasoning_effort: 'low', seed: 2, model: 'm', messages: [{ role: 'user', content: 'Is it?' }], max_tokens: 16, temperature: 0 });
 	});
 
+	it('keep what a body already has inside an object', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const { vllm, llm } = await setUp({ model: 'm', extraBody: { a: { c: 2 } }, decisions: { maxTokens: 16, body: { a: { b: 1 } } } });
+
+		vllm.script({ text: 'Y' });
+		await llm.decide('Is it?', NEVER);
+		expect(sent(vllm.calls[0])).toMatchObject({ a: { b: 1, c: 2 } });
+	});
+
+	it('have MCP_DECISION_REQUEST_BODY over VLLM_EXTRA_BODY over the defaults of the decision layer, at each leaf', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const { vllm, llm } = await setUp({
+			model: 'm',
+			extraBody: { chat_template_kwargs: { extra: 1, both: 'extra' }, reasoning: { effort: 'low', limits: { tokens: 5 } }, stop: ['one', 'two'] },
+			decisions: { maxTokens: 16, body: { chat_template_kwargs: { both: 'decision' }, reasoning: { limits: { seconds: 2 } }, stop: ['three'] } },
+		});
+
+		vllm.script({ text: 'Y' });
+		await llm.decide('Is it?', NEVER);
+		expect(sent(vllm.calls[0])).toEqual({
+			model: 'm', messages: [{ role: 'user', content: 'Is it?' }], max_tokens: 16, temperature: 0, reasoning_effort: 'none',
+			chat_template_kwargs: { enable_thinking: false, extra: 1, both: 'decision' },
+			reasoning: { effort: 'low', limits: { tokens: 5, seconds: 2 } },
+			stop: ['three'],
+		});
+	});
+
+	it.each<[string, Record<string, unknown>, unknown]>([
+		['one of its leaves', { enable_thinking: true }, { enable_thinking: true }],
+		['nothing with an empty object', {}, { enable_thinking: false }],
+	])('replace of a default of the decision layer %s', async (_name, chatTemplateKwargs, expected) => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const { vllm, llm } = await setUp({ model: 'm', extraBody: { chat_template_kwargs: chatTemplateKwargs } });
+
+		vllm.script({ text: 'Y' });
+		await llm.decide('Is it?', NEVER);
+		expect(sent(vllm.calls[0]).chat_template_kwargs).toEqual(expected);
+	});
+
+	it.each<[string, unknown]>([['null', null], ['an array', ['a']], ['a text', 'text']])('replace a default of the decision layer as a whole with %s', async (_name, value) => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const { vllm, llm } = await setUp({ model: 'm', extraBody: { chat_template_kwargs: value } });
+
+		vllm.script({ text: 'Y' });
+		await llm.decide('Is it?', NEVER);
+		expect(sent(vllm.calls[0]).chat_template_kwargs).toEqual(value);
+	});
+
+	const OBJECT_OF_DECISIONS = { chat_template_kwargs: { thinking: false }, provider: { limits: { seconds: 2 } } };
+
+	it.each<[string, unknown]>([['null', null], ['an empty array', []], ['a text', 'off'], ['false', false], ['zero', 0]])(
+		'do not bring back a default that VLLM_EXTRA_BODY replaced with %s, under an object of MCP_DECISION_REQUEST_BODY', async (_name, value) => {
+			vi.spyOn(console, 'error').mockImplementation(() => {});
+			const { vllm, llm } = await setUp({
+				model: 'm',
+				extraBody: { chat_template_kwargs: value, provider: { limits: { tokens: 5 } } },
+				decisions: { maxTokens: 16, body: OBJECT_OF_DECISIONS },
+			});
+
+			vllm.script({ text: 'Y' });
+			await llm.decide('Is it?', NEVER);
+			expect(sent(vllm.calls[0]).chat_template_kwargs).toEqual({ thinking: false });
+			expect(sent(vllm.calls[0]).provider).toEqual({ limits: { tokens: 5, seconds: 2 } });
+		},
+	);
+
+	it('give up the other defaults, and not one that is already replaced, when the server refuses such a question', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const { vllm, llm } = await setUp({ model: 'm', extraBody: { chat_template_kwargs: null }, decisions: { maxTokens: 16, body: OBJECT_OF_DECISIONS } });
+
+		vllm.fail({ status: 400, body: { error: { message: 'Unknown field chat_template_kwargs' } }, times: 2 });
+		vllm.script({ text: 'N' });
+		expect((await llm.decide('Is it?', NEVER)).yes).toBe(false);
+
+		const bodies = vllm.calls.map(call => sent(call));
+
+		expect(bodies.map(body => body.chat_template_kwargs)).toEqual([{ thinking: false }, { thinking: false }, { thinking: false }]);
+		expect(bodies.map(body => [Object.hasOwn(body, 'reasoning_effort'), Object.hasOwn(body, 'temperature')])).toEqual([[true, true], [false, true], [false, false]]);
+	});
+
+	it('carry nothing from one request to the next', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const extraBody = { chat_template_kwargs: { tag: 'x' }, list: [{ n: 1 }] };
+		const decisionBody = { chat_template_kwargs: { other: 'y' } };
+		const { vllm, llm } = await setUp({ model: 'm', extraBody, decisions: { maxTokens: 16, body: decisionBody } });
+
+		await llm.chat(HELLO, [], NEVER);
+		vllm.script({ text: 'Y' });
+		await llm.decide('Is it?', NEVER);
+		await llm.chat(HELLO, [], NEVER);
+		vllm.script({ text: 'Y' });
+		await llm.decide('Is it?', NEVER);
+
+		const [before, first, after, second] = vllm.calls.map(call => sent(call));
+
+		// The defaults and the fields for decisions stay out of the other requests.
+		expect(before?.chat_template_kwargs).toEqual({ tag: 'x' });
+		expect(after).toEqual(before);
+		expect(first?.chat_template_kwargs).toEqual({ enable_thinking: false, tag: 'x', other: 'y' });
+		expect(second).toEqual(first);
+		expect(extraBody).toEqual({ chat_template_kwargs: { tag: 'x' }, list: [{ n: 1 }] });
+		expect(decisionBody).toEqual({ chat_template_kwargs: { other: 'y' } });
+	});
+
+	it('do not merge into the messages and tools that the server sends', async () => {
+		// Arrays, so each is sent as the server made it. The settings refuse these names anyway.
+		const { vllm, llm } = await setUp({ model: 'm', extraBody: { messages: [{ role: 'user', name: 'other' }], tools: [{ function: { strict: true } }], tool_choice: { type: 'function' } } });
+
+		await llm.chat(HELLO, [TOOL], NEVER);
+		expect(sent(vllm.calls[0])).toEqual({ model: 'm', messages: HELLO, temperature: 0, tools: [TOOL], tool_choice: 'auto' });
+	});
+
 	it('are never given up when the server refuses a decision question', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => {});
 		const { vllm, llm } = await setUp({ model: 'm', extraBody: BODY, decisions: { maxTokens: 16, body: {} } });

@@ -4,7 +4,8 @@ In closed networks the model server often sits behind a proxy that wants a tenan
 or takes a field that no other server has. The operator adds them with `VLLM_EXTRA_HEADERS` and
 `VLLM_EXTRA_BODY`, each a JSON object. They are settings of the server: an AI client cannot set them.
 
-**Status:** accepted
+**Status:** accepted. [ADR-0014](0014-extra-body-fields-merge-into-objects.md) supersedes how body fields
+are merged: no longer at the top level only.
 
 ## Considered options
 
@@ -26,8 +27,9 @@ or takes a field that no other server has. The operator adds them with `VLLM_EXT
   force a form, such as `guided_json`, are not listed: the server cannot know them all.
 - What `JSON.parse` would change without a word is refused: a name given twice in one object, found by
   a scan of the tokens of the accepted text, and a whole number that is not a safe integer.
-- The fields are merged at the top level only. For the decision layer (ADR-0008) they count as fields
-  of the operator: they replace its own and are never given up. `MCP_DECISION_REQUEST_BODY` wins over them.
+- Superseded by ADR-0014: the fields are merged at the top level only. For the decision layer (ADR-0008)
+  they count as fields of the operator: they replace its own and are never given up.
+  `MCP_DECISION_REQUEST_BODY` wins over them.
 - Values can be secrets. No message quotes one. While either setting is used, an error says the HTTP
   status but nothing the model server wrote, and a redirect is not followed, because `fetch` takes
   added headers, and on a 307 or 308 the body, along to another origin.

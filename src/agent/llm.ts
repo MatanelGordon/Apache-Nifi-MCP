@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { untilAborted } from './abort.js';
 import { createDecisionRequest, DEFAULT_DECISION_REQUEST, type DecisionRequestSettings, type Posted } from './decision-request.js';
 import { LlmError } from './llm-error.js';
+import { mergeBody } from './merge-body.js';
 import { count, seconds } from './words.js';
 
 export { LlmError } from './llm-error.js';
@@ -92,7 +93,7 @@ export interface LlmOptions {
 	readonly model?: string | undefined;
 	/** Sent with every request. What the server sets itself wins (ADR-0013). */
 	readonly extraHeaders?: Readonly<Record<string, string>>;
-	/** Fields of every chat request. What the server sets itself wins, and for `decide` also `decisions.body`. */
+	/** Merged into the body of every chat request. What the server sets itself wins, and for `decide` also `decisions.body` (ADR-0014). */
 	readonly extraBody?: Readonly<Record<string, unknown>>;
 	readonly temperature?: number;
 	/** For one request. A long answer of a large model can take minutes. */
@@ -157,14 +158,14 @@ export function createLlm(options: LlmOptions): Llm {
 	const safe = (text: string): string => options.token ? text.replaceAll(options.token, '***') : text;
 	const failure = (message: string): LlmError => new LlmError(safe(message));
 
-	async function attempt(path: string, body: object | undefined, signal: AbortSignal): Promise<Attempt> {
+	async function attempt(path: string, body: Readonly<Record<string, unknown>> | undefined, signal: AbortSignal): Promise<Attempt> {
 		const timeUp = AbortSignal.timeout(timeoutMs);
 		let response: Response;
 
 		try {
 			response = await fetch(`${address}${path}`, {
 				method: body ? 'POST' : 'GET', headers, signal: AbortSignal.any([signal, timeUp]),
-				...(body && { body: JSON.stringify({ ...extraBody, ...body }) }),
+				...(body && { body: JSON.stringify(mergeBody(extraBody, body)) }),
 				// fetch would take the added headers and fields along to wherever a redirect points.
 				...(hasAdditions && { redirect: 'manual' as const }),
 			});
@@ -215,7 +216,7 @@ export function createLlm(options: LlmOptions): Llm {
 	}
 
 	/** Tries again after network errors, 429 and 5xx. Other answers will not change by asking again. */
-	async function send(path: string, body: object | undefined, signal: AbortSignal): Promise<unknown> {
+	async function send(path: string, body: Readonly<Record<string, unknown>> | undefined, signal: AbortSignal): Promise<unknown> {
 		for (let tries = 0; ; tries++) {
 			const outcome = await attempt(path, body, signal);
 
@@ -251,7 +252,7 @@ export function createLlm(options: LlmOptions): Llm {
 		return model;
 	}
 
-	async function complete(body: object, signal: AbortSignal) {
+	async function complete(body: Readonly<Record<string, unknown>>, signal: AbortSignal) {
 		const parsed = completion.safeParse(await send('/chat/completions', body, signal));
 
 		if (!parsed.success) throw failure(`The model server at ${address} answered with something that is not a chat completion.`);
@@ -272,10 +273,8 @@ export function createLlm(options: LlmOptions): Llm {
 		}
 	}
 
-	const asked = options.decisions ?? DEFAULT_DECISION_REQUEST;
-	// As fields of the operator, the decision layer neither replaces them with its own nor gives them up.
-	const decisions = { ...asked, body: { ...extraBody, ...asked.body } };
-	const askYesNo = createDecisionRequest(decisions, askOnce);
+	// With the extra body as fields of the operator, the decision layer neither replaces them with its own nor gives them up.
+	const askYesNo = createDecisionRequest(options.decisions ?? DEFAULT_DECISION_REQUEST, askOnce, extraBody);
 
 	return {
 		address,
