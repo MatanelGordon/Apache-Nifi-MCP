@@ -101,6 +101,19 @@ describe('the model server', () => {
 		expect(vllm.requests).toHaveLength(1);
 	});
 
+	// The quoted reason is cut at 300 characters. A token that crosses the cut must be masked before.
+	it.each([400, 404, 500])('shows no part of a token that the server repeats where the reason of HTTP %i is cut', async status => {
+		const { vllm, llm } = await setUp({ model: 'm', token: TOKEN, retryDelaysMs: [] });
+
+		for (const body of [{ error: { message: `${'x'.repeat(290)}${TOKEN} and more` } }, `${'x'.repeat(290)}${TOKEN} and more`]) {
+			vllm.fail({ status, body, times: 1 });
+			const { message } = await failureOf(llm.chat(HELLO, [], NEVER));
+
+			expect(message).toContain(`: ${'x'.repeat(290)}***`);
+			expect(message).not.toContain(TOKEN.slice(0, 6));
+		}
+	});
+
 	it('distinguishes an oversized prompt from a bad setting that mentions the model length', async () => {
 		const { vllm, llm } = await setUp({ model: 'm' });
 

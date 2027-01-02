@@ -190,7 +190,7 @@ export function createLlm(options: LlmOptions): Llm {
 			return { kind: 'fail', error: failure(`The model server at ${address} answered with a redirect (HTTP ${response.status}). It is not followed while VLLM_EXTRA_HEADERS or VLLM_EXTRA_BODY is set. Set VLLM_URL to the final address.`) };
 		}
 
-		const said = hasAdditions ? '' : quoted(text);
+		const said = hasAdditions ? '' : quoted(safe(errorMessage(text)));
 		const withheld = hasAdditions ? WITHHELD : '';
 
 		if (response.status === 429 || response.status >= 500) {
@@ -322,8 +322,9 @@ function withoutLogin(base: string): string {
 	}
 }
 
-function quoted(text: string): string {
-	const message = errorMessage(text).replaceAll(/\s+/g, ' ').trim();
+/** Takes a reason with its secrets already masked: after the cut, a part of one would no longer be found. */
+function quoted(reason: string): string {
+	const message = reason.replaceAll(/\s+/g, ' ').trim();
 
 	if (!message) return '';
 
