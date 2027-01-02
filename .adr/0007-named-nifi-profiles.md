@@ -5,7 +5,8 @@ in the conversation and client logs. The server can now read named profiles from
 `NIFI_PROFILES_FILE`. It reads each password from an environment variable or a
 file at startup. The AI client sees the names and labels and sends a name.
 
-**Status:** accepted
+**Status:** accepted. [ADR-0015](0015-a-password-written-in-the-profile.md) also allows a password written
+in the profiles file.
 
 ## Considered options
 

@@ -256,7 +256,25 @@ Set `NIFI_PROFILES_FILE` to the path of a JSON file on the server. For example, 
 
 Use HTTPS and set `NIFI_VERIFY_TLS=true` to check the identity of the NiFi server. HTTP sends passwords in clear text. By default, HTTPS skips certificate checks unless you set `NIFI_CA_FILE`. For a private certificate authority, mount its certificate and set `NIFI_CA_FILE` as described in [Settings](#settings).
 
-Give each profile a unique name and list each field only once. Give each profile exactly one of `passwordEnv` (the name of an environment variable) and `passwordFile` (a file containing only the password). Use a single line of 12 to 5000 characters with at least one non-whitespace character. The server ignores one final LF or CRLF in a file and keeps spaces at both ends of a password. A literal `password` field or a login in the URL is refused. The server reads the profiles and passwords at startup and stops if a file cannot be read or a password is missing or invalid. Restart after changing them.
+Give each profile a unique name and list each field only once. Give each profile exactly one of `password` (the password itself), `passwordEnv` (the name of an environment variable) and `passwordFile` (a file containing only the password). A profile with two of them is refused; none takes priority. Use a single line of 12 to 5000 characters with at least one non-whitespace character. The server ignores one final LF or CRLF in a file and keeps spaces at both ends of a password. A login in the URL is refused. The server reads the profiles and passwords at startup and stops if a file cannot be read or a password is missing or invalid. Restart after changing them.
+
+### A password written in the profile
+
+A profile can hold its password directly. It then needs no environment variable and no second file.
+
+```json
+{
+  "profiles": {
+    "dev": {
+      "url": "https://nifi-dev.example.com:8443",
+      "username": "operator",
+      "password": "replace-with-the-password"
+    }
+  }
+}
+```
+
+**This makes the whole profiles file a secret.** It is the convenient choice and the weaker one: whoever can read or copy the file, including a backup of it, has the login. Keep the file outside any git repository, and let only its owner and the server read it. On Linux, the server in the container runs as `node` (user id 1000), so `chown 1000 profiles.json && chmod 600 profiles.json` is enough. Mount it read-only, and never put it into an image, a ticket or a chat. Prefer `passwordFile` or `passwordEnv` when the profiles file is shared or kept in version control ([ADR-0015](.adr/0015-a-password-written-in-the-profile.md)).
 
 The tool description lists profile names and optional labels. Use 1 to 64 characters for a name. Start with an ASCII letter or digit. The rest can also include dots, dashes and underscores. Keep each label to one line of up to 100 visible characters. Keep secrets out of both. The NiFi address stays visible at runtime. The tool description omits it, but `overview` reports it, the model can include it in answers and connection errors can name the host. Progress and answers start with the profile name, such as `Profile prod: Step 1: overview`. Only the words of the request count when checking which components may be changed.
 
@@ -288,6 +306,23 @@ secrets:
   nifi_prod_password:
     file: ${NIFI_PROD_PASSWORD_FILE}
 ```
+
+### Docker Compose with a variable or an env file
+
+For `passwordEnv`, the variable has to be set inside the container. The `.env` file next to `docker-compose.yml` is not enough: Compose uses it to fill in `${...}` in the Compose files, and passes on to the container only what is listed under `environment` or `env_file`. So either list the variable, as `NIFI_TEST_PASSWORD` above, or put your passwords into a file of their own, outside the repository, and name it in `docker-compose.override.yml`:
+
+```yaml
+services:
+  nifi-mcp:
+    environment:
+      NIFI_PROFILES_FILE: /config/profiles.json
+    env_file:
+      - /path/outside/the/repository/nifi-passwords.env
+    volumes:
+      - ./profiles.json:/config/profiles.json:ro
+```
+
+The env file has one `NAME='password'` line for each `passwordEnv`, such as `NIFI_TEST_PASSWORD='replace-with-the-password'`. Single quotes keep a `$` in the password as it is. A name that is also listed under `environment` takes its value from there, even when that value is empty, so list it in one place only. The file is a secret like the profiles file, and anyone who can run `docker inspect` on the container can read the variables.
 
 To pick up a changed profile, password file or environment variable, run `docker compose up -d --force-recreate`. A simple container restart keeps the old environment.
 

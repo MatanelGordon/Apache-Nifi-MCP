@@ -435,9 +435,16 @@ describe('NiFi profiles at startup', () => {
 	it.each([
 		[{ passwordEnv: 'UNSET' }, 'UNSET is missing or empty'],
 		[{ passwordFile: 'missing.secret' }, 'cannot read missing.secret'],
-		[{ password: 'do-not-print' }, 'Never put a password here'],
-		[{ passwordEnv: 'SECRET', password: 'do-not-print' }, 'Never put a password here'],
+		[{ passwrd: 'do-not-print' }, 'unknown field'],
+		[{ passwordEnv: 'SECRET', password: 'do-not-print' }, 'exactly one'],
+		[{ passwordFile: 'file', password: 'do-not-print' }, 'exactly one'],
 		[{ passwordEnv: 'SECRET', passwordFile: 'file' }, 'exactly one'],
+		[{ passwordEnv: 'SECRET', passwordFile: 'file', password: 'do-not-print' }, 'exactly one'],
+		[{ password: '' }, 'password is missing or empty'],
+		[{ password: 7_310_731_073_107 }, 'profiles.prod.password: must be a string'],
+		[{ password: ['do-not-print'] }, 'profiles.prod.password: must be a string'],
+		[{ password: { value: 'do-not-print' } }, 'profiles.prod.password: must be a string'],
+		[{ password: null }, 'profiles.prod.password: must be a string'],
 		[{}, 'exactly one'],
 		[{ url: 'do-not-print', passwordEnv: 'SECRET' }, 'http:// or https://'],
 		[{ url: 'https://name:do-not-print@nifi', passwordEnv: 'SECRET' }, 'must not contain a login'],
@@ -447,5 +454,47 @@ describe('NiFi profiles at startup', () => {
 		expect(message).toContain('NIFI_PROFILES_FILE profiles.prod');
 		expect(message).toContain(reason);
 		expect(message).not.toContain('do-not-print');
+		expect(message).not.toContain('7310731073107');
+	});
+
+	it('take a password written in the profile without any variable, next to the other two sources', () => {
+		const passwordFile = path.join(resources.tempDir(), 'password');
+
+		writeFileSync(passwordFile, 'a secret from a file\n');
+		const env = settings({ profiles: {
+			inline: { ...login, password: ' an inline secret ' },
+			variable: { ...login, passwordEnv: 'SECRET' },
+			mounted: { ...login, passwordFile },
+		} });
+		const { profiles } = loadConfig({ ...env, SECRET: 'a secret from the environment' });
+
+		expect([...profiles].map(([name, profile]) => [name, profile.login.password])).toEqual([
+			['inline', ' an inline secret '],
+			['variable', 'a secret from the environment'],
+			['mounted', 'a secret from a file'],
+		]);
+	});
+
+	it.each([
+		['two lines', 'do-not-print\nsecond', 'one line'],
+		['a final newline', 'do-not-print\n', 'one line'],
+		['a carriage return', 'do-not-print\r', 'one line'],
+		['only spaces', ' '.repeat(12), 'non-space'],
+		['more than 5000 characters', 'do-not-print'.padEnd(5001, 'x'), '5000'],
+		['11 characters', 'fake-secret', 'shorter than 12 characters'],
+	])('reject an inline password with %s without printing it', (_, password, reason) => {
+		const message = problem(settings({ profiles: { prod: { ...login, password } } }));
+
+		expect(message).toContain('NIFI_PROFILES_FILE profiles.prod');
+		expect(message).toContain(reason);
+		expect(message).not.toContain('do-not-print');
+		expect(message).not.toContain('fake-secret');
+		expect(message).not.toContain('undefined');
+	});
+
+	it('accept an inline password of 12 and of 5000 characters', () => {
+		for (const password of ['x'.repeat(12), 'x'.repeat(5000)]) {
+			expect(loadConfig(settings({ profiles: { prod: { ...login, password } } })).profiles.get('prod')?.login.password).toBe(password);
+		}
 	});
 });
